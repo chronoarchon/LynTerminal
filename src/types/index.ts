@@ -411,6 +411,7 @@ export interface BankAccount {
   account_name: string;
   bank_name: string;
   account_number: string;
+  account_type?: string;
   current_balance: number;
   is_primary: boolean;
   created_at: string;

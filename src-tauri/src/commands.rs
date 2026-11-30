@@ -4086,8 +4086,22 @@ pub fn rotate_backups(dir: &std::path::Path, max_keep: usize) {
     }
 }
 
+fn get_backups_storage_dir_for_conn(conn: &Connection) -> (std::path::PathBuf, std::path::PathBuf) {
+    let db_file = conn
+        .query_row("PRAGMA database_list", [], |r| r.get::<_, String>(2))
+        .unwrap_or_default();
+    let trimmed = db_file.trim();
+    let is_ephemeral = trimmed.is_empty()
+        || std::path::Path::new(trimmed).starts_with(std::env::temp_dir());
+    if is_ephemeral {
+        let base = std::env::temp_dir().join("lynterminal_test_backups");
+        return (base.join("backups"), base.join("vault"));
+    }
+    get_backups_storage_dir()
+}
+
 pub fn create_database_backup_internal(conn: &Connection) -> Result<String, String> {
-    let (backup_dir, vault_dir) = get_backups_storage_dir();
+    let (backup_dir, vault_dir) = get_backups_storage_dir_for_conn(conn);
 
     std::fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&vault_dir).map_err(|e| e.to_string())?;
@@ -4118,7 +4132,7 @@ pub fn create_database_backup_internal(conn: &Connection) -> Result<String, Stri
 }
 
 pub fn create_pre_update_backup_internal(conn: &Connection, version: &str) -> Result<String, String> {
-    let (backup_dir, vault_dir) = get_backups_storage_dir();
+    let (backup_dir, vault_dir) = get_backups_storage_dir_for_conn(conn);
 
     std::fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&vault_dir).map_err(|e| e.to_string())?;
@@ -6326,7 +6340,7 @@ pub fn list_bank_accounts(
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, account_name, bank_name, account_number, current_balance, is_primary, created_at
+            "SELECT id, account_name, bank_name, account_number, COALESCE(NULLIF(account_type, ''), 'Current Account'), current_balance, is_primary, created_at
              FROM bank_accounts ORDER BY is_primary DESC, account_name ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -6338,9 +6352,10 @@ pub fn list_bank_accounts(
                 account_name: r.get(1)?,
                 bank_name: r.get(2)?,
                 account_number: r.get(3)?,
-                current_balance: r.get(4)?,
-                is_primary: r.get::<_, i32>(5)? == 1,
-                created_at: r.get(6)?,
+                account_type: r.get(4)?,
+                current_balance: r.get(5)?,
+                is_primary: r.get::<_, i32>(6)? == 1,
+                created_at: r.get(7)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -6357,18 +6372,20 @@ pub fn list_bank_accounts(
             account_name: "Primary Operating Account".to_string(),
             bank_name: "Commercial Bank".to_string(),
             account_number: "0001".to_string(),
+            account_type: "Current Account".to_string(),
             current_balance: cash_in_bank,
             is_primary: true,
             created_at: now.clone(),
         };
         let _ = conn.execute(
-            "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, account_type, current_balance, is_primary, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 default_acc.id,
                 default_acc.account_name,
                 default_acc.bank_name,
                 default_acc.account_number,
+                default_acc.account_type,
                 default_acc.current_balance,
                 1,
                 now,
@@ -6379,33 +6396,67 @@ pub fn list_bank_accounts(
     Ok(list)
 }
 
-#[tauri::command]
-pub fn save_bank_account(
+pub fn save_bank_account_internal(
+    conn: &rusqlite::Connection,
     mut account: BankAccount,
-    state: State<'_, Mutex<AppState>>,
 ) -> Result<BankAccount, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    account.account_name = account.account_name.trim().to_string();
+    if account.account_name.is_empty() {
+        return Err("Account name is required.".to_string());
+    }
+    account.bank_name = if account.bank_name.trim().is_empty() {
+        "Commercial Bank".to_string()
+    } else {
+        account.bank_name.trim().to_string()
+    };
+    account.account_type = if account.account_type.trim().is_empty() {
+        "Current Account".to_string()
+    } else {
+        account.account_type.trim().to_string()
+    };
+    account.account_number = account.account_number.trim().to_string();
 
-    if account.id.is_empty() {
+    if account.id.trim().is_empty() {
         account.id = format!("BANK-{}", Uuid::new_v4().to_string()[..8].to_uppercase());
+        account.created_at = Local::now().to_rfc3339();
+    } else if account.created_at.trim().is_empty() {
         account.created_at = Local::now().to_rfc3339();
     }
 
+    if account.is_primary {
+        conn.execute(
+            "UPDATE bank_accounts SET is_primary = 0 WHERE id != ?1",
+            params![account.id],
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        let other_primary_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM bank_accounts WHERE is_primary = 1 AND id != ?1",
+                params![account.id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if other_primary_count == 0 {
+            account.is_primary = true;
+        }
+    }
+
     conn.execute(
-        "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, account_type, current_balance, is_primary, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET
             account_name = excluded.account_name,
             bank_name = excluded.bank_name,
             account_number = excluded.account_number,
-            current_balance = excluded.current_balance,
+            account_type = excluded.account_type,
             is_primary = excluded.is_primary",
         params![
             account.id,
             account.account_name,
             account.bank_name,
             account.account_number,
+            account.account_type,
             account.current_balance,
             if account.is_primary { 1 } else { 0 },
             account.created_at,
@@ -6413,16 +6464,94 @@ pub fn save_bank_account(
     )
     .map_err(|e| e.to_string())?;
 
+    let persisted_balance: f64 = conn
+        .query_row(
+            "SELECT current_balance FROM bank_accounts WHERE id = ?1",
+            params![account.id],
+            |r| r.get(0),
+        )
+        .unwrap_or(account.current_balance);
+    account.current_balance = persisted_balance;
+
     DatabaseManager::log_audit(
-        &conn,
+        conn,
         "SAVE",
         "BANK_ACCOUNT",
         &account.id,
-        &format!("Updated bank account '{}' (Balance: ${:.2})", account.account_name, account.current_balance),
+        &format!(
+            "Saved bank account '{}' [{}] ({}, Balance: {:.2})",
+            account.account_name, account.account_type, account.bank_name, account.current_balance
+        ),
     )
     .ok();
 
     Ok(account)
+}
+
+#[tauri::command]
+pub fn save_bank_account(
+    account: BankAccount,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<BankAccount, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    save_bank_account_internal(&conn, account)
+}
+
+pub fn delete_bank_account_internal(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> Result<bool, String> {
+    let total_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
+        .unwrap_or(0);
+    if total_count <= 1 {
+        return Err("At least one bank account must remain active.".to_string());
+    }
+
+    let (balance, is_primary, acc_name): (f64, i32, String) = conn
+        .query_row(
+            "SELECT current_balance, is_primary, account_name FROM bank_accounts WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(|_| "Bank account not found.".to_string())?;
+
+    if balance.abs() > 0.01 {
+        return Err("Transfer or withdraw remaining funds before deleting this bank account.".to_string());
+    }
+
+    conn.execute("DELETE FROM bank_accounts WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+
+    if is_primary == 1 {
+        conn.execute(
+            "UPDATE bank_accounts SET is_primary = 1 WHERE id = (SELECT id FROM bank_accounts ORDER BY created_at ASC LIMIT 1)",
+            [],
+        )
+        .ok();
+    }
+
+    DatabaseManager::log_audit(
+        conn,
+        "DELETE",
+        "BANK_ACCOUNT",
+        id,
+        &format!("Removed bank account '{}'", acc_name),
+    )
+    .ok();
+
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn delete_bank_account(
+    id: String,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<bool, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    delete_bank_account_internal(&conn, id.trim())
 }
 
 pub fn transfer_cash_bank_internal(
@@ -6432,15 +6561,24 @@ pub fn transfer_cash_bank_internal(
     amount: f64,
     notes: &str,
 ) -> Result<bool, String> {
-    if amount <= 0.0 {
+    if amount <= 0.0 || !amount.is_finite() {
         return Err("Transfer amount must be greater than zero".to_string());
     }
 
-    let target_acct = if bank_account_id.trim().is_empty() {
-        "BANK-PRIMARY"
+    let trimmed_bid = bank_account_id.trim();
+    let resolved_primary_id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM bank_accounts WHERE is_primary = 1 ORDER BY created_at ASC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    let target_acct_owned: String = if trimmed_bid.is_empty() {
+        resolved_primary_id.unwrap_or_else(|| "BANK-PRIMARY".to_string())
     } else {
-        bank_account_id.trim()
+        trimmed_bid.to_string()
     };
+    let target_acct = target_acct_owned.as_str();
 
     if direction == "CASH_TO_BANK" {
         // Deposit physical cash drawer to bank account
@@ -6567,22 +6705,39 @@ pub fn record_deposit_internal(
         if bank_amt <= 0.005 {
             return;
         }
-        let bank_acc_id = match payload.bank_account_id {
-            Some(ref bid) if !bid.trim().is_empty() => bid.trim().to_string(),
-            _ => "BANK-PRIMARY".to_string(),
+        let explicit_bid = payload
+            .bank_account_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let mut updated = if let Some(bid) = explicit_bid {
+            conn.execute(
+                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                params![bank_amt, bid],
+            )
+            .unwrap_or(0)
+        } else {
+            conn.execute(
+                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
+                params![bank_amt],
+            )
+            .unwrap_or(0)
         };
 
-        let mut updated = conn
-            .execute(
-                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                params![bank_amt, bank_acc_id],
-            )
-            .unwrap_or(0);
+        if updated == 0 && explicit_bid.is_some() {
+            updated = conn
+                .execute(
+                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
+                    params![bank_amt],
+                )
+                .unwrap_or(0);
+        }
 
         if updated == 0 {
             updated = conn
                 .execute(
-                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
+                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = 'BANK-PRIMARY'",
                     params![bank_amt],
                 )
                 .unwrap_or(0);
@@ -7961,13 +8116,17 @@ pub fn get_staff_stats(state: State<'_, Mutex<AppState>>) -> Result<StaffSummary
 // OPENING CAPITAL & CURRENCY RESET (ZERO DATA CORRUPTION SAFETY)
 // ----------------------------------------------------------------------------
 
-#[tauri::command]
-pub fn update_opening_capital(
+pub fn update_opening_capital_internal(
+    conn: &rusqlite::Connection,
     payload: OpeningCapitalPayload,
-    state: State<'_, Mutex<AppState>>,
 ) -> Result<Settings, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    let (old_opening_bank, old_capital_bank): (f64, f64) = conn
+        .query_row(
+            "SELECT COALESCE(opening_bank, 0.0), COALESCE(capital_bank, 0.0) FROM settings WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0.0, 0.0));
 
     conn.execute(
         "UPDATE settings SET
@@ -7989,8 +8148,8 @@ pub fn update_opening_capital(
     )
     .map_err(|e| e.to_string())?;
 
-    // Sync primary operating bank account balance only when operating with a single account (never clobber multi-bank accounts)
-    let (_, cash_in_bank) = calculate_liquidity_internal(&conn).unwrap_or((0.0, 0.0));
+    // Sync primary operating bank account balance without clobbering secondary bank accounts
+    let (_, cash_in_bank) = calculate_liquidity_internal(conn).unwrap_or((0.0, 0.0));
     let bank_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
         .unwrap_or(0);
@@ -8007,10 +8166,26 @@ pub fn update_opening_capital(
             "UPDATE bank_accounts SET current_balance = ?1 WHERE is_primary = 1",
             params![cash_in_bank],
         ).ok();
+    } else {
+        let bank_delta = (payload.opening_bank + payload.capital_bank) - (old_opening_bank + old_capital_bank);
+        if bank_delta.abs() > 0.001 {
+            let updated = conn
+                .execute(
+                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
+                    params![bank_delta],
+                )
+                .unwrap_or(0);
+            if updated == 0 {
+                conn.execute(
+                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = (SELECT id FROM bank_accounts ORDER BY created_at ASC LIMIT 1)",
+                    params![bank_delta],
+                ).ok();
+            }
+        }
     }
 
     DatabaseManager::log_audit(
-        &conn,
+        conn,
         "UPDATE",
         "CAPITAL",
         "1",
@@ -8022,7 +8197,17 @@ pub fn update_opening_capital(
     )
     .ok();
 
-    get_settings_internal(&conn)
+    get_settings_internal(conn)
+}
+
+#[tauri::command]
+pub fn update_opening_capital(
+    payload: OpeningCapitalPayload,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Settings, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    update_opening_capital_internal(&conn, payload)
 }
 
 pub fn default_tax_profile_for_currency(currency_code: &str) -> (&'static str, &'static str, f64, &'static str) {

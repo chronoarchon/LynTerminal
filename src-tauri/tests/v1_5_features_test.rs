@@ -1,10 +1,11 @@
 use lynterminal_lib::commands::{
     calculate_liquidity_internal, create_invoice_internal, create_pre_update_backup_internal,
-    get_settings_internal, parse_payment_liquidity, record_deposit_internal, record_payment_internal,
-    transfer_cash_bank_internal,
+    delete_bank_account_internal, get_settings_internal, parse_payment_liquidity,
+    record_deposit_internal, record_payment_internal, save_bank_account_internal,
+    transfer_cash_bank_internal, update_opening_capital_internal,
 };
 use lynterminal_lib::db::DatabaseManager;
-use lynterminal_lib::models::{DepositPayload, InvoicePayload, Payment};
+use lynterminal_lib::models::{BankAccount, DepositPayload, InvoicePayload, OpeningCapitalPayload, Payment};
 use rusqlite::params;
 use uuid::Uuid;
 
@@ -198,10 +199,22 @@ fn test_pre_update_backup_safe_vacuum_repeated_calls() {
 
     assert!(std::path::Path::new(&backup1).exists());
     assert!(std::path::Path::new(&backup2).exists());
+    assert!(
+        std::path::Path::new(&backup1).starts_with(std::env::temp_dir()),
+        "In-memory DB test backups must stay in temp_dir, not user AppData: {}",
+        backup1
+    );
 
-    // Clean up temporary backup files
-    let _ = std::fs::remove_file(backup1);
-    let _ = std::fs::remove_file(backup2);
+    // Clean up temporary backup & vault files
+    for b in [&backup1, &backup2] {
+        let p = std::path::Path::new(b);
+        if let Some(fname) = p.file_name() {
+            if let Some(parent) = p.parent().and_then(|pp| pp.parent()) {
+                let _ = std::fs::remove_file(parent.join("vault").join(fname));
+            }
+        }
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 #[test]
@@ -556,4 +569,284 @@ fn test_deposit_validation_and_bank_capital_mode() {
         .unwrap();
     assert_eq!(cap_cash, 0.0);
     assert_eq!(cap_bank, 750.0);
+}
+
+#[test]
+fn test_custom_multiple_bank_accounts_and_account_types() {
+    let db = DatabaseManager::in_memory().expect("In-memory SQLite DB must initialize");
+    let conn = db.conn.lock().expect("Failed to lock DB connection");
+
+    // 1. Blank account name must fail
+    let empty_acc = BankAccount {
+        id: "".to_string(),
+        account_name: "   ".to_string(),
+        bank_name: "SBI".to_string(),
+        account_number: "1122".to_string(),
+        account_type: "Current Account".to_string(),
+        current_balance: 0.0,
+        is_primary: false,
+        created_at: "".to_string(),
+    };
+    assert!(save_bank_account_internal(&conn, empty_acc).is_err());
+
+    // 2. Create multiple custom bank accounts with custom types
+    let acc1 = save_bank_account_internal(
+        &conn,
+        BankAccount {
+            id: "".to_string(),
+            account_name: "SBI Shop Current".to_string(),
+            bank_name: "State Bank of India".to_string(),
+            account_number: "4821".to_string(),
+            account_type: "Current Account".to_string(),
+            current_balance: 0.0,
+            is_primary: true,
+            created_at: "".to_string(),
+        },
+    )
+    .expect("Create first custom account");
+    assert!(acc1.is_primary);
+    assert_eq!(acc1.account_type, "Current Account");
+
+    let acc2 = save_bank_account_internal(
+        &conn,
+        BankAccount {
+            id: "".to_string(),
+            account_name: "HDFC UPI Merchant".to_string(),
+            bank_name: "HDFC Bank".to_string(),
+            account_number: "9901".to_string(),
+            account_type: "UPI / Digital Wallet".to_string(),
+            current_balance: 0.0,
+            is_primary: true, // setting primary must unset acc1
+            created_at: "".to_string(),
+        },
+    )
+    .expect("Create second custom account as primary");
+    assert!(acc2.is_primary);
+    assert_eq!(acc2.account_type, "UPI / Digital Wallet");
+
+    let acc1_primary: i32 = conn
+        .query_row(
+            "SELECT is_primary FROM bank_accounts WHERE id = ?1",
+            params![acc1.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(acc1_primary, 0, "Previous primary flag must automatically unset");
+
+    // 3. Deposit funds into acc2 and verify balance + delete guard
+    let dep = DepositPayload {
+        destination: "BANK".to_string(),
+        amount: 2500.0,
+        source: "Opening Bank Balance".to_string(),
+        reference: "".to_string(),
+        date: "2026-11-30".to_string(),
+        bank_account_id: Some(acc2.id.clone()),
+        notes: "Initial setup".to_string(),
+    };
+    let (_, bank_total) = record_deposit_internal(&conn, &dep).expect("Deposit into custom bank");
+    assert_eq!(bank_total, 2500.0);
+
+    // Deleting an account with balance > 0 must be rejected
+    assert!(delete_bank_account_internal(&conn, &acc2.id).is_err());
+
+    // Editing account name/type must preserve existing current_balance cleanly
+    let edited = save_bank_account_internal(
+        &conn,
+        BankAccount {
+            id: acc2.id.clone(),
+            account_name: "HDFC Main QR".to_string(),
+            bank_name: "HDFC Bank".to_string(),
+            account_number: "9901".to_string(),
+            account_type: "Savings Account".to_string(),
+            current_balance: 0.0, // UI edit shouldn't overwrite live DB balance
+            is_primary: true,
+            created_at: acc2.created_at.clone(),
+        },
+    )
+    .expect("Edit account name and type");
+    assert_eq!(edited.account_name, "HDFC Main QR");
+    assert_eq!(edited.account_type, "Savings Account");
+    assert_eq!(edited.current_balance, 2500.0);
+
+    // Deleting zero-balance acc1 succeeds
+    assert!(delete_bank_account_internal(&conn, &acc1.id).is_ok());
+
+    // 4. Attempting to uncheck is_primary on the only remaining primary account must keep it primary
+    let still_primary = save_bank_account_internal(
+        &conn,
+        BankAccount {
+            id: acc2.id.clone(),
+            account_name: "HDFC Main QR".to_string(),
+            bank_name: "HDFC Bank".to_string(),
+            account_number: "9901".to_string(),
+            account_type: "Savings Account".to_string(),
+            current_balance: 0.0,
+            is_primary: false,
+            created_at: acc2.created_at.clone(),
+        },
+    )
+    .expect("Saving account with is_primary=false must still succeed");
+    assert!(still_primary.is_primary, "At least one primary bank account must remain active");
+
+    // 5. Deleting the last remaining bank account or a non-existent ID must fail
+    assert!(delete_bank_account_internal(&conn, &acc2.id).is_err());
+    assert!(delete_bank_account_internal(&conn, "NON-EXISTENT-ID").is_err());
+
+    // 6. Zero/negative transfer amount must fail
+    assert!(transfer_cash_bank_internal(&conn, "CASH_TO_BANK", &acc2.id, 0.0, "Zero").is_err());
+    assert!(transfer_cash_bank_internal(&conn, "BANK_TO_CASH", &acc2.id, -10.0, "Neg").is_err());
+}
+
+#[test]
+fn test_opening_capital_syncs_primary_without_clobbering_multi_bank() {
+    let db = DatabaseManager::in_memory().expect("In-memory SQLite DB must initialize");
+    let conn = db.conn.lock().expect("Failed to lock DB connection");
+
+    let primary = save_bank_account_internal(
+        &conn,
+        BankAccount {
+            id: "BANK-PRIMARY".to_string(),
+            account_name: "Primary Operating Account".to_string(),
+            bank_name: "Commercial Bank".to_string(),
+            account_number: "0001".to_string(),
+            account_type: "Current Account".to_string(),
+            current_balance: 0.0,
+            is_primary: true,
+            created_at: "".to_string(),
+        },
+    )
+    .unwrap();
+    let secondary = save_bank_account_internal(
+        &conn,
+        BankAccount {
+            id: "".to_string(),
+            account_name: "HDFC Savings".to_string(),
+            bank_name: "HDFC".to_string(),
+            account_number: "9901".to_string(),
+            account_type: "Savings Account".to_string(),
+            current_balance: 0.0,
+            is_primary: false,
+            created_at: "".to_string(),
+        },
+    )
+    .unwrap();
+
+    record_deposit_internal(
+        &conn,
+        &DepositPayload {
+            destination: "BANK".to_string(),
+            amount: 1500.0,
+            source: "Deposit".to_string(),
+            reference: "".to_string(),
+            date: "2026-11-30".to_string(),
+            bank_account_id: Some(secondary.id.clone()),
+            notes: "Into secondary".to_string(),
+        },
+    )
+    .unwrap();
+
+    // Update opening bank (+1000) & capital bank (+500) -> primary must gain +1500 while secondary stays 1500
+    update_opening_capital_internal(
+        &conn,
+        OpeningCapitalPayload {
+            opening_cash: 250.0,
+            opening_bank: 1000.0,
+            opening_balance_mode: "SPLIT".to_string(),
+            capital_cash: 0.0,
+            capital_bank: 500.0,
+            capital_mode: "BANK".to_string(),
+        },
+    )
+    .expect("update_opening_capital_internal must succeed");
+
+    let pri_bal: f64 = conn
+        .query_row("SELECT current_balance FROM bank_accounts WHERE id = ?1", params![primary.id], |r| r.get(0))
+        .unwrap();
+    let sec_bal: f64 = conn
+        .query_row("SELECT current_balance FROM bank_accounts WHERE id = ?1", params![secondary.id], |r| r.get(0))
+        .unwrap();
+    let (cash_tot, bank_tot) = calculate_liquidity_internal(&conn).unwrap();
+
+    assert_eq!(sec_bal, 1500.0, "Secondary bank account must never be clobbered");
+    assert_eq!(pri_bal, 1500.0, "Primary bank account must reflect opening/capital delta");
+    assert_eq!(cash_tot, 250.0);
+    assert_eq!(bank_tot, pri_bal + sec_bal);
+}
+
+#[test]
+fn test_omitted_bank_id_routes_to_active_primary_not_stale_bank_primary() {
+    let db = DatabaseManager::in_memory().expect("In-memory SQLite DB must initialize");
+    let conn = db.conn.lock().expect("Failed to lock DB connection");
+
+    // Seed legacy BANK-PRIMARY (non-primary) and a custom primary account (mirrors live store layout)
+    save_bank_account_internal(
+        &conn,
+        BankAccount {
+            id: "BANK-PRIMARY".to_string(),
+            account_name: "Primary Operating Account".to_string(),
+            bank_name: "Commercial Bank".to_string(),
+            account_number: "0001".to_string(),
+            account_type: "Current Account".to_string(),
+            current_balance: 0.0,
+            is_primary: true,
+            created_at: "".to_string(),
+        },
+    )
+    .unwrap();
+    let custom_primary = save_bank_account_internal(
+        &conn,
+        BankAccount {
+            id: "".to_string(),
+            account_name: "Custom Merchant Primary".to_string(),
+            bank_name: "HDFC".to_string(),
+            account_number: "9901".to_string(),
+            account_type: "Current Account".to_string(),
+            current_balance: 0.0,
+            is_primary: true,
+            created_at: "".to_string(),
+        },
+    )
+    .unwrap();
+
+    // 1. CAPITAL deposit in BANK mode with bank_account_id: None must route to custom_primary, NOT BANK-PRIMARY
+    conn.execute("UPDATE settings SET capital_mode = 'BANK' WHERE id = 1", [])
+        .unwrap();
+    record_deposit_internal(
+        &conn,
+        &DepositPayload {
+            destination: "CAPITAL".to_string(),
+            amount: 1000.0,
+            source: "Owner Bank Equity".to_string(),
+            reference: "".to_string(),
+            date: "2026-11-30".to_string(),
+            bank_account_id: None,
+            notes: "Should hit active primary".to_string(),
+        },
+    )
+    .unwrap();
+
+    // 2. Empty-id transfer CASH_TO_BANK must also route to custom_primary
+    transfer_cash_bank_internal(&conn, "CASH_TO_BANK", "", 250.0, "Empty id fallback").unwrap();
+
+    // 3. Non-finite transfer amount must be rejected
+    assert!(transfer_cash_bank_internal(&conn, "CASH_TO_BANK", "", f64::NAN, "NaN").is_err());
+    assert!(transfer_cash_bank_internal(&conn, "CASH_TO_BANK", "", f64::INFINITY, "Inf").is_err());
+
+    let legacy_bal: f64 = conn
+        .query_row(
+            "SELECT current_balance FROM bank_accounts WHERE id = 'BANK-PRIMARY'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let custom_bal: f64 = conn
+        .query_row(
+            "SELECT current_balance FROM bank_accounts WHERE id = ?1",
+            params![custom_primary.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    assert_eq!(legacy_bal, 0.0, "Inactive BANK-PRIMARY must remain 0.0");
+    assert_eq!(custom_bal, 1250.0, "Active is_primary=1 account must receive both flows");
 }

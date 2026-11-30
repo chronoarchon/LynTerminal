@@ -65,6 +65,7 @@ pub fn run() {
             commands::list_purchase_returns,
             commands::list_bank_accounts,
             commands::save_bank_account,
+            commands::delete_bank_account,
             commands::transfer_cash_bank,
             commands::list_business_loans,
             commands::save_business_loan,

@@ -23,8 +23,8 @@ export const mockSettings = {
   opening_bank: 12000.0,
   capital_cash: 500.0,
   capital_bank: 12000.0,
-  capital_mode: "SPLIT" as const,
-  opening_balance_mode: "SPLIT" as const,
+  capital_mode: "SPLIT" as "CASH" | "BANK" | "SPLIT",
+  opening_balance_mode: "SPLIT" as "CASH" | "BANK" | "SPLIT",
   printer_type: "BROWSER_DIALOG" as const,
   printer_target: "",
   paper_width: "80mm" as const,
@@ -313,6 +313,19 @@ export const mockInvoices = [
   },
 ];
 
+export const mockBankAccounts = [
+  {
+    id: "BANK-PRIMARY",
+    account_name: "Primary Operating Account",
+    bank_name: "Commercial Bank",
+    account_number: "4821",
+    account_type: "Current Account",
+    current_balance: 14500.0,
+    is_primary: true,
+    created_at: "2026-11-01T09:00:00Z",
+  },
+];
+
 export const mockSummary = {
   total_sales: 3240.5,
   total_purchases: 1850.0,
@@ -521,11 +534,11 @@ export function initBrowserMock() {
           const showUpdate = urlParams?.get("update") === "1" || urlParams?.get("modal") === "update";
           return {
             update_available: showUpdate,
-            current_version: "1.7.2",
-            latest_version: "1.7.2",
-            download_url: "https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.2/lynterminal_1.7.2_x64-setup.exe",
-            release_notes: "### What's New in v1.7.2\n- Global-first onboarding wizard with clean business examples, full INR GST auto-activation wizard parity, multi-currency tax & zero-decimal PDF polish, and updated 7-Day Free Trial",
-            published_at: "2026-11-27T12:00:00Z",
+            current_version: "1.7.3",
+            latest_version: "1.7.3",
+            download_url: "https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.3/lynterminal_1.7.3_x64-setup.exe",
+            release_notes: "### What's New in v1.7.3\n- Multiple custom bank accounts with custom names & account types (Current, Savings, Overdraft/CC, UPI/Wallet, Reserve), compact non-scrolling Manage Money / Treasury modal, primary account auto-switching, and guarded account deletion",
+            published_at: "2026-11-30T12:00:00Z",
             platform: "windows",
           };
         }
@@ -738,9 +751,120 @@ export function initBrowserMock() {
             { path: "/vault/backup_20261116.db", size_bytes: 478900, created_at: "2026-11-16 23:59:00" },
           ];
         case "list_bank_accounts":
-          return [
-            { id: "ba-1", bank_name: "Silicon Valley Commercial", account_number: "****4821", current_balance: 14800.0 },
-          ];
+          return mockBankAccounts;
+        case "save_bank_account": {
+          const acct = _args?.account;
+          if (!acct?.account_name?.trim()) throw new Error("Account name is required.");
+          const id = acct.id?.trim() || `BANK-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+          let nextPrimary = !!acct.is_primary;
+          if (nextPrimary) {
+            mockBankAccounts.forEach((b) => { b.is_primary = false; });
+          } else if (!mockBankAccounts.some((b) => b.id !== id && b.is_primary)) {
+            nextPrimary = true;
+          }
+          const existing = mockBankAccounts.find((b) => b.id === id);
+          if (existing) {
+            existing.account_name = acct.account_name.trim();
+            existing.bank_name = acct.bank_name?.trim() || "Commercial Bank";
+            existing.account_number = acct.account_number?.trim() || "";
+            existing.account_type = acct.account_type?.trim() || "Current Account";
+            existing.is_primary = nextPrimary;
+            return { ...existing };
+          }
+          const created = {
+            id,
+            account_name: acct.account_name.trim(),
+            bank_name: acct.bank_name?.trim() || "Commercial Bank",
+            account_number: acct.account_number?.trim() || "",
+            account_type: acct.account_type?.trim() || "Current Account",
+            current_balance: Number(acct.current_balance || 0),
+            is_primary: nextPrimary,
+            created_at: new Date().toISOString(),
+          };
+          mockBankAccounts.push(created);
+          return { ...created };
+        }
+        case "delete_bank_account": {
+          const id = _args?.id;
+          if (mockBankAccounts.length <= 1) throw new Error("At least one bank account must remain active.");
+          const idx = mockBankAccounts.findIndex((b) => b.id === id);
+          if (idx === -1) throw new Error("Bank account not found.");
+          if (Math.abs(mockBankAccounts[idx].current_balance) > 0.01) {
+            throw new Error("Transfer or withdraw remaining funds before deleting this bank account.");
+          }
+          const wasPrimary = mockBankAccounts[idx].is_primary;
+          mockBankAccounts.splice(idx, 1);
+          if (wasPrimary && mockBankAccounts[0]) mockBankAccounts[0].is_primary = true;
+          return true;
+        }
+        case "record_deposit": {
+          const p = _args?.payload;
+          const amt = Number(p?.amount || 0);
+          if (amt <= 0) throw new Error("Deposit amount must be greater than zero");
+          const dest = String(p?.destination || "CASH").toUpperCase();
+          if (dest === "CASH") {
+            mockSummary.cash_in_hand = Number((mockSummary.cash_in_hand + amt).toFixed(2));
+          } else if (dest === "BANK") {
+            mockSummary.cash_in_bank = Number((mockSummary.cash_in_bank + amt).toFixed(2));
+            const target = mockBankAccounts.find((b) => b.id === p?.bank_account_id)
+              || mockBankAccounts.find((b) => b.is_primary)
+              || mockBankAccounts[0];
+            if (target) target.current_balance = Number((target.current_balance + amt).toFixed(2));
+          } else {
+            const cMode: string = mockSettings.capital_mode;
+            const cShare = cMode === "BANK" ? 0 : cMode === "SPLIT" ? amt / 2 : amt;
+            const bShare = amt - cShare;
+            mockSettings.capital_cash = Number((mockSettings.capital_cash + cShare).toFixed(2));
+            mockSettings.capital_bank = Number((mockSettings.capital_bank + bShare).toFixed(2));
+            mockSummary.cash_in_hand = Number((mockSummary.cash_in_hand + cShare).toFixed(2));
+            mockSummary.cash_in_bank = Number((mockSummary.cash_in_bank + bShare).toFixed(2));
+            const primary = mockBankAccounts.find((b) => b.is_primary) || mockBankAccounts[0];
+            if (bShare > 0 && primary) {
+              primary.current_balance = Number((primary.current_balance + bShare).toFixed(2));
+            }
+          }
+          return [mockSummary.cash_in_hand, mockSummary.cash_in_bank];
+        }
+        case "transfer_cash_bank": {
+          const dir = _args?.direction;
+          const bid = _args?.bankAccountId;
+          const amt = Number(_args?.amount || 0);
+          if (amt <= 0) throw new Error("Transfer amount must be greater than zero");
+          const target = mockBankAccounts.find((b) => b.id === bid)
+            || mockBankAccounts.find((b) => b.is_primary)
+            || mockBankAccounts[0];
+          if (dir === "CASH_TO_BANK") {
+            mockSummary.cash_in_hand = Number((mockSummary.cash_in_hand - amt).toFixed(2));
+            mockSummary.cash_in_bank = Number((mockSummary.cash_in_bank + amt).toFixed(2));
+            if (target) target.current_balance = Number((target.current_balance + amt).toFixed(2));
+          } else {
+            mockSummary.cash_in_hand = Number((mockSummary.cash_in_hand + amt).toFixed(2));
+            mockSummary.cash_in_bank = Number((mockSummary.cash_in_bank - amt).toFixed(2));
+            if (target) target.current_balance = Number((target.current_balance - amt).toFixed(2));
+          }
+          return true;
+        }
+        case "update_opening_capital": {
+          const p = _args?.payload || {};
+          const prevOpenC = mockSettings.opening_cash;
+          const prevOpenB = mockSettings.opening_bank;
+          const prevCapC = mockSettings.capital_cash;
+          const prevCapB = mockSettings.capital_bank;
+          mockSettings.opening_cash = Number(p.opening_cash || 0);
+          mockSettings.opening_bank = Number(p.opening_bank || 0);
+          mockSettings.opening_balance_mode = p.opening_balance_mode || "CASH";
+          mockSettings.capital_cash = Number(p.capital_cash || 0);
+          mockSettings.capital_bank = Number(p.capital_bank || 0);
+          mockSettings.capital_mode = p.capital_mode || "CASH";
+          mockSummary.cash_in_hand = Number((mockSummary.cash_in_hand - prevOpenC - prevCapC + mockSettings.opening_cash + mockSettings.capital_cash).toFixed(2));
+          mockSummary.cash_in_bank = Number((mockSummary.cash_in_bank - prevOpenB - prevCapB + mockSettings.opening_bank + mockSettings.capital_bank).toFixed(2));
+          const bankDelta = (mockSettings.opening_bank + mockSettings.capital_bank) - (prevOpenB + prevCapB);
+          const primaryAcc = mockBankAccounts.find((b) => b.is_primary) || mockBankAccounts[0];
+          if (primaryAcc && Math.abs(bankDelta) > 0.001) {
+            primaryAcc.current_balance = Number((primaryAcc.current_balance + bankDelta).toFixed(2));
+          }
+          return { ...mockSettings };
+        }
         case "get_license_status": {
           const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
           const isExpired = urlParams?.get("trial") === "expired" || urlParams?.get("expired") === "1";

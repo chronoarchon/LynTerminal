@@ -143,6 +143,8 @@ export const api = {
   listBankAccounts: () => invoke<BankAccount[]>("list_bank_accounts"),
   saveBankAccount: (account: BankAccount) =>
     invoke<BankAccount>("save_bank_account", { account }),
+  deleteBankAccount: (id: string) =>
+    invoke<boolean>("delete_bank_account", { id }),
   transferCashBank: (direction: "CASH_TO_BANK" | "BANK_TO_CASH", bankAccountId: string, amount: number, notes: string) =>
     invoke<boolean>("transfer_cash_bank", { direction, bankAccountId, amount, notes }),
   recordDeposit: (payload: DepositPayload) =>

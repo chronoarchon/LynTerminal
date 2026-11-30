@@ -10,6 +10,11 @@ import {
   CheckCircle2,
   AlertCircle,
   Sparkles,
+  Plus,
+  Pencil,
+  Trash2,
+  ArrowLeft,
+  Star,
 } from "lucide-react";
 import type { Settings, DashboardSummary, BankAccount } from "../types";
 import { api } from "../services/api";
@@ -19,12 +24,42 @@ import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyCont
 interface ManageMoneyModalProps {
   isOpen: boolean;
   onClose: () => void;
-  initialTab?: "deposit" | "transfer" | "manage";
+  initialTab?: "deposit" | "transfer" | "banks" | "manage";
   initialDepositDestination?: "CASH" | "BANK" | "CAPITAL";
   settings: Settings;
   summary: DashboardSummary | null;
   onSuccess: () => void;
 }
+
+const ACCOUNT_TYPES = [
+  "Current Account",
+  "Savings Account",
+  "Overdraft / CC",
+  "UPI / Digital Wallet",
+  "Reserve Account",
+];
+
+interface BankFormState {
+  id: string;
+  account_name: string;
+  bank_name: string;
+  account_number: string;
+  account_type: string;
+  opening_deposit: string;
+  is_primary: boolean;
+  created_at: string;
+}
+
+const EMPTY_BANK_FORM: BankFormState = {
+  id: "",
+  account_name: "",
+  bank_name: "",
+  account_number: "",
+  account_type: "Current Account",
+  opening_deposit: "",
+  is_primary: false,
+  created_at: "",
+};
 
 export function ManageMoneyModal({
   isOpen,
@@ -35,7 +70,7 @@ export function ManageMoneyModal({
   summary,
   onSuccess,
 }: ManageMoneyModalProps) {
-  const [activeTab, setActiveTab] = useState<"deposit" | "transfer" | "manage">(initialTab);
+  const [activeTab, setActiveTab] = useState<"deposit" | "transfer" | "banks" | "manage">(initialTab);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
@@ -51,10 +86,7 @@ export function ManageMoneyModal({
   );
   const [depositAmount, setDepositAmount] = useState<string>("");
   const [depositSource, setDepositSource] = useState<string>("Cash Float Addition");
-  const [depositReference, setDepositReference] = useState<string>("");
-  const [depositDate, setDepositDate] = useState<string>(
-    getLocalDateString()
-  );
+  const [depositDate, setDepositDate] = useState<string>(getLocalDateString());
   const [depositBankAccountId, setDepositBankAccountId] = useState<string>("");
   const [depositNotes, setDepositNotes] = useState<string>("");
 
@@ -78,8 +110,26 @@ export function ManageMoneyModal({
     settings?.capital_mode || "CASH"
   );
 
-  // Bank accounts
+  // Bank Accounts State
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [bankForm, setBankForm] = useState<BankFormState | null>(null);
+
+  const loadBankAccounts = async (preferredId?: string) => {
+    try {
+      const accounts = await api.listBankAccounts();
+      setBankAccounts(accounts);
+      const selected =
+        (preferredId && accounts.find((a) => a.id === preferredId)) ||
+        accounts.find((a) => a.is_primary) ||
+        accounts[0];
+      if (selected) {
+        setDepositBankAccountId(selected.id);
+        setTransferBankAccountId(selected.id);
+      }
+    } catch (e) {
+      console.error("Failed to load bank accounts:", e);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -88,33 +138,25 @@ export function ManageMoneyModal({
       setFeedback(null);
       setDepositAmount("");
       setTransferAmount("");
-      setDepositReference("");
       setDepositNotes("");
       setTransferNotes("");
+      setBankForm(null);
 
-      // Sync settings values
+      loadBankAccounts();
+    }
+  }, [isOpen, initialTab, initialDepositDestination]);
+
+  useEffect(() => {
+    if (isOpen) {
       setManageOpeningCash(settings?.opening_cash ?? 0);
       setManageOpeningBank(settings?.opening_bank ?? 0);
       setManageCapitalCash(settings?.capital_cash ?? 0);
       setManageCapitalBank(settings?.capital_bank ?? 0);
       setManageBalanceMode(settings?.opening_balance_mode || "CASH");
       setManageCapitalMode(settings?.capital_mode || "CASH");
-
-      // Load connected bank accounts
-      api.listBankAccounts()
-        .then((accounts) => {
-          setBankAccounts(accounts);
-          const primary = accounts.find((a) => a.is_primary) || accounts[0];
-          if (primary) {
-            setDepositBankAccountId(primary.id);
-            setTransferBankAccountId(primary.id);
-          }
-        })
-        .catch((e) => console.error("Failed to load bank accounts:", e));
     }
-  }, [isOpen, initialTab, initialDepositDestination, settings]);
+  }, [isOpen, settings]);
 
-  // Handle ESC key to close
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isOpen) {
@@ -132,7 +174,7 @@ export function ManageMoneyModal({
     e.preventDefault();
     const amountNum = parseFloat(depositAmount);
     if (!amountNum || amountNum <= 0) {
-      setFeedback({ type: "error", message: "Please enter a valid deposit amount greater than zero." });
+      setFeedback({ type: "error", message: "Enter a valid deposit amount greater than zero." });
       return;
     }
 
@@ -142,8 +184,8 @@ export function ManageMoneyModal({
       await api.recordDeposit({
         destination: depositDestination,
         amount: amountNum,
-        source: depositSource || "Owner Deposit",
-        reference: depositReference.trim(),
+        source: depositSource.trim() || "Owner Deposit",
+        reference: "",
         date: depositDate,
         bank_account_id: depositDestination === "BANK" ? depositBankAccountId : null,
         notes: depositNotes.trim(),
@@ -151,17 +193,17 @@ export function ManageMoneyModal({
 
       setFeedback({
         type: "success",
-        message: `Successfully deposited ${currencySymbol}${amountNum.toFixed(dec)} to ${
+        message: `Deposited ${currencySymbol}${amountNum.toFixed(dec)} to ${
           depositDestination === "CASH"
             ? "Cash Drawer"
             : depositDestination === "BANK"
             ? "Bank Account"
             : "Owner Capital"
-        }!`,
+        }.`,
       });
       setDepositAmount("");
       setDepositNotes("");
-      setDepositReference("");
+      await loadBankAccounts(depositBankAccountId);
       onSuccess();
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -176,7 +218,7 @@ export function ManageMoneyModal({
     e.preventDefault();
     const amountNum = parseFloat(transferAmount);
     if (!amountNum || amountNum <= 0) {
-      setFeedback({ type: "error", message: "Please enter a valid transfer amount greater than zero." });
+      setFeedback({ type: "error", message: "Enter a valid transfer amount greater than zero." });
       return;
     }
 
@@ -188,17 +230,20 @@ export function ManageMoneyModal({
         transferBankAccountId || "BANK-PRIMARY",
         amountNum,
         transferNotes.trim() ||
-          (transferDirection === "CASH_TO_BANK" ? "Cash drawer deposit to bank" : "Bank cash withdrawal to drawer")
+          (transferDirection === "CASH_TO_BANK"
+            ? "Cash drawer deposit to bank"
+            : "Bank cash withdrawal to drawer")
       );
 
       setFeedback({
         type: "success",
-        message: `Successfully transferred ${currencySymbol}${amountNum.toFixed(dec)} (${
-          transferDirection === "CASH_TO_BANK" ? "Cash Drawer ➔ Bank Account" : "Bank Account ➔ Cash Drawer"
-        })!`,
+        message: `Transferred ${currencySymbol}${amountNum.toFixed(dec)} (${
+          transferDirection === "CASH_TO_BANK" ? "Drawer -> Bank" : "Bank -> Drawer"
+        }).`,
       });
       setTransferAmount("");
       setTransferNotes("");
+      await loadBankAccounts(transferBankAccountId);
       onSuccess();
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -208,7 +253,90 @@ export function ManageMoneyModal({
     }
   };
 
-  // 3. Submit Manage Balances
+  // 3. Save Custom Bank Account (Name, Type, Multiple supported)
+  const handleBankSaveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bankForm) return;
+    if (!bankForm.account_name.trim()) {
+      setFeedback({ type: "error", message: "Please enter a custom account name." });
+      return;
+    }
+
+    const isCreating = !bankForm.id;
+    const rawOpening = bankForm.opening_deposit.trim();
+    const openingDep = isCreating && rawOpening ? parseFloat(rawOpening) : 0;
+    if (isCreating && rawOpening && (!Number.isFinite(openingDep) || openingDep < 0)) {
+      setFeedback({ type: "error", message: "Opening deposit cannot be negative." });
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setFeedback(null);
+      const saved = await api.saveBankAccount({
+        id: bankForm.id,
+        account_name: bankForm.account_name.trim(),
+        bank_name: bankForm.bank_name.trim() || "Commercial Bank",
+        account_number: bankForm.account_number.trim(),
+        account_type: bankForm.account_type || "Current Account",
+        current_balance: 0,
+        is_primary: bankForm.is_primary,
+        created_at: bankForm.created_at,
+      });
+
+      if (isCreating && openingDep > 0) {
+        try {
+          await api.recordDeposit({
+            destination: "BANK",
+            amount: openingDep,
+            source: "Opening Bank Balance",
+            reference: "",
+            date: getLocalDateString(),
+            bank_account_id: saved.id,
+            notes: `Initial deposit for ${saved.account_name}`,
+          });
+        } catch (depErr) {
+          setBankForm({ ...bankForm, id: saved.id, created_at: saved.created_at, opening_deposit: "" });
+          await loadBankAccounts(saved.id);
+          onSuccess();
+          throw depErr;
+        }
+      }
+
+      setFeedback({
+        type: "success",
+        message: isCreating
+          ? `Added "${saved.account_name}" (${saved.account_type || "Current Account"}).`
+          : `Updated "${saved.account_name}".`,
+      });
+      setBankForm(null);
+      await loadBankAccounts(saved.id);
+      onSuccess();
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      setFeedback({ type: "error", message: errMsg || "Failed to save bank account." });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleBankDelete = async (acct: BankAccount) => {
+    try {
+      setLoading(true);
+      setFeedback(null);
+      await api.deleteBankAccount(acct.id);
+      setFeedback({ type: "success", message: `Removed "${acct.account_name}".` });
+      await loadBankAccounts();
+      onSuccess();
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      setFeedback({ type: "error", message: errMsg || "Failed to remove bank account." });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 4. Submit Manage Balances
   const handleManageBalancesSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -225,8 +353,9 @@ export function ManageMoneyModal({
 
       setFeedback({
         type: "success",
-        message: "Successfully calibrated opening balances and owner capital equity!",
+        message: "Updated opening float and owner capital balances.",
       });
+      await loadBankAccounts();
       onSuccess();
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -236,240 +365,225 @@ export function ManageMoneyModal({
     }
   };
 
+  const selectedTransferAcct =
+    bankAccounts.find((b) => b.id === transferBankAccountId) || bankAccounts[0];
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50"
+      aria-label="Treasury and Manage Money"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/50 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl bg-white text-black rounded-3xl shadow-2xl border border-black/[0.08] flex flex-col max-h-[92vh] overflow-hidden lux-modal-card">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-black/[0.08] bg-[#F9FAFB]">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-white/10 text-black border border-black/[0.08] flex items-center justify-center shrink-0">
-              <Coins className="w-5 h-5 stroke-[2.2]" />
+      {/* Compact Fixed Non-Scrollable Window */}
+      <div className="w-full max-w-[460px] bg-white text-black rounded-2xl shadow-2xl border border-black/[0.08] overflow-hidden flex flex-col lux-modal-card">
+        {/* Compact Header */}
+        <div className="flex items-center justify-between px-4 py-3 border-b border-black/[0.07] bg-[#F9FAFB]">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-white text-black border border-black/[0.08] flex items-center justify-center shrink-0">
+              <Coins className="w-4 h-4 stroke-[2.2] text-[#0071E3]" />
             </div>
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-black tracking-tight">
+              <h2 className="text-sm font-bold text-black tracking-tight leading-none">
                 Manage Money
               </h2>
-              <p className="text-[11px] text-neutral-400">
-                Cash drawer, bank, and capital transfers
+              <p className="text-[10px] text-neutral-500 mt-0.5 leading-none">
+                Cash drawer, custom banks &amp; capital
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-neutral-400 hover:text-black hover:bg-black/5 transition cursor-pointer"
+            aria-label="Close Treasury Window"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-neutral-400 hover:text-black hover:bg-black/5 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Live Liquidity Status Bar */}
-        <div className="px-5 sm:px-6 py-2.5 bg-white border-b border-black/[0.08] grid grid-cols-3 gap-2 text-center text-xs">
-          <div className="p-2 rounded-xl bg-[#F9FAFB] border border-black/[0.08] shadow-sm">
-            <div className="text-[10px] font-medium text-neutral-400 flex items-center justify-center gap-1">
-              <Wallet className="w-3 h-3 text-emerald-400" />
-              <span>Cash Drawer</span>
+        {/* Compact Liquidity Bar */}
+        <div className="px-4 py-2 bg-white border-b border-black/[0.07] grid grid-cols-3 gap-2 text-center">
+          <div className="py-1.5 px-2 rounded-xl bg-[#F9FAFB] border border-black/[0.06]">
+            <div className="text-[10px] font-medium text-neutral-500 flex items-center justify-center gap-1">
+              <Wallet className="w-3 h-3 text-emerald-500" />
+              <span>Drawer</span>
             </div>
-            <div className="font-mono font-bold text-black text-xs sm:text-sm mt-0.5">
+            <div className="font-mono font-bold text-black text-xs mt-0.5">
               {currencySymbol}{cashInHand.toFixed(dec)}
             </div>
           </div>
 
-          <div className="p-2 rounded-xl bg-[#F9FAFB] border border-black/[0.08] shadow-sm">
-            <div className="text-[10px] font-medium text-neutral-400 flex items-center justify-center gap-1">
-              <Landmark className="w-3 h-3 text-neutral-300" />
-              <span>Bank Balance</span>
+          <div className="py-1.5 px-2 rounded-xl bg-[#F9FAFB] border border-black/[0.06]">
+            <div className="text-[10px] font-medium text-neutral-500 flex items-center justify-center gap-1">
+              <Landmark className="w-3 h-3 text-[#0071E3]" />
+              <span>Banks ({bankAccounts.length || 1})</span>
             </div>
-            <div className="font-mono font-bold text-black text-xs sm:text-sm mt-0.5">
+            <div className="font-mono font-bold text-black text-xs mt-0.5">
               {currencySymbol}{cashInBank.toFixed(dec)}
             </div>
           </div>
 
-          <div className="p-2 rounded-xl bg-[#F9FAFB] border border-black/[0.08] shadow-sm">
-            <div className="text-[10px] font-medium text-neutral-400 flex items-center justify-center gap-1">
+          <div className="py-1.5 px-2 rounded-xl bg-[#F9FAFB] border border-black/[0.06]">
+            <div className="text-[10px] font-medium text-neutral-500 flex items-center justify-center gap-1">
               <Sparkles className="w-3 h-3 text-black" />
-              <span>Net Liquidity</span>
+              <span>Net Liquid</span>
             </div>
-            <div className="font-mono font-bold text-black text-xs sm:text-sm mt-0.5">
+            <div className="font-mono font-bold text-black text-xs mt-0.5">
               {currencySymbol}{(cashInHand + cashInBank).toFixed(dec)}
             </div>
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="px-5 sm:px-6 pt-3 pb-2 border-b border-black/[0.08]">
-          <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-100 border border-black/[0.08] rounded-2xl text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("deposit");
-                setFeedback(null);
-              }}
-              className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                activeTab === "deposit"
-                  ? "bg-[#1D1D1F] text-white shadow-md font-bold"
-                  : "text-neutral-600 hover:text-black"
-              }`}
-            >
-              <ArrowDownLeft className="w-3.5 h-3.5" />
-              <span>Deposit</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("transfer");
-                setFeedback(null);
-              }}
-              className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                activeTab === "transfer"
-                  ? "bg-[#1D1D1F] text-white shadow-md font-bold"
-                  : "text-neutral-600 hover:text-black"
-              }`}
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>Transfer</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("manage");
-                setFeedback(null);
-              }}
-              className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                activeTab === "manage"
-                  ? "bg-[#1D1D1F] text-white shadow-md font-bold"
-                  : "text-neutral-600 hover:text-black"
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              <span>Balances</span>
-            </button>
+        {/* 4-Tab Bar */}
+        <div className="px-4 pt-2.5 pb-2 border-b border-black/[0.07]">
+          <div className="grid grid-cols-4 gap-1 p-1 bg-neutral-100 border border-black/[0.07] rounded-xl text-[11px] font-semibold">
+            {(
+              [
+                { id: "deposit", label: "Deposit", icon: ArrowDownLeft },
+                { id: "transfer", label: "Transfer", icon: ArrowLeftRight },
+                { id: "banks", label: "Banks", icon: Landmark },
+                { id: "manage", label: "Balances", icon: Sliders },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setFeedback(null);
+                    if (tab.id !== "banks") setBankForm(null);
+                  }}
+                  className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1 transition cursor-pointer ${
+                    active
+                      ? "bg-[#1D1D1F] text-white shadow-xs font-bold"
+                      : "text-neutral-600 hover:text-black"
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Feedback Alert */}
+        {/* Inline Feedback Toast */}
         {feedback && (
           <div
-            className={`mx-5 sm:mx-6 mt-3 p-3 rounded-xl flex items-center gap-2 text-xs font-medium animate-in fade-in duration-150 ${
+            className={`mx-4 mt-2.5 px-3 py-2 rounded-xl flex items-center gap-2 text-[11px] font-medium ${
               feedback.type === "success"
                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                 : "bg-red-50 text-red-700 border border-red-200"
             }`}
           >
             {feedback.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
             ) : (
-              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-600" />
             )}
-            <span className="flex-1">{feedback.message}</span>
+            <span className="flex-1 leading-tight">{feedback.message}</span>
           </div>
         )}
 
-        {/* Modal Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 pt-4 pb-8 space-y-4">
+        {/* Fixed Compact Body (No Outer Scroll) */}
+        <div className="px-4 py-3.5">
           {/* TAB 1: DEPOSIT */}
           {activeTab === "deposit" && (
-            <form onSubmit={handleDepositSubmit} className="space-y-4">
-              {/* Destination Selector */}
+            <form onSubmit={handleDepositSubmit} className="space-y-3">
               <div>
-                <label className="text-[11px] font-bold text-neutral-700 block mb-1.5">
-                  Deposit Destination
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDepositDestination("CASH")}
-                    className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
-                      depositDestination === "CASH"
-                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-sm"
-                        : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <Wallet className="w-4 h-4 text-emerald-400" />
-                      {depositDestination === "CASH" && (
-                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                      )}
-                    </div>
-                    <div className="text-xs font-bold">Cash Drawer</div>
-                    <div className={`text-[10px] mt-0.5 ${depositDestination === "CASH" ? "text-blue-100" : "text-neutral-500"}`}>Counter Float</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setDepositDestination("BANK")}
-                    className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
-                      depositDestination === "BANK"
-                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-sm"
-                        : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <Landmark className={`w-4 h-4 ${depositDestination === "BANK" ? "text-white" : "text-[#0071E3]"}`} />
-                      {depositDestination === "BANK" && (
-                        <span className="w-2 h-2 rounded-full bg-white" />
-                      )}
-                    </div>
-                    <div className="text-xs font-bold">Bank Account</div>
-                    <div className={`text-[10px] mt-0.5 ${depositDestination === "BANK" ? "text-blue-100" : "text-neutral-500"}`}>Operating Bank</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setDepositDestination("CAPITAL")}
-                    className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
-                      depositDestination === "CAPITAL"
-                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-sm"
-                        : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <Coins className={`w-4 h-4 ${depositDestination === "CAPITAL" ? "text-white" : "text-amber-500"}`} />
-                      {depositDestination === "CAPITAL" && (
-                        <span className="w-2 h-2 rounded-full bg-white" />
-                      )}
-                    </div>
-                    <div className="text-xs font-bold">Owner Capital</div>
-                    <div className={`text-[10px] mt-0.5 ${depositDestination === "CAPITAL" ? "text-blue-100" : "text-neutral-500"}`}>Equity / Ledger</div>
-                  </button>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-neutral-700">
+                    Deposit To
+                  </label>
+                  {depositDestination === "BANK" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("banks");
+                        setBankForm({ ...EMPTY_BANK_FORM, is_primary: bankAccounts.length === 0 });
+                        setFeedback(null);
+                      }}
+                      className="text-[10px] font-bold text-[#0071E3] hover:underline cursor-pointer flex items-center gap-0.5"
+                    >
+                      <Plus className="w-3 h-3" /> New Bank
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { key: "CASH", title: "Cash Drawer", icon: Wallet },
+                      { key: "BANK", title: "Bank Account", icon: Landmark },
+                      { key: "CAPITAL", title: "Owner Capital", icon: Coins },
+                    ] as const
+                  ).map((dest) => {
+                    const Icon = dest.icon;
+                    const active = depositDestination === dest.key;
+                    return (
+                      <button
+                        key={dest.key}
+                        type="button"
+                        onClick={() => setDepositDestination(dest.key)}
+                        className={`py-2 px-2.5 rounded-xl border text-center transition cursor-pointer flex items-center justify-center gap-1.5 text-[11px] font-bold ${
+                          active
+                            ? "border-[#0071E3] bg-[#0071E3] text-white shadow-xs"
+                            : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{dest.title}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Bank Account Selection (if Destination is BANK) */}
-              {depositDestination === "BANK" && bankAccounts.length > 0 && (
+              {depositDestination === "BANK" && (
                 <div>
-                  <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                    Select Target Bank Account
-                  </label>
                   <select
+                    aria-label="Target Bank Account"
                     value={depositBankAccountId}
                     onChange={(e) => setDepositBankAccountId(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-black/[0.12] bg-white text-xs font-semibold text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.12] bg-white text-xs font-semibold text-black focus:outline-none focus:border-black"
                   >
                     {bankAccounts.map((acct) => (
                       <option key={acct.id} value={acct.id}>
-                        {acct.account_name} ({acct.bank_name} - {acct.account_number}) · Balance: {currencySymbol}{acct.current_balance.toFixed(dec)}
+                        {acct.account_name} · {acct.account_type || "Current Account"} ({currencySymbol}{acct.current_balance.toFixed(dec)})
                       </option>
                     ))}
                   </select>
                 </div>
               )}
 
-              {/* Amount Input with quick amounts */}
               <div>
-                <label className="text-[11px] font-bold text-neutral-700 block mb-1">
-                  Deposit Amount ({currencySymbol}) *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-neutral-700">
+                    Amount ({currencySymbol}) *
+                  </label>
+                  <div className="flex items-center gap-1">
+                    {[100, 500, 1000, 5000].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() =>
+                          setDepositAmount((prev) => String((parseFloat(prev) || 0) + amt))
+                        }
+                        className="px-1.5 py-0.5 rounded-md bg-[#F9FAFB] hover:bg-neutral-200 border border-black/[0.08] text-[10px] font-mono font-semibold text-black transition cursor-pointer"
+                      >
+                        +{amt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-neutral-400 font-mono">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-neutral-400 font-mono">
                     {currencySymbol}
                   </span>
                   <input
@@ -480,167 +594,131 @@ export function ManageMoneyModal({
                     placeholder="0.00"
                     value={depositAmount}
                     onChange={(e) => setDepositAmount(e.target.value)}
-                    className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-black/[0.08] bg-white text-base font-bold font-mono text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
+                    className="w-full pl-7 pr-3 py-2 rounded-xl border border-black/[0.1] bg-white text-sm font-bold font-mono text-black focus:outline-none focus:border-black"
                   />
-                </div>
-
-                <div className="flex items-center gap-1.5 mt-2">
-                  {[100, 500, 1000, 5000].map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setDepositAmount((prev) => String((parseFloat(prev) || 0) + amt))}
-                      className="px-2.5 py-1 rounded-lg bg-[#F9FAFB] hover:bg-neutral-200 border border-black/[0.08] text-[11px] font-mono font-semibold text-black transition cursor-pointer"
-                    >
-                      +{currencySymbol}{amt}
-                    </button>
-                  ))}
                 </div>
               </div>
 
-              {/* Source & Reference */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                    Funding Source / Purpose
+                    Source / Purpose
                   </label>
                   <input
                     type="text"
                     value={depositSource}
                     onChange={(e) => setDepositSource(e.target.value)}
-                    placeholder="e.g. Owner Investment, Float Top-up"
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black placeholder-neutral-400 focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
+                    placeholder="Float top-up"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
                   />
                 </div>
-
                 <div>
                   <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                    Reference / Slip # (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={depositReference}
-                    onChange={(e) => setDepositReference(e.target.value)}
-                    placeholder="e.g. SLIP-1042"
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black placeholder-neutral-400 focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
-                  />
-                </div>
-              </div>
-
-              {/* Date & Notes */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                    Transaction Date
+                    Date
                   </label>
                   <input
                     type="date"
                     value={depositDate}
                     onChange={(e) => setDepositDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                    Notes
-                  </label>
-                  <input
-                    type="text"
-                    value={depositNotes}
-                    onChange={(e) => setDepositNotes(e.target.value)}
-                    placeholder="Details..."
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black placeholder-neutral-400 focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
                   />
                 </div>
               </div>
 
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition active:scale-95 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <ArrowDownLeft className="w-4 h-4" />
-                  <span>{loading ? "Recording..." : "Record Deposit"}</span>
-                </button>
+              <div>
+                <input
+                  type="text"
+                  value={depositNotes}
+                  onChange={(e) => setDepositNotes(e.target.value)}
+                  placeholder="Optional reference / slip # or note..."
+                  className="w-full px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black placeholder-neutral-400 focus:outline-none focus:border-black"
+                />
               </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5" />
+                <span>{loading ? "Recording..." : "Record Deposit"}</span>
+              </button>
             </form>
           )}
 
-          {/* TAB 2: CONTRA TRANSFER */}
+          {/* TAB 2: TRANSFER */}
           {activeTab === "transfer" && (
-            <form onSubmit={handleTransferSubmit} className="space-y-4">
-              {/* Direction Selector */}
+            <form onSubmit={handleTransferSubmit} className="space-y-3">
               <div>
-                <label className="text-[11px] font-bold text-neutral-700 block mb-1.5">
+                <label className="text-[11px] font-bold text-neutral-700 block mb-1">
                   Transfer Direction
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setTransferDirection("CASH_TO_BANK")}
-                    className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                    className={`py-2 px-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
                       transferDirection === "CASH_TO_BANK"
-                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-sm"
+                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-xs"
                         : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
                     }`}
                   >
-                    <div className="flex items-center gap-2 mb-1">
-                      <Wallet className="w-4 h-4 text-emerald-400" />
-                      <ArrowLeftRight className={`w-3.5 h-3.5 ${transferDirection === "CASH_TO_BANK" ? "text-white" : "text-[#0071E3]"}`} />
-                      <Landmark className={`w-4 h-4 ${transferDirection === "CASH_TO_BANK" ? "text-white" : "text-[#0071E3]"}`} />
+                    <div>
+                      <div className="text-xs font-bold">Cash -&gt; Bank</div>
+                      <div className={`text-[10px] ${transferDirection === "CASH_TO_BANK" ? "text-blue-100" : "text-neutral-500"}`}>
+                        Drawer to bank
+                      </div>
                     </div>
-                    <div className="text-xs font-bold">Cash to Bank</div>
-                    <div className={`text-[10px] mt-0.5 ${transferDirection === "CASH_TO_BANK" ? "text-blue-100" : "text-neutral-500"}`}>Drawer to bank</div>
+                    <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setTransferDirection("BANK_TO_CASH")}
-                    className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                    className={`py-2 px-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
                       transferDirection === "BANK_TO_CASH"
-                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-sm"
+                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-xs"
                         : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
                     }`}
                   >
-                    <div className="flex items-center gap-2 mb-1">
-                      <Landmark className={`w-4 h-4 ${transferDirection === "BANK_TO_CASH" ? "text-white" : "text-[#0071E3]"}`} />
-                      <ArrowLeftRight className={`w-3.5 h-3.5 ${transferDirection === "BANK_TO_CASH" ? "text-white" : "text-[#0071E3]"}`} />
-                      <Wallet className="w-4 h-4 text-emerald-400" />
+                    <div>
+                      <div className="text-xs font-bold">Bank -&gt; Cash</div>
+                      <div className={`text-[10px] ${transferDirection === "BANK_TO_CASH" ? "text-blue-100" : "text-neutral-500"}`}>
+                        Bank to drawer
+                      </div>
                     </div>
-                    <div className="text-xs font-bold">Bank to Cash</div>
-                    <div className={`text-[10px] mt-0.5 ${transferDirection === "BANK_TO_CASH" ? "text-blue-100" : "text-neutral-500"}`}>Bank to drawer</div>
+                    <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
                   </button>
                 </div>
               </div>
 
-              {/* Dynamic Flow Summary */}
-              <div className="p-3 rounded-xl bg-white border border-black/[0.08] text-xs flex items-center justify-between">
-                <span className="text-neutral-500">Effect:</span>
-                <span className="font-semibold text-black">
-                  {transferDirection === "CASH_TO_BANK" ? (
-                    <span>Drawer Cash ↓ &nbsp;·&nbsp; Bank Funds ↑</span>
-                  ) : (
-                    <span>Bank Funds ↓ &nbsp;·&nbsp; Drawer Cash ↑</span>
-                  )}
-                </span>
-              </div>
-
-              {/* Connected Bank Account */}
               <div>
-                <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                  Operating Bank Account
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-semibold text-neutral-700">
+                    Bank Account
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("banks");
+                      setBankForm({ ...EMPTY_BANK_FORM, is_primary: bankAccounts.length === 0 });
+                      setFeedback(null);
+                    }}
+                    className="text-[10px] font-bold text-[#0071E3] hover:underline cursor-pointer flex items-center gap-0.5"
+                  >
+                    <Plus className="w-3 h-3" /> Add Bank
+                  </button>
+                </div>
                 <select
+                  aria-label="Operating Bank Account"
                   value={transferBankAccountId}
                   onChange={(e) => setTransferBankAccountId(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-black/[0.12] bg-white text-xs font-semibold text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
+                  className="w-full px-3 py-2 rounded-xl border border-black/[0.12] bg-white text-xs font-semibold text-black focus:outline-none focus:border-black"
                 >
                   {bankAccounts.length > 0 ? (
                     bankAccounts.map((acct) => (
                       <option key={acct.id} value={acct.id}>
-                        {acct.account_name} ({acct.bank_name}) · Current: {currencySymbol}{acct.current_balance.toFixed(dec)}
+                        {acct.account_name} · {acct.account_type || "Current Account"} ({currencySymbol}{acct.current_balance.toFixed(dec)})
                       </option>
                     ))
                   ) : (
@@ -649,27 +727,32 @@ export function ManageMoneyModal({
                 </select>
               </div>
 
-              {/* Transfer Amount */}
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-bold text-neutral-700">
-                    Transfer Amount ({currencySymbol}) *
+                    Amount ({currencySymbol}) *
                   </label>
                   <button
                     type="button"
                     onClick={() => {
-                      const maxAvailable =
-                        transferDirection === "CASH_TO_BANK" ? Math.max(0, cashInHand) : Math.max(0, cashInBank);
-                      setTransferAmount(String(maxAvailable.toFixed(dec)));
+                      const bankBal = selectedTransferAcct?.current_balance ?? cashInBank;
+                      const maxAvail =
+                        transferDirection === "CASH_TO_BANK"
+                          ? Math.max(0, cashInHand)
+                          : Math.max(0, bankBal);
+                      setTransferAmount(String(maxAvail.toFixed(dec)));
                     }}
-                    className="text-[10px] font-semibold text-black hover:underline cursor-pointer"
+                    className="text-[10px] font-semibold text-[#0071E3] hover:underline cursor-pointer"
                   >
                     Max ({currencySymbol}
-                    {(transferDirection === "CASH_TO_BANK" ? cashInHand : cashInBank).toFixed(dec)})
+                    {(transferDirection === "CASH_TO_BANK"
+                      ? cashInHand
+                      : selectedTransferAcct?.current_balance ?? cashInBank
+                    ).toFixed(dec)})
                   </button>
                 </div>
                 <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-neutral-400 font-mono">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-neutral-400 font-mono">
                     {currencySymbol}
                   </span>
                   <input
@@ -680,190 +763,343 @@ export function ManageMoneyModal({
                     placeholder="0.00"
                     value={transferAmount}
                     onChange={(e) => setTransferAmount(e.target.value)}
-                    className="w-full pl-8 pr-3 py-2.5 rounded-xl border border-black/[0.08] bg-white text-base font-bold font-mono text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
+                    className="w-full pl-7 pr-3 py-2 rounded-xl border border-black/[0.1] bg-white text-sm font-bold font-mono text-black focus:outline-none focus:border-black"
                   />
                 </div>
               </div>
 
-              {/* Notes */}
               <div>
-                <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                  Transfer Reference / Note
-                </label>
                 <input
                   type="text"
                   value={transferNotes}
                   onChange={(e) => setTransferNotes(e.target.value)}
-                  placeholder="e.g. Counter deposit"
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black placeholder-neutral-400 focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
+                  placeholder="Transfer reference / note (optional)"
+                  className="w-full px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black placeholder-neutral-400 focus:outline-none focus:border-black"
                 />
               </div>
 
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition active:scale-95 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <ArrowLeftRight className="w-4 h-4" />
-                  <span>{loading ? "Executing..." : "Execute Transfer"}</span>
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                <span>{loading ? "Executing..." : "Execute Transfer"}</span>
+              </button>
             </form>
           )}
 
-          {/* TAB 3: MANAGE BALANCES */}
-          {activeTab === "manage" && (
-            <form onSubmit={handleManageBalancesSubmit} className="space-y-4">
-              <div className="p-4 rounded-2xl bg-[#F9FAFB] border border-black/[0.08] space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-black">
-                    Opening Float Calibration
-                  </h3>
-                  <span className="text-[11px] font-mono font-bold text-black bg-white/10 px-2 py-0.5 rounded-lg border border-black/[0.08]">
-                    Total: {currencySymbol}{(Number(manageOpeningCash || 0) + Number(manageOpeningBank || 0)).toFixed(dec)}
-                  </span>
-                </div>
+          {/* TAB 3: CUSTOM MULTI-BANK ACCOUNTS */}
+          {activeTab === "banks" && !bankForm && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-neutral-700">
+                  Connected Accounts ({bankAccounts.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeedback(null);
+                    setBankForm({ ...EMPTY_BANK_FORM, is_primary: bankAccounts.length === 0 });
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-[11px] font-bold shadow-xs transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Bank Account</span>
+                </button>
+              </div>
 
-                <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-100 border border-black/[0.08] rounded-xl text-xs font-medium">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const total = Number(manageOpeningCash || 0) + Number(manageOpeningBank || 0);
-                      setManageBalanceMode("CASH");
-                      setManageOpeningCash(total);
-                      setManageOpeningBank(0);
-                    }}
-                    className={`py-1 rounded-lg text-center transition cursor-pointer ${
-                      manageBalanceMode === "CASH"
-                        ? "bg-[#1D1D1F] text-white font-bold shadow-sm"
-                        : "text-neutral-600 hover:text-black"
-                    }`}
+              <div className="space-y-2 max-h-[215px] overflow-y-auto pr-0.5">
+                {bankAccounts.map((acct) => (
+                  <div
+                    key={acct.id}
+                    className="p-2.5 rounded-xl bg-[#F9FAFB] border border-black/[0.08] flex items-center justify-between gap-2"
                   >
-                    Cash Only
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const total = Number(manageOpeningCash || 0) + Number(manageOpeningBank || 0);
-                      setManageBalanceMode("BANK");
-                      setManageOpeningCash(0);
-                      setManageOpeningBank(total);
-                    }}
-                    className={`py-1 rounded-lg text-center transition cursor-pointer ${
-                      manageBalanceMode === "BANK"
-                        ? "bg-[#1D1D1F] text-white font-bold shadow-sm"
-                        : "text-neutral-600 hover:text-black"
-                    }`}
-                  >
-                    Bank Only
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setManageBalanceMode("SPLIT")}
-                    className={`py-1 rounded-lg text-center transition cursor-pointer ${
-                      manageBalanceMode === "SPLIT"
-                        ? "bg-[#1D1D1F] text-white font-bold shadow-sm"
-                        : "text-neutral-600 hover:text-black"
-                    }`}
-                  >
-                    Split
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(manageBalanceMode === "CASH" || manageBalanceMode === "SPLIT") && (
-                    <div className={manageBalanceMode === "CASH" ? "sm:col-span-2" : ""}>
-                      <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                        Opening Cash Float ({currencySymbol})
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={manageOpeningCash}
-                        onChange={(e) => setManageOpeningCash(parseFloat(e.target.value) || 0)}
-                        className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-mono font-medium text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
-                      />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-black truncate">
+                          {acct.account_name}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-[#0071E3] border border-blue-200/70 text-[9px] font-bold shrink-0">
+                          {acct.account_type || "Current Account"}
+                        </span>
+                        {acct.is_primary && (
+                          <Star className="w-3 h-3 text-amber-500 fill-amber-500 shrink-0" />
+                        )}
+                      </div>
+                      <div className="text-[10px] text-neutral-500 mt-0.5 truncate">
+                        {acct.bank_name}
+                        {acct.account_number ? ` · #${acct.account_number}` : ""}
+                      </div>
                     </div>
-                  )}
 
-                  {(manageBalanceMode === "BANK" || manageBalanceMode === "SPLIT") && (
-                    <div className={manageBalanceMode === "BANK" ? "sm:col-span-2" : ""}>
-                      <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                        Opening Bank Funds ({currencySymbol})
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={manageOpeningBank}
-                        onChange={(e) => setManageOpeningBank(parseFloat(e.target.value) || 0)}
-                        className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-mono font-medium text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20"
-                      />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono font-bold text-xs text-black mr-1">
+                        {currencySymbol}{acct.current_balance.toFixed(dec)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFeedback(null);
+                          setBankForm({
+                            id: acct.id,
+                            account_name: acct.account_name,
+                            bank_name: acct.bank_name,
+                            account_number: acct.account_number,
+                            account_type: acct.account_type || "Current Account",
+                            opening_deposit: "",
+                            is_primary: acct.is_primary,
+                            created_at: acct.created_at,
+                          });
+                        }}
+                        aria-label={`Edit ${acct.account_name}`}
+                        className="w-7 h-7 rounded-lg bg-white border border-black/[0.08] flex items-center justify-center text-neutral-600 hover:text-black cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      {bankAccounts.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleBankDelete(acct)}
+                          disabled={loading}
+                          aria-label={`Delete ${acct.account_name}`}
+                          className="w-7 h-7 rounded-lg bg-white border border-black/[0.08] flex items-center justify-center text-neutral-500 hover:text-red-600 cursor-pointer disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
-                  )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "banks" && bankForm && (
+            <form onSubmit={handleBankSaveSubmit} className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setBankForm(null)}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-600 hover:text-black cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Accounts</span>
+                </button>
+                <span className="text-[11px] font-bold text-black">
+                  {bankForm.id ? "Edit Bank Account" : "New Bank Account"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
+                    Account Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. SBI Main Shop"
+                    value={bankForm.account_name}
+                    onChange={(e) =>
+                      setBankForm({ ...bankForm, account_name: e.target.value })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-black/[0.1] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
+                    Account Type *
+                  </label>
+                  <select
+                    aria-label="Account Type"
+                    value={bankForm.account_type}
+                    onChange={(e) =>
+                      setBankForm({ ...bankForm, account_type: e.target.value })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-black/[0.1] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
+                  >
+                    {ACCOUNT_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              {/* Owner Capital & Equity */}
-              <div className="p-4 rounded-2xl bg-[#F9FAFB] border border-black/[0.08] space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-black">
-                    Owner Equity Injections
-                  </h3>
-                  <span className="text-[11px] font-mono font-bold text-black bg-white/10 px-2 py-0.5 rounded-lg border border-black/[0.08]">
-                    Total: {currencySymbol}{(Number(manageCapitalCash || 0) + Number(manageCapitalBank || 0)).toFixed(dec)}
-                  </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
+                    Bank Name
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. HDFC Bank"
+                    value={bankForm.bank_name}
+                    onChange={(e) =>
+                      setBankForm({ ...bankForm, bank_name: e.target.value })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-black/[0.1] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
+                  />
                 </div>
-
-                {/* Capital Mode */}
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManageCapitalMode("CASH");
-                      setManageCapitalBank(0);
-                    }}
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition cursor-pointer ${
-                      manageCapitalMode === "CASH"
-                        ? "bg-[#1D1D1F] text-white font-bold shadow-sm"
-                        : "bg-white text-neutral-600 hover:text-black border border-black/[0.06]"
-                    }`}
-                  >
-                    Cash Only
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManageCapitalMode("BANK");
-                      setManageCapitalCash(0);
-                    }}
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition cursor-pointer ${
-                      manageCapitalMode === "BANK"
-                        ? "bg-[#1D1D1F] text-white font-bold shadow-sm"
-                        : "bg-white text-neutral-600 hover:text-black border border-black/[0.06]"
-                    }`}
-                  >
-                    Bank Only
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setManageCapitalMode("SPLIT")}
-                    className={`py-1.5 px-2 rounded-lg text-[11px] font-medium transition cursor-pointer ${
-                      manageCapitalMode === "SPLIT"
-                        ? "bg-[#1D1D1F] text-white font-bold shadow-sm"
-                        : "bg-white text-neutral-600 hover:text-black border border-black/[0.06]"
-                    }`}
-                  >
-                    Split (Both)
-                  </button>
+                <div>
+                  <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
+                    Last 4 / Account #
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 4821"
+                    value={bankForm.account_number}
+                    onChange={(e) =>
+                      setBankForm({ ...bankForm, account_number: e.target.value })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-xl border border-black/[0.1] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
+                  />
                 </div>
+              </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5 items-end">
+                {!bankForm.id ? (
                   <div>
                     <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                      Capital to Cash ({currencySymbol})
+                      Opening Deposit ({currencySymbol})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="0.00"
+                      value={bankForm.opening_deposit}
+                      onChange={(e) =>
+                        setBankForm({ ...bankForm, opening_deposit: e.target.value })
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-xl border border-black/[0.1] bg-white text-xs font-mono font-medium text-black focus:outline-none focus:border-black"
+                    />
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-neutral-500 py-1.5">
+                    Balance updated via Deposit / Transfer.
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#F9FAFB] border border-black/[0.08] cursor-pointer text-xs font-semibold text-black h-[34px]">
+                  <input
+                    type="checkbox"
+                    checked={bankForm.is_primary}
+                    onChange={(e) =>
+                      setBankForm({ ...bankForm, is_primary: e.target.checked })
+                    }
+                    className="accent-[#0071E3] w-3.5 h-3.5 cursor-pointer"
+                  />
+                  <span>Primary Account</span>
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <Landmark className="w-3.5 h-3.5" />
+                <span>{loading ? "Saving..." : "Save Bank Account"}</span>
+              </button>
+            </form>
+          )}
+
+          {/* TAB 4: SIMPLIFIED BALANCES (NON-SCROLLABLE) */}
+          {activeTab === "manage" && (
+            <form onSubmit={handleManageBalancesSubmit} className="space-y-2.5">
+              {/* Opening Float Calibration */}
+              <div className="p-3 rounded-xl bg-[#F9FAFB] border border-black/[0.08] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-black">Opening Float</span>
+                  <div className="flex items-center gap-1 bg-white border border-black/[0.08] rounded-lg p-0.5 text-[10px]">
+                    {(["CASH", "BANK", "SPLIT"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          const total = Number(manageOpeningCash || 0) + Number(manageOpeningBank || 0);
+                          setManageBalanceMode(m);
+                          if (m === "CASH") {
+                            setManageOpeningCash(total);
+                            setManageOpeningBank(0);
+                          } else if (m === "BANK") {
+                            setManageOpeningCash(0);
+                            setManageOpeningBank(total);
+                          }
+                        }}
+                        className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer ${
+                          manageBalanceMode === m ? "bg-[#1D1D1F] text-white" : "text-neutral-600"
+                        }`}
+                      >
+                        {m === "CASH" ? "Cash" : m === "BANK" ? "Bank" : "Split"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] font-semibold text-neutral-600 block mb-0.5">
+                      Cash Float ({currencySymbol})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      disabled={manageBalanceMode === "BANK"}
+                      value={manageOpeningCash}
+                      onChange={(e) => setManageOpeningCash(parseFloat(e.target.value) || 0)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-black/[0.08] bg-white text-xs font-mono font-medium text-black disabled:opacity-45"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-semibold text-neutral-600 block mb-0.5">
+                      Bank Float ({currencySymbol})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      disabled={manageBalanceMode === "CASH"}
+                      value={manageOpeningBank}
+                      onChange={(e) => setManageOpeningBank(parseFloat(e.target.value) || 0)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-black/[0.08] bg-white text-xs font-mono font-medium text-black disabled:opacity-45"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Owner Equity Injections */}
+              <div className="p-3 rounded-xl bg-[#F9FAFB] border border-black/[0.08] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-black">Owner Capital Equity</span>
+                  <div className="flex items-center gap-1 bg-white border border-black/[0.08] rounded-lg p-0.5 text-[10px]">
+                    {(["CASH", "BANK", "SPLIT"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          setManageCapitalMode(m);
+                          if (m === "CASH") setManageCapitalBank(0);
+                          if (m === "BANK") setManageCapitalCash(0);
+                        }}
+                        className={`px-2 py-0.5 rounded-md font-semibold cursor-pointer ${
+                          manageCapitalMode === m ? "bg-[#1D1D1F] text-white" : "text-neutral-600"
+                        }`}
+                      >
+                        {m === "CASH" ? "Cash" : m === "BANK" ? "Bank" : "Split"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] font-semibold text-neutral-600 block mb-0.5">
+                      Capital Cash ({currencySymbol})
                     </label>
                     <input
                       type="number"
@@ -872,13 +1108,12 @@ export function ManageMoneyModal({
                       disabled={manageCapitalMode === "BANK"}
                       value={manageCapitalCash}
                       onChange={(e) => setManageCapitalCash(parseFloat(e.target.value) || 0)}
-                      className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-mono font-medium text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20 disabled:opacity-50"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-black/[0.08] bg-white text-xs font-mono font-medium text-black disabled:opacity-45"
                     />
                   </div>
-
                   <div>
-                    <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                      Capital to Bank ({currencySymbol})
+                    <label className="text-[10px] font-semibold text-neutral-600 block mb-0.5">
+                      Capital Bank ({currencySymbol})
                     </label>
                     <input
                       type="number"
@@ -887,15 +1122,14 @@ export function ManageMoneyModal({
                       disabled={manageCapitalMode === "CASH"}
                       value={manageCapitalBank}
                       onChange={(e) => setManageCapitalBank(parseFloat(e.target.value) || 0)}
-                      className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-mono font-medium text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20 disabled:opacity-50"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-black/[0.08] bg-white text-xs font-mono font-medium text-black disabled:opacity-45"
                     />
                   </div>
                 </div>
               </div>
 
-              {/* Summary */}
-              <div className="p-3 rounded-xl bg-white border border-black/[0.08] text-xs flex items-center justify-between">
-                <span className="text-neutral-400">Total Net Equity:</span>
+              <div className="px-3 py-2 rounded-xl bg-white border border-black/[0.08] text-xs flex items-center justify-between">
+                <span className="text-neutral-500 font-medium">Total Net Equity</span>
                 <span className="font-mono font-bold text-black">
                   {currencySymbol}
                   {(
@@ -907,16 +1141,14 @@ export function ManageMoneyModal({
                 </span>
               </div>
 
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full py-3 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition active:scale-95 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <Sliders className="w-4 h-4" />
-                  <span>{loading ? "Saving..." : "Save Balances"}</span>
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>{loading ? "Saving..." : "Save Balances"}</span>
+              </button>
             </form>
           )}
         </div>

@@ -490,12 +490,18 @@ pub struct PurchaseReturnPayload {
 // BANKING & BUSINESS LOANS (CASH IN HAND, CASH AT BANK, LIABILITIES)
 // ----------------------------------------------------------------------------
 
+fn default_account_type() -> String {
+    "Current Account".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BankAccount {
     pub id: String,
     pub account_name: String,
     pub bank_name: String,
     pub account_number: String,
+    #[serde(default = "default_account_type")]
+    pub account_type: String,
     pub current_balance: f64,
     pub is_primary: bool,
     pub created_at: String,

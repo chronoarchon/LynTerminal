@@ -431,6 +431,7 @@ impl DatabaseManager {
                 account_name TEXT NOT NULL,
                 bank_name TEXT NOT NULL,
                 account_number TEXT NOT NULL,
+                account_type TEXT NOT NULL DEFAULT 'Current Account',
                 current_balance REAL NOT NULL,
                 is_primary INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
@@ -709,6 +710,7 @@ impl DatabaseManager {
         let _ = conn.execute("ALTER TABLE invoices ADD COLUMN reference TEXT DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE expenses ADD COLUMN created_at TEXT DEFAULT ''", []);
         let _ = conn.execute("ALTER TABLE payments ADD COLUMN bank_account_id TEXT DEFAULT ''", []);
+        let _ = conn.execute("ALTER TABLE bank_accounts ADD COLUMN account_type TEXT NOT NULL DEFAULT 'Current Account'", []);
 
         // Hardware / Printer configuration columns on settings
         let _ = conn.execute("ALTER TABLE settings ADD COLUMN printer_type TEXT NOT NULL DEFAULT 'BROWSER_DIALOG'", []);
