@@ -49,7 +49,9 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
   const daysElapsed = licenseStatus?.days_elapsed ?? 0;
 
   const handleOpenStore = async () => {
-    const url = "https://lynterminal.wintershogun.tech/pricing?checkout=windows";
+    const checkoutPlatform =
+      licenseStatus?.platform === "macos" ? "macos" : "windows";
+    const url = `https://lynterminal.wintershogun.tech/pricing?checkout=${checkoutPlatform}`;
     try {
       const { openUrl } = await import("@tauri-apps/plugin-opener");
       await openUrl(url);

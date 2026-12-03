@@ -133,8 +133,8 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({
               <div className="text-[10px] text-neutral-600 font-medium font-mono">ACID Guaranteed</div>
             </div>
           </div>
-          <p className="text-[11px] text-[#86868B] leading-relaxed font-mono truncate">
-            Path: %APPDATA%\lynterminal (Win) · ~/.local/share/com.lynterminal.app (Linux)
+          <p className="text-[11px] text-[#86868B] leading-relaxed font-mono truncate" title="macOS: ~/Library/Application Support/com.lynterminal.app | Windows: %APPDATA%\lynterminal | Linux: ~/.local/share/com.lynterminal.app">
+            Path: ~/Library/Application Support/com.lynterminal.app (macOS) · %APPDATA%\lynterminal (Win) · ~/.local/share/com.lynterminal.app (Linux)
           </p>
         </div>
 

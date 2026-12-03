@@ -1659,7 +1659,17 @@ pub fn get_backups_storage_dir() -> (std::path::PathBuf, std::path::PathBuf) {
         let vault_dir = appdata.join("lynterminal").join("vault");
         (backup_dir, vault_dir)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let app_support = base
+            .join("Library")
+            .join("Application Support")
+            .join("com.lynterminal.app");
+        let backup_dir = app_support.join("backups");
+        let vault_dir = app_support.join("vault");
+        (backup_dir, vault_dir)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let backup_dir = base.join(".local").join("share").join("com.lynterminal.app").join("backups");
         let vault_dir = base.join(".config").join("lynterminal").join("vault");

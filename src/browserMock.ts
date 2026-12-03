@@ -966,6 +966,119 @@ export function initBrowserMock() {
           const days = _args?.days || 90;
           return `Successfully synthesized ${days} days (3 months) of realistic retail operations, daily POS invoices, customer credit tracking, inventory receipts, and double-entry liquidity ledgers.`;
         }
+        case "get_gstr1_report":
+          return {
+            gstin: "27AABCU9603R1ZN",
+            legal_name: "Aether Enterprise",
+            fp: "112026",
+            start_date: _args?.startDate || "2026-11-01",
+            end_date: _args?.endDate || "2026-11-30",
+            total_turnover: 88.24,
+            total_taxable: 74.78,
+            total_igst: 0,
+            total_cgst: 6.73,
+            total_sgst: 6.73,
+            total_cess: 0,
+            b2b: [],
+            b2cl: [],
+            b2cs: [
+              {
+                place_of_supply: "27-Maharashtra",
+                tax_rate: 18,
+                taxable_value: 74.78,
+                igst_amount: 0,
+                cgst_amount: 6.73,
+                sgst_amount: 6.73,
+                cess_amount: 0,
+              },
+            ],
+            hsn_summary: [],
+            doc_summary: [
+              {
+                doc_type: "Invoices for outward supply",
+                from_serial: "INV-2026-0043",
+                to_serial: "INV-2026-0045",
+                total_count: 2,
+                cancelled_count: 0,
+                net_count: 2,
+              },
+            ],
+          };
+        case "get_gstr3b_report":
+          return {
+            gstin: "27AABCU9603R1ZN",
+            legal_name: "Aether Enterprise",
+            fp: "112026",
+            start_date: _args?.startDate || "2026-11-01",
+            end_date: _args?.endDate || "2026-11-30",
+            table31: {
+              outward_taxable_value: 74.78,
+              outward_igst: 0,
+              outward_cgst: 6.73,
+              outward_sgst: 6.73,
+              outward_cess: 0,
+              zero_rated_taxable: 0,
+              nil_exempt_taxable: 0,
+              reverse_charge_taxable: 0,
+              reverse_charge_igst: 0,
+              reverse_charge_cgst: 0,
+              reverse_charge_sgst: 0,
+              reverse_charge_cess: 0,
+            },
+            table4_itc: {
+              itc_igst: 0,
+              itc_cgst: 2.0,
+              itc_sgst: 2.0,
+              itc_cess: 0,
+              itc_ineligible: 0,
+            },
+            net_igst_payable: 0,
+            net_cgst_payable: 4.73,
+            net_sgst_payable: 4.73,
+            net_cess_payable: 0,
+            itc_utilized_igst: 0,
+            itc_utilized_cgst: 2.0,
+            itc_utilized_sgst: 2.0,
+            itc_utilized_cess: 0,
+            total_itc_utilized: 4.0,
+            total_tax_payable: 13.46,
+            total_itc_available: 4.0,
+            net_cash_payable: 9.46,
+          };
+        case "get_sundry_debtors_aging":
+          return [
+            {
+              party_id: "pa-2",
+              party_name: "Sophia Lin & Partners",
+              party_type: "CUSTOMER",
+              tally_ledger_group: "Sundry Debtors",
+              phone: "+1 (555) 0134",
+              email: "ap@sophialin.co",
+              gstin: "27AABCU9603R1ZM",
+              state_name: "Maharashtra",
+              total_outstanding: 145.0,
+              credit_limit: 5000.0,
+              credit_period_days: 30,
+              is_over_limit: false,
+              current_30: 145.0,
+              days_60: 0,
+              days_90: 0,
+              over_90: 0,
+              overdue_count: 0,
+              pending_bills_count: 1,
+            },
+          ];
+        case "get_sundry_creditors_aging":
+          return [];
+        case "get_party_pending_bills":
+          return [];
+        case "list_business_loans":
+        case "list_estimates":
+        case "list_purchase_orders":
+        case "list_purchase_returns":
+        case "list_recurring_bills":
+        case "list_payments":
+          return [];
         case "clear_all_data":
           return "Database purged and re-indexed successfully.";
         default:

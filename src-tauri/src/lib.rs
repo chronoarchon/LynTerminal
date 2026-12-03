@@ -9,12 +9,59 @@ use commands::AppState;
 use std::sync::Mutex;
 use tauri::Manager;
 
+#[cfg(target_os = "macos")]
+fn build_macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{AboutMetadata, MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+    let about_meta = AboutMetadata {
+        name: Some("LynTerminal".into()),
+        version: Some(app.package_info().version.to_string()),
+        copyright: Some("© 2026 Wintershogun Tech Studio".into()),
+        ..Default::default()
+    };
+
+    let app_menu = SubmenuBuilder::new(app, "LynTerminal")
+        .item(&PredefinedMenuItem::about(app, Some("About LynTerminal"), Some(about_meta))?)
+        .separator()
+        .item(&PredefinedMenuItem::services(app, None)?)
+        .separator()
+        .item(&PredefinedMenuItem::hide(app, None)?)
+        .item(&PredefinedMenuItem::hide_others(app, None)?)
+        .item(&PredefinedMenuItem::show_all(app, None)?)
+        .separator()
+        .item(&PredefinedMenuItem::quit(app, None)?)
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "Edit")
+        .item(&PredefinedMenuItem::undo(app, None)?)
+        .item(&PredefinedMenuItem::redo(app, None)?)
+        .separator()
+        .item(&PredefinedMenuItem::cut(app, None)?)
+        .item(&PredefinedMenuItem::copy(app, None)?)
+        .item(&PredefinedMenuItem::paste(app, None)?)
+        .item(&PredefinedMenuItem::select_all(app, None)?)
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(app, "Window")
+        .item(&PredefinedMenuItem::minimize(app, None)?)
+        .item(&PredefinedMenuItem::maximize(app, None)?)
+        .separator()
+        .item(&PredefinedMenuItem::close_window(app, None)?)
+        .build()?;
+
+    MenuBuilder::new(app)
+        .item(&app_menu)
+        .item(&edit_menu)
+        .item(&window_menu)
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let db = DatabaseManager::new().expect("Failed to initialize LynTerminal database");
     let state = Mutex::new(AppState { db });
 
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Instantly reveal and focus the window upon launch without artificial delay
@@ -24,7 +71,14 @@ pub fn run() {
                 let _ = main_win.set_focus();
             }
             Ok(())
-        })
+        });
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(build_macos_menu);
+    }
+
+    let app = builder
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             commands::show_main_window,
@@ -134,8 +188,27 @@ pub fn run() {
             printer::test_print_receipt,
             printer::open_cash_drawer,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running LynTerminal application");
+        .build(tauri::generate_context!())
+        .expect("error while building LynTerminal application");
+
+    app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } = event
+        {
+            if !has_visible_windows {
+                if let Some(main_win) = app_handle.get_webview_window("main") {
+                    let _ = main_win.unminimize();
+                    let _ = main_win.show();
+                    let _ = main_win.set_focus();
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app_handle, event);
+    });
 }
 
 #[cfg(test)]

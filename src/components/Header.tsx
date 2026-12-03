@@ -12,6 +12,7 @@ import {
 import type { Settings, LicenseStatus } from "../types";
 import { Logo } from "./Logo";
 import { useCurrency } from "../context/CurrencyContext";
+import { formatShortcut } from "../utils/platform";
 
 interface HeaderProps {
   settings: Settings | null;
@@ -61,7 +62,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         <div
           className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1 rounded-xl bg-[#F5F5F7] border border-black/[0.05] group transition cursor-pointer hover:bg-neutral-200/70 min-w-0"
-          title="Store Profile & Logo Active (Ctrl+V anywhere to paste image)"
+          title={`Store Profile & Logo Active (${formatShortcut("V")} anywhere to paste image)`}
           onClick={() => {
             window.dispatchEvent(new CustomEvent("lynterminal_open_image_paste"));
           }}
@@ -133,12 +134,12 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={onLockApp}
             className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold shadow-2xs transition apple-press cursor-pointer whitespace-nowrap shrink-0"
-            title="Lock Workstation (Ctrl+L)"
+            title={`Lock Workstation (${formatShortcut("L")})`}
           >
             <Lock className="w-3.5 h-3.5 text-neutral-600 shrink-0" />
             <span className="hidden sm:inline">Lock</span>
             <kbd className="hidden md:inline-block ml-0.5 px-1 py-0.5 bg-black/[0.05] rounded text-[9px] font-mono text-neutral-500">
-              Ctrl+L
+              {formatShortcut("L")}
             </kbd>
           </button>
         )}
