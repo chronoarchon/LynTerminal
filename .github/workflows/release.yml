@@ -22,9 +22,11 @@ jobs:
       matrix:
         include:
           - platform: 'ubuntu-22.04'
-            args: ''
+            args: '--bundles deb,rpm'
           - platform: 'windows-latest'
-            args: ''
+            args: '--bundles nsis,msi'
+          - platform: 'macos-latest'
+            args: '--target universal-apple-darwin --bundles app,dmg'
     runs-on: ${{ matrix.platform }}
 
     steps:
@@ -38,6 +40,10 @@ jobs:
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Add macOS Universal Rust Targets
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
 
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
@@ -64,10 +70,20 @@ jobs:
           bun install
           bun run build
 
+      - name: Run macOS Rust Backend Test Suite
+        if: matrix.platform == 'macos-latest'
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
+
       - name: Build Tauri Application & Publish Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'LynTerminal v__VERSION__'
@@ -76,18 +92,18 @@ jobs:
 
             Fast, Minimalist, 100% Offline-First, Zero-Telemetry Business OS and Full Indian GST Accounting Terminal for Retail Stores, Boutiques, Showrooms, Warehouses & Modern Enterprises.
 
-            ### ⚡ Instant 1-Line Universal Linux Install:
-            ```bash
-            curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
-            ```
+            ### Downloads
+            - **macOS (Universal Intel x86_64 + Apple Silicon M1–M4):** Download the `.dmg`, open it, and drag **lynterminal** to **Applications**.
+            - **Windows (x64):** Download the NSIS `.exe` or `.msi` installer.
+            - **Linux (Universal 1-Line Install):**
+              ```bash
+              curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
+              ```
 
-            ### ✨ Key Highlights in v1.5.4:
-            - **Linux WebKitGTK Glitch Fix & Hardware Stabilization**: Eradicated screen tearing, black canvas artifacts, and display glitches by default.
-            - **Resilient Auto-Updater & Persistent State**: Seamless updater lifecycle with clean process detachment, atomic binary replacement, and persistent state management.
-            - **PDF Engine & CSS Counter Fix**: Eliminated `counterIncrement` runtime exceptions; reliable 80mm thermal and A4 bill printing.
-            - **Rule 48 CGST Statutory Bill Prints**: Original (Recipient), Duplicate (Transporter), and Triplicate (Supplier) tax invoice generation.
-            - **70% White / 30% Black Luxury Monochrome UI**: Modernized all 23 modals, inputs, and tables with crystal-clear contrast.
-            - **Windows Commercial Edition (14-Day Free Trial)**: Hardware node fingerprinting, offline SHA-256 license verification, and multi-currency billing.
+            ### Highlights
+            - **macOS Universal Desktop Support**: Native `x86_64` + `aarch64` build, Apple menu integration, CUPS & USB serial thermal printing, and `~/Library/Application Support/com.lynterminal.app` storage.
+            - **Windows & macOS Commercial Edition (7-Day Free Trial)**: Offline SHA-256 license verification and multi-currency billing.
+            - **Full India GST Suite & Rule 48 Prints**: Multi-bank custom accounts, CGST/SGST/IGST splits, GSTR-1/GSTR-3B, and 80mm thermal / A4 PDF billing.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

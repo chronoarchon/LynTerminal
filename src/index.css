@@ -425,6 +425,17 @@
   animation: none !important;
 }
 
+/* Keep tall modals reachable on compact desktop screens (e.g. 1366x768) without clipping dropdowns */
+@media screen {
+  .fixed.inset-0 {
+    overflow-y: auto;
+  }
+  .fixed.inset-0 > div {
+    margin-top: auto;
+    margin-bottom: auto;
+  }
+}
+
 /* Hide scrollbar utility */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

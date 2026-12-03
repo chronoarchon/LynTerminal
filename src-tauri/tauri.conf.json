@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "LynTerminal — Modern Business OS",
-        "width": 1280,
-        "height": 820,
+        "width": 1240,
+        "height": 710,
         "minWidth": 360,
         "minHeight": 540,
         "center": true,
@@ -30,7 +30,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi", "deb", "rpm"],
+    "targets": ["nsis", "msi", "deb", "rpm", "app", "dmg"],
+    "category": "Business",
+    "copyright": "Copyright © 2026 Wintershogun Tech Studio",
     "publisher": "Wintershogun Tech Studio",
     "homepage": "https://lynterminal.wintershogun.tech",
     "shortDescription": "Global Offline Business OS & Multi-Currency POS",
@@ -42,6 +44,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "dmg": {
+        "appPosition": { "x": 180, "y": 170 },
+        "applicationFolderPosition": { "x": 480, "y": 170 },
+        "windowSize": { "width": 660, "height": 400 }
+      }
+    },
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper",

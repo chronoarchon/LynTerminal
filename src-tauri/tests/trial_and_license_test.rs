@@ -40,7 +40,14 @@ fn test_offline_cryptographic_license_validation() {
     let res1 = verify_offline_license_key(&key1);
     assert!(res1.is_ok(), "Valid generated key must verify successfully offline");
     let (tier, normalized) = res1.unwrap();
-    assert_eq!(tier, "Commercial Windows Lifetime");
+    let expected_tier = if cfg!(target_os = "macos") {
+        "Commercial macOS Lifetime"
+    } else if cfg!(target_os = "windows") {
+        "Commercial Windows Lifetime"
+    } else {
+        "Commercial Lifetime"
+    };
+    assert_eq!(tier, expected_tier);
     assert_eq!(normalized, key1);
 
     // 2. Also accept "WS-COMM-..." prefix and keys with spaces instead of hyphens
@@ -84,7 +91,12 @@ fn test_license_activation_persists_in_sqlite() {
     #[cfg(not(target_os = "linux"))]
     {
         assert_eq!(activated.license_key, Some(key.clone()));
-        assert_eq!(activated.license_tier, Some("Commercial Windows Lifetime".to_string()));
+        let expected_tier = if cfg!(target_os = "macos") {
+            "Commercial macOS Lifetime"
+        } else {
+            "Commercial Windows Lifetime"
+        };
+        assert_eq!(activated.license_tier, Some(expected_tier.to_string()));
         assert_eq!(activated.customer_email, Some("merchant@store.local".to_string()));
     }
 
@@ -280,7 +292,12 @@ fn test_razorpay_keygen_activation_unlock_and_negative_tamper_smoke() {
     {
         assert_eq!(activated.license_key, Some(razorpay_key.clone()));
         assert_eq!(activated.customer_email, Some("licensed_merchant@kirana.store".to_string()));
-        assert_eq!(activated.license_tier, Some("Commercial Windows Lifetime".to_string()));
+        let expected_tier = if cfg!(target_os = "macos") {
+            "Commercial macOS Lifetime"
+        } else {
+            "Commercial Windows Lifetime"
+        };
+        assert_eq!(activated.license_tier, Some(expected_tier.to_string()));
     }
 
     assert!(!db.is_trial_expired(), "is_trial_expired must return false");

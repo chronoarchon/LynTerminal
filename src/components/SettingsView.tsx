@@ -32,6 +32,7 @@ import { INDIAN_STATES } from "../modules/india_gst/gstUtils";
 import { sanitizeGstSettings } from "../modules/india_gst/gstDefaults";
 import { ManageMoneyModal } from "./ManageMoneyModal";
 import { printPdfDocument } from "../utils/printPdf";
+import { formatShortcut } from "../utils/platform";
 
 interface SettingsViewProps {
   settings: Settings | null;
@@ -677,9 +678,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   window.dispatchEvent(new CustomEvent("lynterminal_open_image_paste"));
                 }}
                 className="px-3 py-1.5 rounded-xl bg-white border border-black/[0.08] hover:bg-neutral-50 text-xs font-semibold text-black transition cursor-pointer shadow-2xs flex items-center gap-1.5"
-                title="Paste image directly from clipboard (Ctrl+V)"
+                title={`Paste image directly from clipboard (${formatShortcut("V")})`}
               >
-                <span>Paste (Ctrl+V)</span>
+                <span>Paste ({formatShortcut("V")})</span>
               </button>
 
               {customLogo && (
@@ -1415,7 +1416,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <option value="BROWSER_DIALOG">System / PDF Print Dialog</option>
               <option value="OS_SPOOLER">OS Thermal Spooler (Raw USB / Bluetooth / Windows / CUPS)</option>
               <option value="NETWORK_9100">Ethernet / Wi-Fi Thermal Printer (TCP Port 9100)</option>
-              <option value="SERIAL">Serial / COM Port (COMx / /dev/ttyUSB0)</option>
+              <option value="SERIAL">Serial / COM Port (COMx / /dev/ttyUSB0 / /dev/cu.usbserial-*)</option>
               <option value="USB_RAW">Direct USB Device (/dev/usb/lp0 or Raw Queue)</option>
             </select>
           </div>
@@ -1430,7 +1431,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 formData.printer_type === "NETWORK_9100"
                   ? "192.168.1.100:9100"
                   : formData.printer_type === "SERIAL"
-                  ? "COM3 or /dev/ttyUSB0"
+                  ? "COM3, /dev/ttyUSB0, or /dev/cu.usbserial-0001"
                   : formData.printer_type === "USB_RAW"
                   ? "/dev/usb/lp0 or Printer Name"
                   : "Select or type printer name..."
@@ -1900,8 +1901,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <p className="text-[11px] text-[#86868B] mt-1 leading-relaxed">
                 {authState?.has_account
-                  ? "Immediately lock this screen when stepping away. Requires password to unlock. Shortcut: Ctrl+L."
-                  : "Immediately lock this screen when stepping away. Click Unlock to resume—no password needed. Shortcut: Ctrl+L."}
+                  ? `Immediately lock this screen when stepping away. Requires password to unlock. Shortcut: ${formatShortcut("L")}.`
+                  : `Immediately lock this screen when stepping away. Click Unlock to resume—no password needed. Shortcut: ${formatShortcut("L")}.`}
               </p>
             </div>
             <button
@@ -1909,7 +1910,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={handleManualLock}
               className="w-full py-2 rounded-xl border border-black/[0.08] bg-white hover:bg-neutral-50 text-[#1D1D1F] text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
             >
-              Lock Now (Ctrl+L)
+              Lock Now ({formatShortcut("L")})
             </button>
           </div>
 
@@ -2129,7 +2130,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
             {licenseStatus?.platform !== "linux" && !licenseStatus?.is_licensed && (
               <a
-                href="https://lynterminal.wintershogun.tech/pricing?checkout=windows"
+                href={`https://lynterminal.wintershogun.tech/pricing?checkout=${
+                  licenseStatus?.platform === "macos" ? "macos" : "windows"
+                }`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition apple-press cursor-pointer"

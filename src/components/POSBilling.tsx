@@ -693,7 +693,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full bg-[#F5F5F7] overflow-hidden relative select-none">
-      {/* 7-Day Free Trial Expired Warning Banner — Windows only */}
+      {/* 7-Day Free Trial Expired Warning Banner — Windows & macOS */}
       {licenseStatus?.is_expired && licenseStatus?.platform !== "linux" && (
         <div className="w-full bg-rose-50 border-b border-rose-200 px-4 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 z-30 shrink-0">
           <div className="flex items-center gap-2 text-xs text-rose-800 font-medium">
@@ -702,7 +702,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <a
-              href="https://lynterminal.wintershogun.tech/pricing?checkout=windows"
+              href={`https://lynterminal.wintershogun.tech/pricing?checkout=${
+                licenseStatus?.platform === "macos" ? "macos" : "windows"
+              }`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"

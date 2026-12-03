@@ -8,6 +8,7 @@ import {
   Receipt,
   Sparkles,
 } from "lucide-react";
+import { formatShortcut } from "../../utils/platform";
 
 interface ImagePasteModalProps {
   onNavigateTab?: (tab: string) => void;
@@ -269,7 +270,7 @@ export const ImagePasteModal: React.FC<ImagePasteModalProps> = ({ onNavigateTab 
 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-black/[0.06] bg-neutral-50 flex items-center justify-between text-[11px] text-[#86868B]">
-          <span>Tip: Press <kbd className="px-1.5 py-0.5 rounded bg-white border border-black/10 font-mono text-[10px]">Ctrl+V</kbd> anywhere to paste</span>
+          <span>Tip: Press <kbd className="px-1.5 py-0.5 rounded bg-white border border-black/10 font-mono text-[10px]">{formatShortcut("V")}</kbd> anywhere to paste</span>
           <button
             onClick={() => setIsOpen(false)}
             className="font-medium text-neutral-600 hover:text-black cursor-pointer"

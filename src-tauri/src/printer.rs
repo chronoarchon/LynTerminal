@@ -654,16 +654,21 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
             }
         }
 
-        // Direct Linux USB & Serial thermal printer devices
+        // Direct Unix USB & Serial thermal printer devices
         for dir in ["/dev/usb", "/dev"] {
             if let Ok(entries) = std::fs::read_dir(dir) {
                 for entry in entries.filter_map(Result::ok) {
                     let path_str = entry.path().to_string_lossy().to_string();
                     let fname = entry.file_name().to_string_lossy().to_string();
-                    if (dir == "/dev/usb" && fname.starts_with("lp"))
+                    let is_linux_dev = (dir == "/dev/usb" && fname.starts_with("lp"))
                         || fname.starts_with("ttyUSB")
-                        || fname.starts_with("ttyACM")
-                    {
+                        || fname.starts_with("ttyACM");
+                    let is_macos_serial = dir == "/dev"
+                        && (fname.starts_with("cu.usbserial")
+                            || fname.starts_with("cu.usbmodem")
+                            || fname.starts_with("cu.wchusbserial")
+                            || fname.starts_with("cu.SLAB_USBtoUART"));
+                    if is_linux_dev || is_macos_serial {
                         let ptype = if dir == "/dev/usb" { "USB_RAW" } else { "SERIAL" };
                         devices.push(PrinterDeviceInfo {
                             name: format!("Direct Device ({})", path_str),

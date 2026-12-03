@@ -66,46 +66,100 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   return (
-    <aside className="hidden lg:flex w-64 bg-[#161618] border-r border-white/[0.08] flex-col justify-between shrink-0 select-none text-[#F5F5F7]">
-      <div>
-        {/* Top Brand header */}
-        <div className="h-14 px-5 flex items-center border-b border-white/[0.08]">
-          <Logo />
-        </div>
+    <aside className="hidden lg:flex w-64 h-full bg-[#161618] border-r border-white/[0.08] flex-col shrink-0 select-none text-[#F5F5F7]">
+      {/* Top Brand header */}
+      <div className="h-14 px-5 flex items-center border-b border-white/[0.08] shrink-0">
+        <Logo />
+      </div>
 
-        {/* Navigation list */}
-        <nav className="p-3 space-y-1 overflow-y-auto max-h-[calc(100vh-8.5rem)]">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
+      {/* Navigation list */}
+      <nav
+        className={`flex-1 min-h-0 px-3 overflow-y-auto ${
+          showGst ? "py-2 space-y-0.5" : "py-3 space-y-1"
+        }`}
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeTab === item.id;
 
-            return (
-              <button
-                key={item.id}
-                onClick={() => onSelectTab(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors apple-press cursor-pointer ${
-                  isActive
-                    ? "bg-white text-black font-bold"
-                    : "text-[#A1A1A6] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <Icon
-                    className={`w-4 h-4 transition-colors ${
-                      isActive ? "text-black stroke-[2.5]" : "text-[#86868B]"
-                    }`}
-                  />
-                  <span>{item.label}</span>
-                </div>
+          return (
+            <button
+              key={item.id}
+              onClick={() => onSelectTab(item.id)}
+              className={`w-full flex items-center justify-between px-3 ${
+                showGst ? "py-1.5" : "py-2"
+              } rounded-xl text-xs font-medium transition-colors apple-press cursor-pointer ${
+                isActive
+                  ? "bg-white text-black font-bold"
+                  : "text-[#A1A1A6] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Icon
+                  className={`w-4 h-4 shrink-0 transition-colors ${
+                    isActive ? "text-black stroke-[2.5]" : "text-[#86868B]"
+                  }`}
+                />
+                <span className="truncate">{item.label}</span>
+              </div>
 
-                <div className="flex items-center gap-1.5">
-                  {item.count !== undefined && (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-600 text-white">
-                      {item.count}
-                    </span>
-                  )}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {item.count !== undefined && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-600 text-white">
+                    {item.count}
+                  </span>
+                )}
+                <kbd
+                  className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                    isActive
+                      ? "bg-black/10 text-black font-bold"
+                      : "bg-white/[0.06] text-[#86868B]"
+                  }`}
+                >
+                  {item.key}
+                </kbd>
+              </div>
+            </button>
+          );
+        })}
+
+        {/* India GST & Accounting Section (Conditional: INR currency & GST Enabled) */}
+        {showGst && (
+          <>
+            <div className="pt-2 pb-1 px-3 flex items-center justify-between border-t border-white/[0.08] mt-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#86868B]">
+                India GST & Accounting
+              </span>
+              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-white border border-white/10">
+                GST
+              </span>
+            </div>
+
+            {gstNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => onSelectTab(item.id)}
+                  className={`w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-xs font-medium transition-colors apple-press cursor-pointer ${
+                    isActive
+                      ? "bg-white text-black font-bold"
+                      : "text-[#A1A1A6] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 transition-colors ${
+                        isActive ? "text-black stroke-[2.5]" : "text-[#86868B]"
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </div>
+
                   <kbd
-                    className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                    className={`text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
                       isActive
                         ? "bg-black/10 text-black font-bold"
                         : "bg-white/[0.06] text-[#86868B]"
@@ -113,65 +167,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   >
                     {item.key}
                   </kbd>
-                </div>
-              </button>
-            );
-          })}
-
-          {/* India GST & Accounting Section (Conditional: INR currency & GST Enabled) */}
-          {showGst && (
-            <>
-              <div className="pt-3 pb-1 px-3 flex items-center justify-between border-t border-white/[0.08] mt-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#86868B]">
-                  India GST & Accounting
-                </span>
-                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-white border border-white/10">
-                  GST
-                </span>
-              </div>
-
-              {gstNavItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => onSelectTab(item.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-colors apple-press cursor-pointer ${
-                      isActive
-                        ? "bg-white text-black font-bold"
-                        : "text-[#A1A1A6] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <Icon
-                        className={`w-4 h-4 transition-colors ${
-                          isActive ? "text-black stroke-[2.5]" : "text-[#86868B]"
-                        }`}
-                      />
-                      <span>{item.label}</span>
-                    </div>
-
-                    <kbd
-                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
-                        isActive
-                          ? "bg-black/10 text-black font-bold"
-                          : "bg-white/[0.06] text-[#86868B]"
-                      }`}
-                    >
-                      {item.key}
-                    </kbd>
-                  </button>
-                );
-              })}
-            </>
-          )}
-        </nav>
-      </div>
+                </button>
+              );
+            })}
+          </>
+        )}
+      </nav>
 
       {/* Terminal Info Footer & License Badge */}
-      <div className="p-3.5 border-t border-white/[0.08] bg-black/20 space-y-2">
+      <div className="p-3 border-t border-white/[0.08] bg-black/20 space-y-2 shrink-0">
         {licenseStatus && licenseStatus.platform !== "linux" && (
           <button
             onClick={onOpenLicenseModal}

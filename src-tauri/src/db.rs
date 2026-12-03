@@ -45,7 +45,15 @@ pub fn verify_offline_license_key(key: &str) -> std::result::Result<(String, Str
         return Err("Cryptographic signature verification failed. Invalid license key.".to_string());
     }
 
-    Ok(("Commercial Windows Lifetime".to_string(), cleaned))
+    let tier = if cfg!(target_os = "macos") {
+        "Commercial macOS Lifetime"
+    } else if cfg!(target_os = "windows") {
+        "Commercial Windows Lifetime"
+    } else {
+        "Commercial Lifetime"
+    };
+
+    Ok((tier.to_string(), cleaned))
 }
 
 pub fn generate_offline_license_key(p1: &str, p2: &str) -> String {
@@ -121,6 +129,41 @@ impl DatabaseManager {
     }
 
     fn get_db_path() -> PathBuf {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(home) = std::env::var("HOME") {
+                let app_support = PathBuf::from(&home).join("Library").join("Application Support");
+                let target_db = app_support.join("com.lynterminal.app").join("lynterminal.db");
+                let legacy_mac_db = app_support.join("com.lyndesk.app").join("lyndesk.db");
+                let legacy_xdg_db = PathBuf::from(&home)
+                    .join(".local")
+                    .join("share")
+                    .join("com.lynterminal.app")
+                    .join("lynterminal.db");
+
+                if !target_db.exists() {
+                    let source = if legacy_xdg_db.exists() {
+                        Some(legacy_xdg_db)
+                    } else if legacy_mac_db.exists() {
+                        Some(legacy_mac_db)
+                    } else {
+                        None
+                    };
+                    if let Some(old_db) = source {
+                        if let Some(parent) = target_db.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        if let Err(e) = std::fs::copy(&old_db, &target_db) {
+                            eprintln!("[LynTerminal Migration] Notice: Failed to migrate macOS database: {}", e);
+                        } else {
+                            eprintln!("[LynTerminal Migration] Migrated database to {:?}", target_db);
+                        }
+                    }
+                }
+                return target_db;
+            }
+        }
+
         let (target_db, old_db) = if let Ok(app_data) = std::env::var("APPDATA") {
             // Windows AppData
             (
@@ -1117,7 +1160,7 @@ impl DatabaseManager {
 
         // ── Linux Community Edition ─────────────────────────────────────────
         // Linux is FREE. No trial enforcement, no license UI, no expiry.
-        // Windows keeps the full commercial trial / license flow.
+        // Windows & macOS keep the full 7-day commercial trial / license flow.
         #[cfg(target_os = "linux")]
         {
             return Ok(LicenseStatus {

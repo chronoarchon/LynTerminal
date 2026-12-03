@@ -15,6 +15,7 @@ import { useAppleDialog } from "./common/AppleDialog";
 import { AppleSelect } from "./common/AppleSelect";
 import { useCurrency } from "../context/CurrencyContext";
 import { formatLocalDate } from "../utils/dateUtils";
+import { formatShortcut } from "../utils/platform";
 
 interface ExpensesViewProps {
   settings: Settings | null;
@@ -802,7 +803,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       {receiptImage ? "Receipt Photo Attached" : "Attach Receipt Screenshot"}
                     </div>
                     <div className="text-[10px] text-neutral-500 mb-1.5">
-                      Paste from clipboard (Ctrl+V) or browse image file
+                      Paste from clipboard ({formatShortcut("V")}) or browse image file
                     </div>
                     <div className="flex items-center gap-2">
                       <input

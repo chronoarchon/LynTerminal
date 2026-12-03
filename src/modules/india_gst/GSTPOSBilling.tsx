@@ -602,7 +602,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <a
-              href="https://lynterminal.wintershogun.tech/pricing?checkout=windows"
+              href={`https://lynterminal.wintershogun.tech/pricing?checkout=${
+                licenseStatus?.platform === "macos" ? "macos" : "windows"
+              }`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
