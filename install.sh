@@ -8,9 +8,12 @@ set -e
 
 VERSION="1.7.4"
 PRIMARY_URL="https://lynterminal.wintershogun.tech/lynterminal"
+RELEASE_URL="https://github.com/chronoarchon/LynTerminal/releases/download/v${VERSION}/lynterminal.gz"
+LATEST_RELEASE_URL="https://github.com/chronoarchon/LynTerminal/releases/latest/download/lynterminal.gz"
 CDN_URL="https://cdn.jsdelivr.net/gh/chronoarchon/LynTerminal@main"
-RAW_URL="https://raw.githubusercontent.com/chronoarchon/LynTerminal@main"
+RAW_URL="https://raw.githubusercontent.com/chronoarchon/LynTerminal/main"
 ARCH="$(uname -m)"
+OS_TYPE="$(uname -s)"
 
 # Color & Style Setup
 setup_colors() {
@@ -112,9 +115,15 @@ box_row "        ${GRAY}Offline-First • Zero-Telemetry • Linux Native${RESET
 box_bottom
 echo ""
 
-# System Architecture Check
+# Operating System & Architecture Check
+if [ "$OS_TYPE" = "Darwin" ]; then
+    echo -e "${AMBER}${BOLD}ℹ macOS Detected:${RESET} LynTerminal provides a native Universal .dmg (Apple Silicon M1–M4 + Intel)."
+    echo -e "  Download directly from: ${CYAN}https://lynterminal.wintershogun.tech/download#macos${RESET}"
+    exit 0
+fi
+
 if [ "$ARCH" != "x86_64" ]; then
-    echo -e "${RED}${BOLD}✖ Unsupported Architecture:${RESET} LynTerminal provides precompiled binaries for x86_64 Linux (detected: ${ARCH})."
+    echo -e "${RED}${BOLD}✖ Unsupported Architecture:${RESET} LynTerminal provides precompiled Linux binaries for x86_64 (detected: ${ARCH})."
     exit 1
 fi
 
@@ -154,25 +163,37 @@ else
     echo -e "      ${BLUE}➜${RESET} Downloading package bundle from ${BOLD}lynterminal.wintershogun.tech${RESET}..."
     DOWNLOADED=false
 
-    # Attempt 1: Official custom domain via Cloudflare
-    if curl -fSL --progress-bar "${PRIMARY_URL}/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
+    # Attempt 1: Official GitHub Release asset for exact version
+    if curl -fSL --progress-bar "${RELEASE_URL}" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null && gzip -t "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
         DOWNLOADED=true
-        echo -e "      ${GREEN}✔${RESET} Verified download via lynterminal.wintershogun.tech CDN"
+        echo -e "      ${GREEN}✔${RESET} Verified download via GitHub Releases (v${VERSION})"
     fi
 
-    # Attempt 2: Global jsDelivr CDN Mirror
+    # Attempt 2: Official custom domain via Cloudflare
     if [ "$DOWNLOADED" = false ]; then
-        echo -e "      ${AMBER}➜${RESET} Primary CDN busy, trying jsDelivr global mirror..."
-        if curl -fSL --progress-bar "${CDN_URL}/bin/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
+        echo -e "      ${AMBER}➜${RESET} Trying lynterminal.wintershogun.tech edge mirror..."
+        if curl -fSL --progress-bar "${PRIMARY_URL}/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null && gzip -t "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
             DOWNLOADED=true
-            echo -e "      ${GREEN}✔${RESET} Downloaded from global CDN mirror"
+            echo -e "      ${GREEN}✔${RESET} Verified download via lynterminal.wintershogun.tech CDN"
         fi
     fi
 
-    # Attempt 3: Direct GitHub Raw
+    # Attempt 3: GitHub latest release redirect
     if [ "$DOWNLOADED" = false ]; then
-        echo -e "      ${AMBER}➜${RESET} Falling back to GitHub direct source..."
-        if curl -fSL --progress-bar "${RAW_URL}/bin/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz"; then
+        echo -e "      ${AMBER}➜${RESET} Trying GitHub latest release mirror..."
+        if curl -fSL --progress-bar "${LATEST_RELEASE_URL}" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null && gzip -t "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
+            DOWNLOADED=true
+            echo -e "      ${GREEN}✔${RESET} Downloaded from GitHub latest release"
+        fi
+    fi
+
+    # Attempt 4: jsDelivr / GitHub Raw fallback if bin bundle exists in tree
+    if [ "$DOWNLOADED" = false ]; then
+        echo -e "      ${AMBER}➜${RESET} Trying CDN fallback mirrors..."
+        if curl -fSL --progress-bar "${CDN_URL}/bin/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null && gzip -t "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
+            DOWNLOADED=true
+            echo -e "      ${GREEN}✔${RESET} Downloaded from global CDN mirror"
+        elif curl -fSL --progress-bar "${RAW_URL}/bin/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null && gzip -t "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
             DOWNLOADED=true
             echo -e "      ${GREEN}✔${RESET} Downloaded from GitHub source"
         fi

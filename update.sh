@@ -83,8 +83,9 @@ if [ -f "$LOCAL_BIN" ]; then
     echo -e "${GREEN}==>${RESET} Extracting local release bundle: $LOCAL_BIN"
     gzip -dc "$LOCAL_BIN" > "$TARGET_BIN"
 else
-    echo -e "${BLUE}==>${RESET} Downloading latest release binary from GitHub..."
-    curl -fSL "${REPO_RAW}/bin/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz"
+    echo -e "${BLUE}==>${RESET} Downloading latest release binary from GitHub Releases (${LATEST_TAG})..."
+    curl -fSL "https://github.com/${REPO}/releases/download/${LATEST_TAG}/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz"
+    gzip -t "$TEMP_DIR/lynterminal.gz"
     gzip -dc "$TEMP_DIR/lynterminal.gz" > "$TARGET_BIN"
 fi
 
