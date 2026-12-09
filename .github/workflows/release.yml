@@ -28,9 +28,6 @@ jobs:
           - platform: 'windows-latest'
             artifact_name: 'windows-packages'
             args: '--bundles nsis,msi'
-          - platform: 'macos-latest'
-            artifact_name: 'macos-packages'
-            args: '--target universal-apple-darwin --bundles app,dmg'
     runs-on: ${{ matrix.platform }}
 
     steps:
@@ -44,10 +41,6 @@ jobs:
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Add macOS Universal Rust Targets
-        if: matrix.platform == 'macos-latest'
-        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
 
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
@@ -117,30 +110,6 @@ jobs:
           }
           Get-ChildItem staging/ | Format-Table Name, Length -AutoSize
 
-      - name: Verify Release Binary (Keygen Stripped) & Stage OS Packages (macOS)
-        if: matrix.platform == 'macos-latest'
-        run: |
-          set -euo pipefail
-          MAC_BIN=""
-          for candidate in \
-            "src-tauri/target/universal-apple-darwin/release/lynterminal" \
-            "src-tauri/target/release/lynterminal"; do
-            if [ -f "$candidate" ]; then
-              MAC_BIN="$candidate"
-              break
-            fi
-          done
-          test -n "$MAC_BIN"
-          bun run release verify-binary "$MAC_BIN"
-          mkdir -p staging
-          for d in src-tauri/target/universal-apple-darwin/release/bundle src-tauri/target/release/bundle; do
-            if [ -d "$d" ]; then
-              find "$d" -type f -name "*.dmg" -exec cp {} staging/ \;
-            fi
-          done
-          test -n "$(ls -A staging)"
-          ls -lh staging/
-
       - name: Upload Platform Packages Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -191,9 +160,8 @@ jobs:
           Fast, Minimalist, 100% Offline-First, Zero-Telemetry Business OS and Full Indian GST Accounting Terminal for Retail Stores, Boutiques, Showrooms, Warehouses & Modern Enterprises.
 
           ### Downloads
-          - **macOS (Universal Intel x86_64 + Apple Silicon M1–M4):** Download the \`.dmg\`, open it, and drag **lynterminal** to **Applications**.
           - **Windows (x64):** Download the NSIS \`.exe\` or \`.msi\` installer.
-          - **Linux (Universal 1-Line Install):**
+          - **Linux (.deb / .rpm / Universal 1-Line Install):**
             \`\`\`bash
             curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
             \`\`\`

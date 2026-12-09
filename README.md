@@ -21,15 +21,6 @@ Or download [`lynterminal_1.7.5_x64-setup.exe`](https://github.com/chronoarchon/
 
 ---
 
-### macOS Universal Installer (Apple Silicon M1–M4 & Intel x86_64)
-Download [`lynterminal_1.7.5_universal.dmg`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_universal.dmg) (7-day free trial, identical lifetime pricing and features as Windows):
-
-1. Open `lynterminal_1.7.5_universal.dmg` and drag **`lynterminal`** into **Applications**.
-2. First launch (ad-hoc signed): **Control-click (Right-click) &rarr; Open** (or **System Settings &rarr; Privacy & Security &rarr; Open Anyway**).
-3. Activate anytime with the same offline `LYN-COMM-...` perpetual key (`₹1,999 INR` / `$49 USD`).
-
----
-
 ### 1-Line Universal Linux Installer (Free Community Edition)
 Installs LynTerminal on any Linux distribution (Ubuntu, Debian, Fedora, Arch, Manjaro, openSUSE, etc.):
 
@@ -54,7 +45,6 @@ curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
 | :--- | :--- | :--- | :--- |
 | **Windows 10/11 (x64 NSIS)** | [`lynterminal_1.7.5_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_x64-setup.exe) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Run setup or `install.ps1` |
 | **Windows 10/11 (x64 MSI)** | [`lynterminal_1.7.5_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_x64_en-US.msi) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Double-click `.msi` installer |
-| **macOS Universal (`arm64` + `x86_64`)** | [`lynterminal_1.7.5_universal.dmg`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_universal.dmg) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Drag `lynterminal.app` to Applications |
 | **Ubuntu / Debian / Linux Mint** | [`lynterminal_1.7.5_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_amd64.deb) | Free Community Forever | `sudo apt install ./lynterminal_1.7.5_amd64.deb` |
 | **Fedora / RHEL / openSUSE** | [`lynterminal-1.7.5-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal-1.7.5-1.x86_64.rpm) | Free Community Forever | `sudo dnf install ./lynterminal-1.7.5-1.x86_64.rpm` |
 | **Universal Linux Binary** | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal.gz) | Free Community Forever | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
@@ -170,13 +160,12 @@ bun install
 # Run in desktop development mode
 bun run tauri dev
 
-# Build release packages (.deb/.rpm on Linux, .exe/.msi on Windows, .dmg/.app on macOS)
+# Build release packages (.deb/.rpm on Linux, .exe/.msi on Windows)
 bun run tauri build
 ```
 
 Database files are stored locally at:
 - **Linux**: `~/.local/share/com.lynterminal.app/lynterminal.db`
-- **macOS**: `~/Library/Application Support/com.lynterminal.app/lynterminal.db`
 - **Windows**: `%APPDATA%\lynterminal\lynterminal.db`
 
 ---

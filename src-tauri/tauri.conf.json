@@ -30,7 +30,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi", "deb", "rpm", "app", "dmg"],
+    "targets": ["nsis", "msi", "deb", "rpm"],
     "category": "Business",
     "copyright": "Copyright © 2026 Wintershogun Tech Studio",
     "publisher": "Wintershogun Tech Studio",
