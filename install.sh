@@ -7,8 +7,9 @@
 set -e
 
 VERSION="1.7.5"
+APP_VERSION="${VERSION}"
 PRIMARY_URL="https://lynterminal.wintershogun.tech/lynterminal"
-RELEASE_URL="https://github.com/chronoarchon/LynTerminal/releases/download/v${VERSION}/lynterminal.gz"
+RELEASE_URL="https://github.com/chronoarchon/LynTerminal/releases/download/v${APP_VERSION}/lynterminal.gz"
 LATEST_RELEASE_URL="https://github.com/chronoarchon/LynTerminal/releases/latest/download/lynterminal.gz"
 CDN_URL="https://cdn.jsdelivr.net/gh/chronoarchon/LynTerminal@main"
 RAW_URL="https://raw.githubusercontent.com/chronoarchon/LynTerminal/main"
@@ -88,12 +89,10 @@ box_row() {
     echo -e "${BORDER}│${RESET} ${content}${spaces} ${BORDER}│${RESET}"
 }
 
-# Detect Linux Distribution
+# Detect Linux Distribution without overwriting VERSION in outer scope
 detect_distro() {
     if [ -f /etc/os-release ]; then
-        # shellcheck source=/dev/null
-        . /etc/os-release
-        DISTRO_NAME="${NAME:-Linux}"
+        DISTRO_NAME="$( ( . /etc/os-release && printf '%s' "${NAME:-Linux}" ) )"
     elif command -v lsb_release >/dev/null 2>&1; then
         DISTRO_NAME="$(lsb_release -d -s)"
     else
@@ -101,6 +100,7 @@ detect_distro() {
     fi
 }
 detect_distro
+VERSION="${APP_VERSION}"
 
 # Print Modern Visual Banner with Exact Border Alignment
 echo ""
@@ -117,9 +117,9 @@ echo ""
 
 # Operating System & Architecture Check
 if [ "$OS_TYPE" = "Darwin" ]; then
-    echo -e "${AMBER}${BOLD}ℹ macOS Detected:${RESET} LynTerminal provides a native Universal .dmg (Apple Silicon M1–M4 + Intel)."
-    echo -e "  Download directly from: ${CYAN}https://lynterminal.wintershogun.tech/download#macos${RESET}"
-    exit 0
+    echo -e "${RED}${BOLD}✖ Unsupported OS:${RESET} Prebuilt LynTerminal desktop binaries currently support Windows (x64) and Linux (x86_64)."
+    echo -e "  See: ${CYAN}https://wintershogun.tech/download${RESET}"
+    exit 1
 fi
 
 if [ "$ARCH" != "x86_64" ]; then
@@ -131,7 +131,7 @@ fi
 box_top "System Environment"
 box_row "${GRAY}Distribution${RESET} : ${BOLD}${DISTRO_NAME}${RESET}"
 box_row "${GRAY}Architecture${RESET} : ${BOLD}${ARCH}${RESET}"
-box_row "${GRAY}Version     ${RESET} : ${CYAN}${VERSION}${RESET}"
+box_row "${GRAY}Version     ${RESET} : ${CYAN}${APP_VERSION}${RESET}"
 box_row "${GRAY}Install Path${RESET} : ${GREEN}\$HOME/.local/bin/lynterminal${RESET}"
 box_row "${GRAY}Cloud Source${RESET} : ${CYAN}https://lynterminal.wintershogun.tech${RESET}"
 box_bottom
@@ -198,9 +198,9 @@ else
 
     # Attempt 1: Official GitHub Release asset for exact version
     if curl -fSL --progress-bar "${RELEASE_URL}" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null && gzip -t "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
-        if verify_release_sha256 "https://github.com/chronoarchon/LynTerminal/releases/download/v${VERSION}/SHA256SUMS.txt" "$TEMP_DIR/lynterminal.gz" "lynterminal.gz"; then
+        if verify_release_sha256 "https://github.com/chronoarchon/LynTerminal/releases/download/v${APP_VERSION}/SHA256SUMS.txt" "$TEMP_DIR/lynterminal.gz" "lynterminal.gz"; then
             DOWNLOADED=true
-            echo -e "      ${GREEN}✔${RESET} Verified download via GitHub Releases (v${VERSION})"
+            echo -e "      ${GREEN}✔${RESET} Verified download via GitHub Releases (v${APP_VERSION})"
         fi
     fi
 
@@ -435,7 +435,7 @@ fi
 # -----------------------------------------------------------------------------
 echo ""
 box_top
-box_row "${GREEN}${BOLD}✔ LynTerminal v${VERSION} installed successfully!${RESET}"
+box_row "${GREEN}${BOLD}✔ LynTerminal v${APP_VERSION} installed successfully!${RESET}"
 box_div
 box_row "${BOLD}Launch from terminal:${RESET}"
 box_row "  ${CYAN}\$ lynterminal &${RESET}"

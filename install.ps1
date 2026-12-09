@@ -5,16 +5,26 @@
 #   irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 # =============================================================================
 
+$fallbackTag = "v1.7.5"
+$defaultAssetName = "lynterminal_1.7.5_x64-setup.exe"
+
+function Invoke-LynTerminalInstall {
 [CmdletBinding()]
 param(
     [switch]$Silent,
     [switch]$NoRun
 )
 
+$prevErrorAction = $ErrorActionPreference
 $ErrorActionPreference = "Stop"
 
-# Enforce TLS 1.2 and TLS 1.3
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+try {
+# Enforce TLS 1.2 (and TLS 1.3 where supported)
+$tlsProtocols = [Net.SecurityProtocolType]::Tls12
+if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains "Tls13") {
+    $tlsProtocols = $tlsProtocols -bor [Net.SecurityProtocolType]::Tls13
+}
+[Net.ServicePointManager]::SecurityProtocol = $tlsProtocols
 
 function Write-Banner {
     Write-Host ""
@@ -106,8 +116,6 @@ if ($wv2Installed) {
 
 # 3. Determine Download URL (Latest GitHub Release Asset)
 $repo = "chronoarchon/LynTerminal"
-$fallbackTag = "v1.7.5"
-$defaultAssetName = "lynterminal_1.7.5_x64-setup.exe"
 $downloadUrl = "https://github.com/chronoarchon/LynTerminal/releases/download/$fallbackTag/$defaultAssetName"
 $checksumsUrl = "https://github.com/chronoarchon/LynTerminal/releases/download/$fallbackTag/SHA256SUMS.txt"
 $assetName = $defaultAssetName
@@ -219,3 +227,11 @@ Write-Host "==============================================================" -For
 Write-Host " [OK] Setup launched! Welcome to LynTerminal Business OS.      " -ForegroundColor Green
 Write-Host "==============================================================" -ForegroundColor Cyan
 Write-Host ""
+} finally {
+    $ErrorActionPreference = $prevErrorAction
+}
+}
+
+$isSilent = ($args -contains "-Silent") -or ($env:LYNTERMINAL_SILENT -eq "1")
+$isNoRun = ($args -contains "-NoRun") -or ($env:LYNTERMINAL_NO_RUN -eq "1")
+Invoke-LynTerminalInstall -Silent:$isSilent -NoRun:$isNoRun
