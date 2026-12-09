@@ -32,8 +32,8 @@
     "active": true,
     "targets": ["nsis", "msi", "deb", "rpm"],
     "category": "Business",
-    "copyright": "Copyright © 2026 Wintershogun Tech Studio",
-    "publisher": "Wintershogun Tech Studio",
+    "copyright": "Copyright © 2026 WinterShogun Tech (chronoarchon)",
+    "publisher": "WinterShogun Tech",
     "homepage": "https://lynterminal.wintershogun.tech",
     "shortDescription": "Global Offline Business OS & Multi-Currency POS",
     "icon": [

@@ -2513,6 +2513,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Open standard SQLite format. Export invoices as PDF, generate snapshot backups, or migrate anytime without lock-in.
                 </p>
               </section>
+
+              <section className="pt-3 border-t border-black/[0.08] space-y-2">
+                <div className="text-[11px] font-semibold text-black">
+                  Published by WinterShogun Tech (MSME Reg: UDYAM-KR-12-0076758) &bull; Maintainer: chronoarchon
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl("https://wintershogun.tech/legal/privacy")}
+                    className="px-3 py-1.5 rounded-lg bg-[#F5F5F7] hover:bg-neutral-200 text-black text-[11px] font-semibold transition cursor-pointer"
+                  >
+                    Privacy Policy &rarr;
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl("https://wintershogun.tech/legal/eula")}
+                    className="px-3 py-1.5 rounded-lg bg-[#F5F5F7] hover:bg-neutral-200 text-black text-[11px] font-semibold transition cursor-pointer"
+                  >
+                    EULA &rarr;
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl("https://wintershogun.tech/legal/terms")}
+                    className="px-3 py-1.5 rounded-lg bg-[#F5F5F7] hover:bg-neutral-200 text-black text-[11px] font-semibold transition cursor-pointer"
+                  >
+                    Terms of Service &rarr;
+                  </button>
+                </div>
+              </section>
             </div>
 
             <div className="px-6 py-3 border-t border-black/[0.08] bg-[#F9FAFB] flex justify-end">
