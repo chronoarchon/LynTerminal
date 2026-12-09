@@ -1,5 +1,5 @@
-﻿# =============================================================================
-# LynTerminal — Modern Business OS & Point of Sale Universal Windows Installer
+# =============================================================================
+# LynTerminal - Modern Business OS & Point of Sale Universal Windows Installer
 # Official Repository: https://github.com/chronoarchon/LynTerminal
 # One-Line Install:
 #   irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
@@ -34,7 +34,7 @@ function Write-Banner {
     Write-Host "  / /__/ / / / / / /   / / / -_)/ __/  ' \/ -_) / _ \/ _ `/ / /  " -ForegroundColor White
     Write-Host " /____/\_./_/_/_/_/   /_/  \__//_/ /_/_/_/\__/_/_//_/\_,_/ /_/   " -ForegroundColor White
     Write-Host ""
-    Write-Host "          LynTerminal — Modern Business OS & Point of Sale     " -ForegroundColor Green
+    Write-Host "          LynTerminal - Modern Business OS & Point of Sale     " -ForegroundColor Green
     Write-Host "                 Universal Windows Setup Engine                " -ForegroundColor Gray
     Write-Host " ==============================================================" -ForegroundColor Cyan
     Write-Host ""
