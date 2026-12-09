@@ -1,4 +1,5 @@
 import { getLocalDateString, getLocalDateOffset } from "./utils/date";
+import { APP_VERSION } from "./version";
 
 export const mockSettings = {
   id: 1,
@@ -391,8 +392,11 @@ export const mockEmployees = [
     role: "Store Manager",
     phone: "+1 (555) 0110",
     email: "elena@lynterminal.store",
-    hourly_rate: 28.0,
+    monthly_salary: 4500.0,
+    salary_type: "MONTHLY",
     status: "ACTIVE",
+    joining_date: "2026-10-01",
+    notes: "Primary floor supervisor",
     created_at: "2026-10-01",
   },
   {
@@ -401,8 +405,11 @@ export const mockEmployees = [
     role: "Lead Barista / Cashier",
     phone: "+1 (555) 0114",
     email: "julian@lynterminal.store",
-    hourly_rate: 19.5,
+    monthly_salary: 180.0,
+    salary_type: "DAILY",
     status: "ACTIVE",
+    joining_date: "2026-10-15",
+    notes: "Opening shift POS register",
     created_at: "2026-10-15",
   },
   {
@@ -411,8 +418,11 @@ export const mockEmployees = [
     role: "Inventory Lead",
     phone: "+1 (555) 0118",
     email: "maya@lynterminal.store",
-    hourly_rate: 22.0,
+    monthly_salary: 880.0,
+    salary_type: "WEEKLY",
     status: "ACTIVE",
+    joining_date: "2026-10-20",
+    notes: "Warehouse & stock audits",
     created_at: "2026-10-20",
   },
 ];
@@ -491,10 +501,21 @@ export function initBrowserMock() {
           return { has_account: hasPassword, is_setup_completed: true, is_locked: isLocked };
         }
         case "set_app_locked": {
+          const hasPassword = Boolean((window as any).__mockHasPassword);
+          if (!_args?.locked && hasPassword) {
+            throw new Error("A 4-digit PIN is active. Unlock via verified PIN.");
+          }
           (window as any).__mockAppLocked = Boolean(_args?.locked);
           return true;
         }
         case "get_recovery_code": {
+          const hasPassword = Boolean((window as any).__mockHasPassword);
+          if (hasPassword) {
+            const expected = (window as any).__mockPin || "1234";
+            if (String(_args?.password ?? "").trim() !== expected) {
+              throw new Error("Current 4-digit PIN is required to reveal the recovery key.");
+            }
+          }
           if (!(window as any).__mockRecoveryCode) {
             (window as any).__mockRecoveryCode = "LYN-7F3A-9B2C-4D8E-1A";
           }
@@ -530,16 +551,14 @@ export function initBrowserMock() {
           return true;
         }
         case "check_app_update": {
-          const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-          const showUpdate = urlParams?.get("update") === "1" || urlParams?.get("modal") === "update";
           return {
-            update_available: showUpdate,
-            current_version: "1.7.3",
-            latest_version: "1.7.3",
-            download_url: "https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.3/lynterminal_1.7.3_x64-setup.exe",
-            release_notes: "### What's New in v1.7.3\n- Multiple custom bank accounts with custom names & account types (Current, Savings, Overdraft/CC, UPI/Wallet, Reserve), compact non-scrolling Manage Money / Treasury modal, primary account auto-switching, and guarded account deletion",
-            published_at: "2026-11-30T12:00:00Z",
-            platform: "windows",
+            current_version: APP_VERSION,
+            latest_version: APP_VERSION,
+            has_update: false,
+            release_notes: "",
+            published_at: "",
+            html_url: "",
+            download_url: "",
           };
         }
         case "get_gst_settings": {
@@ -719,20 +738,35 @@ export function initBrowserMock() {
           ];
         case "get_staff_stats":
           return {
-            total_employees: 3,
-            active_today: 3,
-            total_payroll_month: 4850.0,
-            pending_payouts: 0,
+            total_active_employees: 3,
+            present_today: 3,
+            total_monthly_payroll_due: 4850.0,
+            total_payroll_paid_this_month: 2400.0,
           };
         case "list_attendance":
           return [
-            { id: "att-1", employee_id: "emp-1", employee_name: "Elena Rostova", date: "2026-11-17", status: "PRESENT", check_in_time: "08:00", check_out_time: null, notes: "Morning register open" },
-            { id: "att-2", employee_id: "emp-2", employee_name: "Julian Hayes", date: "2026-11-17", status: "PRESENT", check_in_time: "08:15", check_out_time: null, notes: "Counter billing" },
-            { id: "att-3", employee_id: "emp-3", employee_name: "Maya Patel", date: "2026-11-17", status: "PRESENT", check_in_time: "09:00", check_out_time: null, notes: "Stock audit" },
+            { id: "att-1", employee_id: "emp-1", employee_name: "Elena Rostova", attendance_date: "2026-11-17", status: "PRESENT", check_in: "08:00", check_out: null, notes: "Morning register open", created_at: "2026-11-17T08:00:00" },
+            { id: "att-2", employee_id: "emp-2", employee_name: "Julian Hayes", attendance_date: "2026-11-17", status: "PRESENT", check_in: "08:15", check_out: null, notes: "Counter billing", created_at: "2026-11-17T08:15:00" },
+            { id: "att-3", employee_id: "emp-3", employee_name: "Maya Patel", attendance_date: "2026-11-17", status: "PRESENT", check_in: "09:00", check_out: null, notes: "Stock audit", created_at: "2026-11-17T09:00:00" },
           ];
         case "list_salary_payments":
           return [
-            { id: "sal-1", employee_id: "emp-1", employee_name: "Elena Rostova", amount: 2400.0, payment_date: "2026-11-01", payment_method: "BANK", reference: "SAL-NOV-01", notes: "Monthly base" }
+            {
+              id: "sal-1",
+              voucher_number: "SAL-NOV-01",
+              employee_id: "emp-1",
+              employee_name: "Elena Rostova",
+              amount: 2400.0,
+              payment_date: "2026-11-01",
+              payment_source: "BANK",
+              for_month: "2026-11",
+              days_present: 26,
+              bonus: 0,
+              deductions: 0,
+              reference: "SAL-NOV-01",
+              notes: "Monthly base",
+              created_at: "2026-11-01T10:00:00",
+            },
           ];
         case "getDaybook":
         case "get_daybook":
@@ -747,8 +781,8 @@ export function initBrowserMock() {
           ];
         case "list_database_backups":
           return [
-            { path: "/vault/backup_20261117.db", size_bytes: 482100, created_at: "2026-11-17 12:00:00" },
-            { path: "/vault/backup_20261116.db", size_bytes: 478900, created_at: "2026-11-16 23:59:00" },
+            { path: "/vault/backup_20261117.db", size_bytes: 482100, created_at: "2026-11-17T12:00:00" },
+            { path: "/vault/backup_20261116.db", size_bytes: 478900, created_at: "2026-11-16T23:59:00" },
           ];
         case "list_bank_accounts":
           return mockBankAccounts;

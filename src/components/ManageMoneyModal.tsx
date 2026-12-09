@@ -588,10 +588,10 @@ export function ManageMoneyModal({
                   </span>
                   <input
                     type="number"
-                    step="0.01"
-                    min="0.01"
+                    step={dec === 0 ? "1" : "0.01"}
+                    min={dec === 0 ? "1" : "0.01"}
                     required
-                    placeholder="0.00"
+                    placeholder={(0).toFixed(dec)}
                     value={depositAmount}
                     onChange={(e) => setDepositAmount(e.target.value)}
                     className="w-full pl-7 pr-3 py-2 rounded-xl border border-black/[0.1] bg-white text-sm font-bold font-mono text-black focus:outline-none focus:border-black"
@@ -757,10 +757,10 @@ export function ManageMoneyModal({
                   </span>
                   <input
                     type="number"
-                    step="0.01"
-                    min="0.01"
+                    step={dec === 0 ? "1" : "0.01"}
+                    min={dec === 0 ? "1" : "0.01"}
                     required
-                    placeholder="0.00"
+                    placeholder={(0).toFixed(dec)}
                     value={transferAmount}
                     onChange={(e) => setTransferAmount(e.target.value)}
                     className="w-full pl-7 pr-3 py-2 rounded-xl border border-black/[0.1] bg-white text-sm font-bold font-mono text-black focus:outline-none focus:border-black"
@@ -967,9 +967,9 @@ export function ManageMoneyModal({
                     </label>
                     <input
                       type="number"
-                      step="0.01"
+                      step={dec === 0 ? "1" : "0.01"}
                       min="0"
-                      placeholder="0.00"
+                      placeholder={(0).toFixed(dec)}
                       value={bankForm.opening_deposit}
                       onChange={(e) =>
                         setBankForm({ ...bankForm, opening_deposit: e.target.value })
@@ -1047,7 +1047,7 @@ export function ManageMoneyModal({
                     </label>
                     <input
                       type="number"
-                      step="0.01"
+                      step={dec === 0 ? "1" : "0.01"}
                       min="0"
                       disabled={manageBalanceMode === "BANK"}
                       value={manageOpeningCash}
@@ -1061,7 +1061,7 @@ export function ManageMoneyModal({
                     </label>
                     <input
                       type="number"
-                      step="0.01"
+                      step={dec === 0 ? "1" : "0.01"}
                       min="0"
                       disabled={manageBalanceMode === "CASH"}
                       value={manageOpeningBank}

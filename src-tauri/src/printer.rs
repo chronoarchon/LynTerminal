@@ -307,7 +307,86 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf
 }
 
-fn validate_serial_or_usb_target(target: &str) -> Result<String, String> {
+pub fn validate_windows_device_target(target: &str) -> Result<String, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.contains("..") {
+        return Err("Invalid printer port/device path".into());
+    }
+    let upper = trimmed.to_uppercase();
+    if upper.starts_with("COM")
+        && !upper[3..].is_empty()
+        && upper[3..].chars().all(|c| c.is_ascii_digit())
+    {
+        let num: u32 = upper[3..].parse().unwrap_or(0);
+        if num == 0 {
+            return Err("Invalid COM port number".into());
+        }
+        return Ok(if num >= 10 {
+            format!("\\\\.\\{}", upper)
+        } else {
+            upper
+        });
+    }
+    if upper.starts_with("LPT")
+        && !upper[3..].is_empty()
+        && upper[3..].chars().all(|c| c.is_ascii_digit())
+    {
+        let num: u32 = upper[3..].parse().unwrap_or(0);
+        if num == 0 {
+            return Err("Invalid LPT port number".into());
+        }
+        return Ok(upper);
+    }
+    if let Some(dev) = upper.strip_prefix("\\\\.\\") {
+        if dev.contains('\\') || dev.contains('/') || dev.contains(':') {
+            return Err(format!("Unsupported Windows device path: {}", trimmed));
+        }
+        if let Some(port) = dev.strip_prefix("COM")
+            && !port.is_empty()
+            && port.chars().all(|c| c.is_ascii_digit())
+        {
+            let num: u32 = port.parse().unwrap_or(0);
+            if num == 0 {
+                return Err("Invalid COM port number".into());
+            }
+            return Ok(format!("\\\\.\\{}", dev));
+        }
+        if let Some(port) = dev.strip_prefix("LPT")
+            && !port.is_empty()
+            && port.chars().all(|c| c.is_ascii_digit())
+        {
+            let num: u32 = port.parse().unwrap_or(0);
+            if num == 0 {
+                return Err("Invalid LPT port number".into());
+            }
+            return Ok(format!("\\\\.\\{}", dev));
+        }
+        if let Some(suffix) = dev.strip_prefix("USB")
+            && !suffix.is_empty()
+            && suffix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Ok(trimmed.to_string());
+        }
+        return Err(format!("Unsupported Windows device path: {}", trimmed));
+    }
+    Err(format!("Unsupported Windows device path: {}", trimmed))
+}
+
+pub fn validate_cups_printer_target(target: &str) -> Result<String, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(format!("Invalid CUPS printer queue name: {}", trimmed));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_serial_or_usb_target(target: &str) -> Result<String, String> {
     let trimmed = target.trim();
     if trimmed.is_empty() || trimmed.contains("..") {
         return Err("Invalid printer port/device path".into());
@@ -315,25 +394,7 @@ fn validate_serial_or_usb_target(target: &str) -> Result<String, String> {
 
     #[cfg(target_os = "windows")]
     {
-        let upper = trimmed.to_uppercase();
-        if upper.starts_with("COM") && upper[3..].chars().all(|c| c.is_ascii_digit()) {
-            let num: u32 = upper[3..].parse().unwrap_or(0);
-            if num == 0 {
-                return Err("Invalid COM port number".into());
-            }
-            return Ok(if num >= 10 {
-                format!("\\\\.\\{}", upper)
-            } else {
-                upper
-            });
-        }
-        if upper.starts_with("LPT") && upper[3..].chars().all(|c| c.is_ascii_digit()) {
-            return Ok(upper);
-        }
-        if upper.starts_with("\\\\.\\") && !trimmed.contains("..") {
-            return Ok(trimmed.to_string());
-        }
-        return Err(format!("Unsupported Windows device path: {}", trimmed));
+        return validate_windows_device_target(trimmed);
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -407,7 +468,8 @@ mod win_raw_spool {
         unsafe {
             let mut h_printer: *mut core::ffi::c_void = core::ptr::null_mut();
             if OpenPrinterW(wide_name.as_ptr(), &mut h_printer, core::ptr::null()) == 0 || h_printer.is_null() {
-                return Err(format!("Failed to open Windows printer '{}'", printer_name));
+                let os_err = std::io::Error::last_os_error();
+                return Err(format!("Failed to open Windows printer '{}': {}", printer_name, os_err));
             }
 
             let doc_info = DOC_INFO_1W {
@@ -418,24 +480,40 @@ mod win_raw_spool {
 
             let job_id = StartDocPrinterW(h_printer, 1, &doc_info);
             if job_id == 0 {
+                let os_err = std::io::Error::last_os_error();
                 ClosePrinter(h_printer);
-                return Err(format!("StartDocPrinterW failed for '{}'", printer_name));
+                return Err(format!("StartDocPrinterW failed for '{}': {}", printer_name, os_err));
             }
 
             if StartPagePrinter(h_printer) == 0 {
+                let os_err = std::io::Error::last_os_error();
                 EndDocPrinter(h_printer);
                 ClosePrinter(h_printer);
-                return Err(format!("StartPagePrinter failed for '{}'", printer_name));
+                return Err(format!("StartPagePrinter failed for '{}': {}", printer_name, os_err));
             }
 
             let mut written: u32 = 0;
             let write_ok = WritePrinter(h_printer, data.as_ptr(), data.len() as u32, &mut written);
+            let write_err = if write_ok == 0 {
+                Some(std::io::Error::last_os_error())
+            } else {
+                None
+            };
 
             EndPagePrinter(h_printer);
             EndDocPrinter(h_printer);
             ClosePrinter(h_printer);
 
-            if write_ok == 0 || (written as usize) < data.len() {
+            if let Some(os_err) = write_err {
+                return Err(format!(
+                    "WritePrinter failed for '{}' (wrote {} of {} bytes): {}",
+                    printer_name,
+                    written,
+                    data.len(),
+                    os_err
+                ));
+            }
+            if (written as usize) < data.len() {
                 return Err(format!(
                     "WritePrinter wrote {} of {} bytes to '{}'",
                     written,
@@ -524,8 +602,9 @@ pub fn send_raw_bytes(printer_type: &str, printer_target: &str, data: &[u8]) -> 
             #[cfg(not(target_os = "windows"))]
             {
                 use std::process::{Command, Stdio};
+                let safe_target = validate_cups_printer_target(target)?;
                 let mut child = Command::new("lp")
-                    .args(["-d", target, "-o", "raw"])
+                    .args(["-d", &safe_target, "-o", "raw", "--"])
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
@@ -564,7 +643,7 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "Get-Printer | Select-Object Name, Default | ConvertTo-Json -Compress",
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Printer | Select-Object Name, Default | ConvertTo-Json -Compress",
             ])
             .output()
         {
@@ -600,7 +679,7 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "[System.IO.Ports.SerialPort]::GetPortNames() -join \"`n\"",
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ports = @(); try { $ports += [System.IO.Ports.SerialPort]::GetPortNames() } catch {}; try { $reg = Get-ItemProperty 'HKLM:\\HARDWARE\\DEVICEMAP\\SERIALCOMM' -ErrorAction SilentlyContinue; if ($reg) { $ports += ($reg.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { [string]$_.Value }) } } catch {}; $ports | Where-Object { $_ } | Sort-Object -Unique",
             ])
             .output()
         {

@@ -7,11 +7,13 @@ set -e
 
 REPO="chronoarchon/LynTerminal"
 REPO_RAW="https://raw.githubusercontent.com/${REPO}/main"
-DB_DIR="$HOME/.local/share/com.lynterminal.app"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+DB_DIR="$DATA_HOME/com.lynterminal.app"
 DB_FILE="$DB_DIR/lynterminal.db"
-LEGACY_DB_DIR="$HOME/.local/share/com.lyndesk.app"
+LEGACY_DB_DIR="$DATA_HOME/com.lyndesk.app"
 LEGACY_DB_FILE="$LEGACY_DB_DIR/lyndesk.db"
 BACKUP_DIR="$DB_DIR/backups"
+VAULT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/lynterminal/vault"
 ARCH="$(uname -m)"
 
 BOLD="\033[1m"
@@ -40,19 +42,33 @@ if [ ! -f "$DB_FILE" ] && [ -f "$LEGACY_DB_FILE" ]; then
     echo -e "${BLUE}==>${RESET} Migrating legacy database to LynTerminal..."
     mkdir -p "$DB_DIR"
     cp "$LEGACY_DB_FILE" "$DB_FILE"
+    [ -f "${LEGACY_DB_FILE}-wal" ] && cp "${LEGACY_DB_FILE}-wal" "${DB_FILE}-wal" || true
+    [ -f "${LEGACY_DB_FILE}-shm" ] && cp "${LEGACY_DB_FILE}-shm" "${DB_FILE}-shm" || true
 fi
 
 # 1. Automatic Pre-Update Safety Backup (Zero Data Loss Guarantee)
 if [ -f "$DB_FILE" ]; then
     echo -e "${BLUE}==>${RESET} ${BOLD}Step 1: Preserving local database snapshot before update...${RESET}"
-    mkdir -p "$BACKUP_DIR"
+    mkdir -p "$BACKUP_DIR" "$VAULT_DIR"
     TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
     BACKUP_PATH="$BACKUP_DIR/lynterminal_pre_update_${TIMESTAMP}.db"
-    
+    VAULT_PATH="$VAULT_DIR/lynterminal_pre_update_${TIMESTAMP}.db"
+
     if command -v sqlite3 >/dev/null 2>&1; then
+        sqlite3 "$DB_FILE" "PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null 2>&1 || true
         sqlite3 "$DB_FILE" ".backup '$BACKUP_PATH'"
+        QC_RES=$(sqlite3 "$BACKUP_PATH" "PRAGMA quick_check;" 2>/dev/null || echo "failed")
+        if [ "$QC_RES" != "ok" ]; then
+            echo -e "${RED}Error: Pre-update backup failed SQLite quick_check (${QC_RES}). Aborting update.${RESET}"
+            rm -f "$BACKUP_PATH"
+            exit 1
+        fi
+        cp "$BACKUP_PATH" "$VAULT_PATH"
     else
         cp "$DB_FILE" "$BACKUP_PATH"
+        [ -f "${DB_FILE}-wal" ] && cp "${DB_FILE}-wal" "${BACKUP_PATH}-wal" || true
+        [ -f "${DB_FILE}-shm" ] && cp "${DB_FILE}-shm" "${BACKUP_PATH}-shm" || true
+        cp "$BACKUP_PATH" "$VAULT_PATH"
     fi
     echo -e "${GREEN}==>${RESET} Safety backup created at: ${BACKUP_PATH}"
 else
@@ -61,10 +77,10 @@ fi
 
 # 2. Query GitHub Releases for Latest Version
 echo -e "${BLUE}==>${RESET} ${BOLD}Step 2: Checking latest release from GitHub (${REPO})...${RESET}"
-LATEST_TAG=$(curl -s --max-time 10 -H "User-Agent: LynTerminal-Updater" "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+LATEST_TAG=$( (curl -fsSL --max-time 10 -H "User-Agent: LynTerminal-Updater" "https://api.github.com/repos/${REPO}/releases/latest" || true) | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || true)
 
 if [ -z "$LATEST_TAG" ]; then
-    LATEST_TAG="v1.7.4"
+    LATEST_TAG="v1.7.5"
 fi
 echo -e "${GREEN}==>${RESET} Target release: ${BOLD}${LATEST_TAG}${RESET}"
 
@@ -76,16 +92,36 @@ cleanup() {
 trap cleanup EXIT
 
 TARGET_BIN="$TEMP_DIR/lynterminal"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo "")"
-LOCAL_BIN="$SCRIPT_DIR/bin/lynterminal.gz"
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo "")"
+fi
+LOCAL_BIN="${SCRIPT_DIR:+$SCRIPT_DIR/bin/lynterminal.gz}"
 
-if [ -f "$LOCAL_BIN" ]; then
+if [ -n "$LOCAL_BIN" ] && [ -f "$LOCAL_BIN" ]; then
     echo -e "${GREEN}==>${RESET} Extracting local release bundle: $LOCAL_BIN"
+    gzip -t "$LOCAL_BIN"
     gzip -dc "$LOCAL_BIN" > "$TARGET_BIN"
 else
     echo -e "${BLUE}==>${RESET} Downloading latest release binary from GitHub Releases (${LATEST_TAG})..."
     curl -fSL "https://github.com/${REPO}/releases/download/${LATEST_TAG}/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz"
     gzip -t "$TEMP_DIR/lynterminal.gz"
+    if curl -fsSL --max-time 8 "https://github.com/${REPO}/releases/download/${LATEST_TAG}/SHA256SUMS.txt" -o "$TEMP_DIR/SHA256SUMS.txt" 2>/dev/null; then
+        EXPECTED_SHA=$(awk -v name="lynterminal.gz" '{ f=$2; sub(/^\.\//, "", f); if (f == name) { print tolower($1); exit } }' "$TEMP_DIR/SHA256SUMS.txt")
+        if [ -n "$EXPECTED_SHA" ]; then
+            ACTUAL_SHA=""
+            if command -v sha256sum >/dev/null 2>&1; then
+                ACTUAL_SHA=$(sha256sum "$TEMP_DIR/lynterminal.gz" | awk '{print tolower($1)}')
+            elif command -v shasum >/dev/null 2>&1; then
+                ACTUAL_SHA=$(shasum -a 256 "$TEMP_DIR/lynterminal.gz" | awk '{print tolower($1)}')
+            fi
+            if [ -n "$ACTUAL_SHA" ] && [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+                echo -e "${RED}Error: SHA256 mismatch for lynterminal.gz (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA}).${RESET}"
+                exit 1
+            fi
+            [ -n "$ACTUAL_SHA" ] && echo -e "${GREEN}==>${RESET} SHA256 checksum verified."
+        fi
+    fi
     gzip -dc "$TEMP_DIR/lynterminal.gz" > "$TARGET_BIN"
 fi
 
@@ -104,7 +140,7 @@ if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
 fi
 
 # 5. Refresh Desktop Shortcut
-if [ -f "$SCRIPT_DIR/public/lynterminal.desktop" ]; then
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/public/lynterminal.desktop" ]; then
     sed -e "s|^Icon=.*|Icon=$HOME/.local/share/icons/hicolor/512x512/apps/lynterminal.png|" \
         -e "s|^Exec=.*|Exec=$HOME/.local/bin/lynterminal|" "$SCRIPT_DIR/public/lynterminal.desktop" > "$HOME/.local/share/applications/lynterminal.desktop"
     chmod 644 "$HOME/.local/share/applications/lynterminal.desktop"

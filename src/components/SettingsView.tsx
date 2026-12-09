@@ -31,8 +31,11 @@ import { gstApi } from "../modules/india_gst/gstApi";
 import { INDIAN_STATES } from "../modules/india_gst/gstUtils";
 import { sanitizeGstSettings } from "../modules/india_gst/gstDefaults";
 import { ManageMoneyModal } from "./ManageMoneyModal";
+import { openExternalUrl } from "../utils/openExternal";
 import { printPdfDocument } from "../utils/printPdf";
+import { printAlignmentTestSlip } from "../utils/printSection";
 import { formatShortcut } from "../utils/platform";
+import { APP_VERSION_TAG } from "../version";
 
 interface SettingsViewProps {
   settings: Settings | null;
@@ -241,6 +244,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [changePwError, setChangePwError] = useState("");
 
   const [revealedRecoveryKey, setRevealedRecoveryKey] = useState<string | null>(null);
+  const [isRecoveryPinPromptOpen, setIsRecoveryPinPromptOpen] = useState(false);
+  const [recoveryPinInput, setRecoveryPinInput] = useState("");
+  const [recoveryPinError, setRecoveryPinError] = useState("");
+  const [isVerifyingRecoveryPin, setIsVerifyingRecoveryPin] = useState(false);
   const [isCharterOpen, setIsCharterOpen] = useState(false);
   const dec = getDefaultCurrencyDecimals(formData.currency_code || settings?.currency_code || "USD");
 
@@ -389,11 +396,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setRevealedRecoveryKey(null);
       return;
     }
+    if (authState?.has_account) {
+      setRecoveryPinError("");
+      setRecoveryPinInput("");
+      setIsRecoveryPinPromptOpen((prev) => !prev);
+      return;
+    }
     try {
       const code = await api.getRecoveryCode();
       setRevealedRecoveryKey(code);
     } catch (err) {
       alert({ title: "Error", message: String(err), type: "error" });
+    }
+  };
+
+  const handleSubmitRecoveryPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveryPinError("");
+    if (!/^\d{4}$/.test(recoveryPinInput.trim())) {
+      setRecoveryPinError("Enter your 4-digit PIN.");
+      return;
+    }
+    try {
+      setIsVerifyingRecoveryPin(true);
+      const code = await api.getRecoveryCode(recoveryPinInput.trim());
+      setRevealedRecoveryKey(code);
+      setIsRecoveryPinPromptOpen(false);
+      setRecoveryPinInput("");
+    } catch (err) {
+      setRecoveryPinError(String(err));
+    } finally {
+      setIsVerifyingRecoveryPin(false);
     }
   };
 
@@ -1350,8 +1383,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     pdf.setFontSize(isA4 ? 11 : 8);
                     pdf.text(`Printer Alignment Test (${pw})`, w / 2, isA4 ? 34 : 20, { align: "center" });
                     pdf.text("Test Item x 1  |  Total: 118.00", w / 2, isA4 ? 44 : 28, { align: "center" });
-                    pdf.text("Powered by LynTerminal v1.7.3", w / 2, isA4 ? 56 : 38, { align: "center" });
-                    await printPdfDocument(pdf);
+                    pdf.text(`Powered by LynTerminal ${APP_VERSION_TAG}`, w / 2, isA4 ? 56 : 38, { align: "center" });
+                    const printed = await printPdfDocument(pdf);
+                    if (!printed) {
+                      printAlignmentTestSlip({
+                        businessName: formData.business_name || "LynTerminal Store",
+                        paperWidth: pw,
+                        versionTag: APP_VERSION_TAG,
+                      });
+                    }
                     toast({ message: `Opened system print dialog (${pw} test slip).`, type: "success" });
                     return;
                   }
@@ -1691,7 +1731,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    step="0.01"
+                    step={dec === 0 ? "1" : "0.01"}
                     min="0"
                     value={formData.opening_cash ?? 0}
                     onChange={(e) => setFormData({ ...formData, opening_cash: parseFloat(e.target.value) || 0 })}
@@ -1707,7 +1747,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    step="0.01"
+                    step={dec === 0 ? "1" : "0.01"}
                     min="0"
                     value={formData.opening_bank ?? 0}
                     onChange={(e) => setFormData({ ...formData, opening_bank: parseFloat(e.target.value) || 0 })}
@@ -1806,7 +1846,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    step="0.01"
+                    step={dec === 0 ? "1" : "0.01"}
                     min="0"
                     value={formData.capital_cash ?? 0}
                     onChange={(e) => setFormData({ ...formData, capital_cash: parseFloat(e.target.value) || 0 })}
@@ -1822,7 +1862,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    step="0.01"
+                    step={dec === 0 ? "1" : "0.01"}
                     min="0"
                     value={formData.capital_bank ?? 0}
                     onChange={(e) => setFormData({ ...formData, capital_bank: parseFloat(e.target.value) || 0 })}
@@ -1962,10 +2002,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={handleRevealRecoveryKey}
               className="w-full py-2 rounded-xl border border-black/[0.08] bg-white hover:bg-neutral-50 text-xs font-semibold text-[#1D1D1F] shadow-2xs transition apple-press cursor-pointer"
             >
-              {revealedRecoveryKey ? "Hide Recovery Key" : "View Recovery Key"}
+              {revealedRecoveryKey ? "Hide Recovery Key" : isRecoveryPinPromptOpen ? "Cancel" : "View Recovery Key"}
             </button>
           </div>
         </div>
+
+        {isRecoveryPinPromptOpen && !revealedRecoveryKey && (
+          <form
+            onSubmit={handleSubmitRecoveryPin}
+            className="p-4 rounded-2xl bg-[#FAFAFC] border border-black/[0.08] space-y-2.5 animate-in fade-in duration-150"
+          >
+            <div className="text-xs font-semibold text-[#1D1D1F]">
+              Verify Current 4-Digit PIN to View Recovery Key
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={4}
+                value={recoveryPinInput}
+                onChange={(e) => setRecoveryPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                placeholder="4-digit PIN"
+                autoFocus
+                className="sm:w-40 px-3 py-2 rounded-xl border border-black/[0.1] bg-white text-xs font-mono tracking-widest text-black focus:outline-none focus:border-black"
+              />
+              <button
+                type="submit"
+                disabled={isVerifyingRecoveryPin}
+                className="px-4 py-2 rounded-xl bg-black hover:bg-neutral-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition"
+              >
+                {isVerifyingRecoveryPin ? "Verifying..." : "Reveal Key"}
+              </button>
+            </div>
+            {recoveryPinError && (
+              <div className="text-[11px] font-medium text-rose-600">{recoveryPinError}</div>
+            )}
+          </form>
+        )}
 
         {revealedRecoveryKey && (
           <div className="p-4 rounded-2xl bg-neutral-900 text-white flex items-center justify-between gap-3 animate-in fade-in duration-150">
@@ -2129,16 +2202,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             )}
             {licenseStatus?.platform !== "linux" && !licenseStatus?.is_licensed && (
-              <a
-                href={`https://lynterminal.wintershogun.tech/pricing?checkout=${
-                  licenseStatus?.platform === "macos" ? "macos" : "windows"
-                }`}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() =>
+                  void openExternalUrl(
+                    `https://lynterminal.wintershogun.tech/pricing?checkout=${
+                      licenseStatus?.platform === "macos" ? "macos" : "windows"
+                    }`
+                  )
+                }
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition apple-press cursor-pointer"
               >
                 <span>Buy License</span>
-              </a>
+              </button>
             )}
           </div>
         </div>

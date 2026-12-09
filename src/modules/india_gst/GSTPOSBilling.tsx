@@ -28,6 +28,7 @@ import {
   findItemByBarcodeOrSku,
   playScanFeedbackTone,
 } from "../../hooks/useBarcodeScanner";
+import { openExternalUrl } from "../../utils/openExternal";
 import { getLocalDateString, getLocalDateOffset } from "../../utils/date";
 import {
   INDIAN_STATES,
@@ -117,7 +118,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
   const { alert, toast } = useAppleDialog();
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const hsnReqSeqRef = useRef<number>(0);
+  const hsnReqSeqRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     searchInputRef.current?.focus();
@@ -142,7 +143,14 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   }, [parties, selectedPartyId]);
 
   useEffect(() => {
+    let cancelled = false;
     if (selectedParty) {
+      // Clear any previous party's GSTIN/state/credit values immediately before resolving new party
+      setCustomerGstin("");
+      setPartyCreditLimit(0);
+      setCreditDays(30);
+      setPosStateCode(gstSettings.state_code || "27");
+
       if (selectedParty.tax_number) {
         setCustomerGstin(selectedParty.tax_number);
         // If 15-char GSTIN, extract state code
@@ -153,6 +161,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       }
       // Check party GST profile for credit terms
       gstApi.getPartyGstProfile(selectedParty.id).then((prof) => {
+        if (cancelled) return;
         if (prof) {
           if (prof.gstin) setCustomerGstin(prof.gstin);
           if (prof.state_code) setPosStateCode(prof.state_code);
@@ -166,6 +175,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       setPosStateCode(gstSettings.state_code || "27");
       setCreditDays(30);
     }
+    return () => {
+      cancelled = true;
+    };
   }, [selectedParty, gstSettings.state_code]);
 
   const categories = useMemo(() => {
@@ -233,10 +245,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       ];
     });
 
-    const reqId = ++hsnReqSeqRef.current;
+    const reqId = (hsnReqSeqRef.current[item.id] = (hsnReqSeqRef.current[item.id] ?? 0) + 1);
     gstApi
       .getItemGstProfile(item.id)
       .then((profile) => {
+        if (hsnReqSeqRef.current[item.id] !== reqId) return;
         if (profile) {
           setCart((prev) =>
             prev.map((ci) =>
@@ -251,7 +264,6 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             )
           );
         }
-        void reqId;
       })
       .catch(() => {});
   };
@@ -601,17 +613,20 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             <span>7-Day Free Trial Expired — GST counter billing is locked until activated. Past invoices and reports remain safe.</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={`https://lynterminal.wintershogun.tech/pricing?checkout=${
-                licenseStatus?.platform === "macos" ? "macos" : "windows"
-              }`}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() =>
+                void openExternalUrl(
+                  `https://lynterminal.wintershogun.tech/pricing?checkout=${
+                    licenseStatus?.platform === "macos" ? "macos" : "windows"
+                  }`
+                )
+              }
               className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
             >
               <span>Buy Commercial License</span>
               <ExternalLink className="w-3 h-3" />
-            </a>
+            </button>
             <button
               onClick={onOpenLicenseModal}
               className="px-3.5 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"

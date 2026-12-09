@@ -767,6 +767,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                     <option value="MONTHLY">Monthly</option>
                     <option value="DAILY">Daily</option>
                     <option value="WEEKLY">Weekly</option>
+                    <option value="HOURLY">Hourly</option>
                   </select>
                 </div>
                 <div>

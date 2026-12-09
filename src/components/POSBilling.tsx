@@ -38,6 +38,7 @@ import {
   roundCurrency,
   validateSplitTender,
 } from "../utils/splitTender";
+import { openExternalUrl } from "../utils/openExternal";
 
 interface POSBillingProps {
   settings: Settings;
@@ -358,8 +359,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   const roundedBillTotal = roundCurrency(totalAmount, decimals);
   const splitValidation = useMemo(
     () =>
-      validateSplitTender(splitCash, splitCard, roundedBillTotal, formatCurrency),
-    [splitCash, splitCard, roundedBillTotal, formatCurrency]
+      validateSplitTender(splitCash, splitCard, roundedBillTotal, formatCurrency, decimals),
+    [splitCash, splitCard, roundedBillTotal, formatCurrency, decimals]
   );
 
   // Rebalance split amounts automatically whenever cart total changes
@@ -510,10 +511,10 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             item_name: ci.item_name,
             quantity: ci.quantity,
             unit: ci.unit,
-            unit_price: Math.round(exTaxUnit * 100) / 100,
+            unit_price: roundCurrency(exTaxUnit, decimals),
             discount_percent: 0,
             tax_rate: rate,
-            line_total: Math.round(exTaxLine * 100) / 100,
+            line_total: roundCurrency(exTaxLine, decimals),
           };
         });
 
@@ -534,8 +535,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         return;
       }
 
+      const cashTol = decimals === 0 ? 0.001 : 0.01;
       if (paymentMethod === "CASH" && !isSplitPayment && tenderedAmount.trim() !== "") {
-        if (!Number.isFinite(tenderedNum) || tenderedNum < totalAmount - 0.01) {
+        if (!Number.isFinite(tenderedNum) || tenderedNum < totalAmount - cashTol) {
           appleAlert({
             title: "Insufficient Cash Tendered",
             message: `Cash tendered (${formatCurrency(Number.isFinite(tenderedNum) ? tenderedNum : 0)}) is less than bill total (${formatCurrency(totalAmount)}). Use Split or Credit for partial payments.`,
@@ -546,7 +548,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         }
       }
 
-      let effectivePaid = Math.round(totalAmount * 100) / 100;
+      let effectivePaid = roundCurrency(totalAmount, decimals);
       let paymentMethodDesc = "Cash";
 
       if (isSplitPayment) {
@@ -590,8 +592,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
         if (isHalfCredit) {
           const partial = parseFloat(creditPaidAmount) || 0;
-          effectivePaid = Math.min(totalAmount, Math.max(0, Math.round(partial * 100) / 100));
-          const remCredit = Math.round((totalAmount - effectivePaid) * 100) / 100;
+          effectivePaid = Math.min(roundCurrency(totalAmount, decimals), Math.max(0, roundCurrency(partial, decimals)));
+          const remCredit = roundCurrency(roundCurrency(totalAmount, decimals) - effectivePaid, decimals);
           paymentMethodDesc = `Partial Credit (${currency}${effectivePaid.toFixed(decimals)} ${creditPaidMethod} + ${currency}${remCredit.toFixed(decimals)} Credit)`;
         } else {
           effectivePaid = 0;
@@ -605,10 +607,10 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         party_name: partyName,
         invoice_date: today,
         due_date: today,
-        subtotal: Math.round(displaySubtotal * 100) / 100,
-        discount_amount: Math.round(effectiveDiscount * 100) / 100,
-        tax_amount: isPurchase ? 0 : Math.round(taxAmount * 100) / 100,
-        total_amount: Math.round(totalAmount * 100) / 100,
+        subtotal: roundCurrency(displaySubtotal, decimals),
+        discount_amount: roundCurrency(effectiveDiscount, decimals),
+        tax_amount: isPurchase ? 0 : roundCurrency(taxAmount, decimals),
+        total_amount: roundCurrency(totalAmount, decimals),
         paid_amount: effectivePaid,
         payment_method: paymentMethodDesc,
         bank_account_id: selectedBankId || null,
@@ -632,7 +634,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             unit_price: ci.unit_price,
             discount_percent: ci.discount_percent,
             tax_rate: isPurchase ? 0 : ci.tax_rate,
-            line_total: Math.round(lineTotal * 100) / 100,
+            line_total: roundCurrency(lineTotal, decimals),
           };
         }),
       };
@@ -701,17 +703,20 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             <span>7-Day Free Trial Expired — Counter billing is locked until activated. Past sales and records remain safe.</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <a
-              href={`https://lynterminal.wintershogun.tech/pricing?checkout=${
-                licenseStatus?.platform === "macos" ? "macos" : "windows"
-              }`}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() =>
+                void openExternalUrl(
+                  `https://lynterminal.wintershogun.tech/pricing?checkout=${
+                    licenseStatus?.platform === "macos" ? "macos" : "windows"
+                  }`
+                )
+              }
               className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
             >
               <span>Buy Commercial License</span>
               <ExternalLink className="w-3 h-3" />
-            </a>
+            </button>
             <button
               onClick={onOpenLicenseModal}
               className="px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
@@ -1137,7 +1142,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       <span className="text-[10px] text-[#86868B] font-mono">{currency}</span>
                       <input
                         type="number"
-                        step="0.01"
+                        step={decimals === 0 ? "1" : "0.01"}
                         value={item.unit_price}
                         onChange={(e) =>
                           updateItemPrice(item.item_id, parseFloat(e.target.value) || 0)
@@ -1316,6 +1321,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     <input
                       ref={cashInputRef}
                       type="number"
+                      step={decimals === 0 ? "1" : "0.01"}
                       placeholder="Cash Received..."
                       value={tenderedAmount}
                       onChange={(e) => setTenderedAmount(e.target.value)}
@@ -1406,7 +1412,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         if (paymentMethod === "CREDIT") {
                           setPaymentMethod("CASH");
                         }
-                        const init = createInitialSplit(roundedBillTotal);
+                        const init = createInitialSplit(roundedBillTotal, decimals);
                         setSplitCash(init.cash);
                         setSplitCard(init.card);
                       }
@@ -1468,7 +1474,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       type="number"
                       min="0"
                       max={roundedBillTotal}
-                      step="0.01"
+                      step={decimals === 0 ? "1" : "0.01"}
                       inputMode="decimal"
                       aria-label="Split Cash Amount"
                       placeholder={`${currency} Cash`}
@@ -1477,7 +1483,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         const next = calculateCounterSplit(
                           "cash",
                           e.target.value,
-                          roundedBillTotal
+                          roundedBillTotal,
+                          decimals
                         );
                         setSplitCash(next.cash);
                         setSplitCard(next.card);
@@ -1495,7 +1502,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       type="number"
                       min="0"
                       max={roundedBillTotal}
-                      step="0.01"
+                      step={decimals === 0 ? "1" : "0.01"}
                       inputMode="decimal"
                       aria-label="Split Card Amount"
                       placeholder={`${currency} Card`}
@@ -1504,7 +1511,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         const next = calculateCounterSplit(
                           "card",
                           e.target.value,
-                          roundedBillTotal
+                          roundedBillTotal,
+                          decimals
                         );
                         setSplitCash(next.cash);
                         setSplitCard(next.card);
@@ -1662,7 +1670,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       <div className="flex items-center gap-1.5">
                         <input
                           type="number"
-                          step="0.01"
+                          step={decimals === 0 ? "1" : "0.01"}
                           placeholder="Paid today..."
                           value={creditPaidAmount}
                           onChange={(e) => setCreditPaidAmount(e.target.value)}
@@ -1822,9 +1830,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                   </label>
                   <input
                     type="number"
-                    step="0.01"
+                    step={decimals === 0 ? "1" : "0.01"}
                     required
-                    placeholder="0.00"
+                    placeholder={(0).toFixed(decimals)}
                     value={quickProduct.sale_price}
                     onChange={(e) => setQuickProduct({ ...quickProduct, sale_price: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-black/10 bg-white text-xs font-mono font-medium text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20 placeholder:text-neutral-400"
@@ -1836,8 +1844,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                   </label>
                   <input
                     type="number"
-                    step="0.01"
-                    placeholder="0.00"
+                    step={decimals === 0 ? "1" : "0.01"}
+                    placeholder={(0).toFixed(decimals)}
                     value={quickProduct.purchase_price}
                     onChange={(e) => setQuickProduct({ ...quickProduct, purchase_price: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-black/10 bg-white text-xs font-mono font-medium text-black focus:outline-none focus:border-black focus:ring-1 focus:ring-black/20 placeholder:text-neutral-400"

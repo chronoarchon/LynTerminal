@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   AlertTriangle,
   Receipt,
@@ -231,8 +231,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       });
       setDashboardPayTarget(null);
       toast({ message: `Successfully settled payment of ${formatCurrency(amt)}`, type: "success" });
-      if (onRefresh) onRefresh();
-      loadData();
+      if (onRefresh) await onRefresh();
+      else await loadData();
     } catch (err) {
       alert({ title: "Payment Failed", message: String(err), type: "error" });
     } finally {
@@ -249,7 +249,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [supplierNotes, setSupplierNotes] = useState("Settlement of vendor balance");
   const [isSubmittingPay, setIsSubmittingPay] = useState(false);
 
-  const loadData = async () => {
+  const loadInFlightRef = useRef(false);
+  const pendingReloadRef = useRef(false);
+
+  const loadData = useCallback(async () => {
+    if (loadInFlightRef.current) {
+      pendingReloadRef.current = true;
+      return;
+    }
+    loadInFlightRef.current = true;
     try {
       const [invList, itemList, banks, expList] = await Promise.all([
         api.listInvoices().catch(() => []),
@@ -268,12 +276,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     } catch (e) {
       console.error("Failed to load dashboard data:", e);
+    } finally {
+      loadInFlightRef.current = false;
+      if (pendingReloadRef.current) {
+        pendingReloadRef.current = false;
+        void loadData();
+      }
     }
-  };
+  }, []);
+
+  const summarySyncKey = `${summary?.total_sales ?? 0}|${summary?.sales_count ?? 0}|${summary?.low_stock_count ?? 0}|${summary?.total_receivables ?? 0}|${summary?.cash_in_hand ?? 0}|${summary?.cash_in_bank ?? 0}|${parties.length}`;
 
   useEffect(() => {
-    loadData();
-  }, [summary, parties]);
+    void loadData();
+  }, [summarySyncKey, loadData]);
 
   const vendors = parties.filter((p) => p.party_type === "VENDOR");
 
@@ -315,8 +331,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       });
       setIsPaySupplierOpen(false);
       toast({ message: `Successfully settled ${formatCurrency(amt)} to ${v?.name || "Supplier"}`, type: "success" });
-      if (onRefresh) onRefresh();
-      loadData();
+      if (onRefresh) await onRefresh();
+      else await loadData();
     } catch (err) {
       alert({ title: "Payment Failed", message: String(err), type: "error" });
     } finally {
@@ -409,8 +425,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           onOpenCustomerPay={handleOpenCustomerCreditPay}
           onNavigate={onNavigate}
           onRefresh={async () => {
-            await loadData();
             if (onRefresh) await onRefresh();
+            else await loadData();
           }}
           onSwitchToClassic={() => handleSetStyle("classic")}
         />
@@ -1701,8 +1717,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         settings={settings}
         summary={summary}
         onSuccess={() => {
-          loadData();
           if (onRefresh) onRefresh();
+          else void loadData();
         }}
       />
     </div>

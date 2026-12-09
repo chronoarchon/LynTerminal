@@ -40,42 +40,18 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      - name: Install Frontend Dependencies & Build Dist
+      - name: Install Frontend Dependencies, Run Frontend Tests & Build Dist
         run: |
-          bun install
+          bun install --frozen-lockfile
+          bun test
           bun run build
+          bun run release check --skip-rust --skip-build
 
-      - name: Run Trial & License Integration Tests
+      - name: Run Full Rust Backend Test Suite (matches release.yml)
         shell: pwsh
         env:
           RUST_BACKTRACE: 1
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test trial_and_license_test -- --nocapture --test-threads=1
-
-      - name: Run Indian GST Statutory Tests
-        shell: pwsh
-        env:
-          RUST_BACKTRACE: 1
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test indian_gst_test -- --nocapture --test-threads=1
-
-      - name: Run V1.3 & V1.5 Financial Feature Tests
-        shell: pwsh
-        env:
-          RUST_BACKTRACE: 1
-        run: |
-          cargo test --manifest-path src-tauri/Cargo.toml --test v1_3_features_test -- --nocapture --test-threads=1
-          cargo test --manifest-path src-tauri/Cargo.toml --test v1_5_features_test -- --nocapture --test-threads=1
-
-      - name: Run End-to-End QA Simulation Tests
-        shell: pwsh
-        env:
-          RUST_BACKTRACE: 1
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test qa_simulation_test -- --nocapture --test-threads=1
-
-      - name: Run Windows Performance & Readiness Benchmark
-        shell: pwsh
-        env:
-          RUST_BACKTRACE: 1
-        run: cargo test --manifest-path src-tauri/Cargo.toml --test performance_benchmark_test -- --nocapture --test-threads=1
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture --test-threads=1
 
       - name: Build Tauri Windows Executable & NSIS Bundle
         uses: tauri-apps/tauri-action@v0
@@ -90,6 +66,8 @@ jobs:
       - name: Verify Windows Binary Artifacts
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          bun run release verify-binary src-tauri/target/release/lynterminal.exe
           Write-Host "Verifying built Windows artifacts in src-tauri/target/release..."
           $binaries = Get-ChildItem -Path src-tauri/target/release -Recurse -Include *.exe, *.msi
           if ($binaries.Count -eq 0) {

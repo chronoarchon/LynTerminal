@@ -60,7 +60,8 @@ export function calculateCounterSplit(
   decimals: number = 2
 ): SplitTenderState {
   const total = Math.max(0, roundCurrency(totalAmount, decimals));
-  const sanitized = rawValue.replace(/[^0-9.]/g, "");
+  const sanitized =
+    decimals === 0 ? rawValue.replace(/[^0-9]/g, "") : rawValue.replace(/[^0-9.]/g, "");
   const dotParts = sanitized.split(".");
   const normalizedInput =
     dotParts.length > 2
@@ -104,10 +105,11 @@ export function validateSplitTender(
   cashStr: string,
   cardStr: string,
   totalAmount: number,
-  formatCurrencyFn?: (n: number) => string
+  formatCurrencyFn?: (n: number) => string,
+  decimals: number = 2
 ): SplitTenderValidation {
-  const total = Math.max(0, roundCurrency(totalAmount));
-  const fmt = formatCurrencyFn || ((n: number) => n.toFixed(2));
+  const total = Math.max(0, roundCurrency(totalAmount, decimals));
+  const fmt = formatCurrencyFn || ((n: number) => n.toFixed(decimals));
 
   const parsedCash = parseTenderInput(cashStr);
   const parsedCard = parseTenderInput(cardStr);
@@ -123,33 +125,49 @@ export function validateSplitTender(
     };
   }
 
-  const cashVal = roundCurrency(parsedCash ?? 0);
-  const cardVal = roundCurrency(parsedCard ?? 0);
+  if (
+    decimals === 0 &&
+    ((parsedCash !== null && !Number.isInteger(parsedCash)) ||
+      (parsedCard !== null && !Number.isInteger(parsedCard)))
+  ) {
+    return {
+      cashAmount: parsedCash ?? 0,
+      cardAmount: parsedCard ?? 0,
+      combinedTotal: roundCurrency((parsedCash ?? 0) + (parsedCard ?? 0), 2),
+      remaining: total,
+      isValid: false,
+      error: "Whole currency units are required.",
+    };
+  }
+
+  const cashVal = roundCurrency(parsedCash ?? 0, decimals);
+  const cardVal = roundCurrency(parsedCard ?? 0, decimals);
 
   if (cashVal < 0 || cardVal < 0) {
     return {
       cashAmount: cashVal,
       cardAmount: cardVal,
-      combinedTotal: roundCurrency(cashVal + cardVal),
+      combinedTotal: roundCurrency(cashVal + cardVal, decimals),
       remaining: total,
       isValid: false,
       error: "Split amounts cannot be negative.",
     };
   }
 
-  if (cashVal > total + 0.009 || cardVal > total + 0.009) {
+  const overflowTol = decimals === 0 ? 0.001 : Math.min(0.009, Math.pow(10, -decimals) * 0.9);
+  if (cashVal > total + overflowTol || cardVal > total + overflowTol) {
     return {
       cashAmount: cashVal,
       cardAmount: cardVal,
-      combinedTotal: roundCurrency(cashVal + cardVal),
-      remaining: roundCurrency(total - (cashVal + cardVal)),
+      combinedTotal: roundCurrency(cashVal + cardVal, decimals),
+      remaining: roundCurrency(total - (cashVal + cardVal), decimals),
       isValid: false,
       error: `Single tender cannot exceed bill total (${fmt(total)}).`,
     };
   }
 
-  const combined = roundCurrency(cashVal + cardVal);
-  const diff = roundCurrency(total - combined);
+  const combined = roundCurrency(cashVal + cardVal, decimals);
+  const diff = roundCurrency(total - combined, decimals);
 
   if (total <= 0) {
     return {
@@ -162,7 +180,8 @@ export function validateSplitTender(
     };
   }
 
-  if (Math.abs(diff) > 0.01) {
+  const diffTol = decimals === 0 ? 0.001 : Math.pow(10, -decimals) + 1e-9;
+  if (Math.abs(diff) > diffTol) {
     return {
       cashAmount: cashVal,
       cardAmount: cardVal,

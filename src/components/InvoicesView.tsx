@@ -66,7 +66,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       setGstSettings(gSettings);
       setSelectedGstInvoice(completeInv);
     } catch (err) {
-      alert("Failed to load GST invoice: " + err);
+      appleAlert("Failed to load GST invoice: " + err);
     }
   };
 
@@ -246,7 +246,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       const detail = await api.getInvoice(id);
       setSelectedInvoiceDetail(detail);
     } catch (err) {
-      alert("Failed to load invoice: " + err);
+      appleAlert("Failed to load invoice: " + err);
     }
   };
 
@@ -270,7 +270,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       toast({ message: voidAction === "CANCEL" ? "Invoice cancelled!" : "Return processed!", type: "success" });
       onRefresh();
     } catch (err) {
-      alert("Error processing invoice: " + err);
+      appleAlert("Error processing invoice: " + err);
     } finally {
       setIsProcessingVoid(false);
     }
@@ -290,7 +290,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         await loadEstimates();
         onRefresh();
       } catch (e) {
-        alert("Conversion failed: " + e);
+        appleAlert("Conversion failed: " + e);
       } finally {
         setIsConvertingId(null);
       }
@@ -318,11 +318,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const handleCreateQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (quoteItems.length === 0) {
-      alert("Please add at least one line item.");
+      appleAlert("Please add at least one line item.");
       return;
     }
     if (!quotePartyName.trim()) {
-      alert("Please enter customer name.");
+      appleAlert("Please enter customer name.");
       return;
     }
 
@@ -340,7 +340,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       setQuoteItems([]);
       await loadEstimates();
     } catch (err) {
-      alert("Failed to create quotation: " + err);
+      appleAlert("Failed to create quotation: " + err);
     } finally {
       setIsSubmittingQuote(false);
     }
@@ -367,11 +367,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const handleCreateReturn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (returnItems.length === 0) {
-      alert("Please add at least one item to return.");
+      appleAlert("Please add at least one item to return.");
       return;
     }
     if (!returnPartyName.trim()) {
-      alert("Please enter supplier name.");
+      appleAlert("Please enter supplier name.");
       return;
     }
 
@@ -390,7 +390,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       await loadReturns();
       onRefresh();
     } catch (err) {
-      alert("Failed to create debit note: " + err);
+      appleAlert("Failed to create debit note: " + err);
     } finally {
       setIsSubmittingReturn(false);
     }

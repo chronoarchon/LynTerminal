@@ -58,9 +58,16 @@ fn build_macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<t
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let db = DatabaseManager::new().expect("Failed to initialize LynTerminal database");
+    let db = match DatabaseManager::new() {
+        Ok(db) => db,
+        Err(err) => {
+            crate::db::handle_fatal_startup_db_error(&err);
+            std::process::exit(1);
+        }
+    };
     let state = Mutex::new(AppState { db });
 
+    #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {

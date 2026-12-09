@@ -118,7 +118,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   // Add Recurring Bill Modal State
   const [isAddBillModalOpen, setIsAddBillModalOpen] = useState(false);
   const [newBillTitle, setNewBillTitle] = useState("");
-  const [newBillCategory, setNewBillCategory] = useState("RENT");
+  const [newBillCategory, setNewBillCategory] = useState(RECURRING_CATEGORIES[0]);
   const [newBillDueDay, setNewBillDueDay] = useState(1);
   const [newBillEstimated, setNewBillEstimated] = useState("");
   const [newBillNotes, setNewBillNotes] = useState("");
@@ -160,6 +160,20 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       }
     }).catch(() => {});
   }, []);
+
+  const closeExpenseModal = () => {
+    setIsModalOpen(false);
+    setEditingExpense(null);
+    setReceiptImage(null);
+    setFormData({
+      title: "",
+      category: CATEGORIES[0],
+      amount: 0,
+      expense_date: formatLocalDate(),
+      payment_method: "Cash",
+      notes: "",
+    });
+  };
 
   const handleOpenAdd = () => {
     setEditingExpense(null);
@@ -221,8 +235,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         }
       }
 
-      setIsModalOpen(false);
-      setReceiptImage(null);
+      closeExpenseModal();
       await loadExpenses();
       onRefreshSummary();
     } catch (err) {
@@ -346,6 +359,20 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       alert("Failed to delete bill: " + err);
     }
   };
+
+  const receiptLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    if (typeof window === "undefined") return map;
+    for (const exp of expenses) {
+      try {
+        const stored = localStorage.getItem("lynterminal_receipt_" + exp.id);
+        if (stored) map.set(exp.id, stored);
+      } catch {
+        // Ignore storage read errors
+      }
+    }
+    return map;
+  }, [expenses, isModalOpen]);
 
   const filteredExpenses = useMemo(() => {
     const term = search.toLowerCase().trim();
@@ -485,19 +512,21 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredExpenses.map((exp) => (
+                  filteredExpenses.map((exp) => {
+                    const receiptUrl = receiptLookup.get(exp.id) || null;
+                    return (
                     <tr key={exp.id} className="hover:bg-[#FBFBFC] transition-colors">
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-2.5">
-                          {typeof window !== "undefined" && localStorage.getItem("lynterminal_receipt_" + exp.id) && (
+                          {receiptUrl && (
                             <button
                               type="button"
-                              onClick={() => setPreviewReceiptModal(localStorage.getItem("lynterminal_receipt_" + exp.id))}
+                              onClick={() => setPreviewReceiptModal(receiptUrl)}
                               className="w-7 h-7 rounded-lg overflow-hidden border border-black/10 shrink-0 hover:opacity-80 transition cursor-pointer shadow-2xs group relative"
                               title="Click to view attached receipt"
                             >
                               <img
-                                src={localStorage.getItem("lynterminal_receipt_" + exp.id)!}
+                                src={receiptUrl}
                                 alt="Receipt"
                                 className="w-full h-full object-cover"
                               />
@@ -544,7 +573,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -679,7 +709,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 <p className="text-[11px] text-neutral-400">Store operational expense</p>
               </div>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={closeExpenseModal}
                 className="w-7 h-7 rounded-full text-neutral-400 hover:text-black hover:bg-black/5 flex items-center justify-center cursor-pointer transition"
               >
                 <X className="w-4 h-4" />
@@ -844,7 +874,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={closeExpenseModal}
                   className="flex-1 py-2.5 rounded-full border border-black/[0.1] text-xs font-semibold text-black bg-white hover:bg-neutral-100 cursor-pointer shadow-xs"
                 >
                   Cancel
@@ -1010,7 +1040,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 <p className="text-[11px] text-neutral-400">Monthly schedule</p>
               </div>
               <button
-                onClick={() => setIsAddBillModalOpen(false)}
+                onClick={() => {
+                  setIsAddBillModalOpen(false);
+                  setEditingBillId(null);
+                  setNewBillTitle("");
+                  setNewBillCategory(RECURRING_CATEGORIES[0]);
+                  setNewBillDueDay(1);
+                  setNewBillEstimated("");
+                  setNewBillNotes("");
+                }}
                 className="w-7 h-7 rounded-full text-neutral-400 hover:text-black hover:bg-black/5 flex items-center justify-center cursor-pointer transition"
               >
                 <X className="w-4 h-4" />
@@ -1089,7 +1127,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddBillModalOpen(false)}
+                  onClick={() => {
+                    setIsAddBillModalOpen(false);
+                    setEditingBillId(null);
+                    setNewBillTitle("");
+                    setNewBillCategory(RECURRING_CATEGORIES[0]);
+                    setNewBillDueDay(1);
+                    setNewBillEstimated("");
+                    setNewBillNotes("");
+                  }}
                   className="flex-1 py-2.5 rounded-full border border-black/[0.1] text-xs font-semibold text-black bg-white hover:bg-neutral-100 cursor-pointer shadow-xs"
                 >
                   Cancel

@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-release:
+  build-and-test:
+    name: Build & Test (${{ matrix.platform }})
     permissions:
       contents: write
     strategy:
@@ -22,10 +23,13 @@ jobs:
       matrix:
         include:
           - platform: 'ubuntu-22.04'
+            artifact_name: 'linux-packages'
             args: '--bundles deb,rpm'
           - platform: 'windows-latest'
+            artifact_name: 'windows-packages'
             args: '--bundles nsis,msi'
           - platform: 'macos-latest'
+            artifact_name: 'macos-packages'
             args: '--target universal-apple-darwin --bundles app,dmg'
     runs-on: ${{ matrix.platform }}
 
@@ -65,46 +69,145 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
 
-      - name: Install Frontend Dependencies & Build Dist
+      - name: Install Frontend Dependencies, Run Frontend Tests & Build Dist
         run: |
-          bun install
+          bun install --frozen-lockfile
+          bun test
           bun run build
+          bun run release check --skip-rust --skip-build
 
-      - name: Run macOS Rust Backend Test Suite
-        if: matrix.platform == 'macos-latest'
+      - name: Run Full Rust Backend & Upgrade Safety Test Suite
+        env:
+          RUST_BACKTRACE: 1
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
 
-      - name: Build Tauri Application & Publish Release
+      - name: Build Tauri Release Bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'LynTerminal v__VERSION__'
-          releaseBody: |
-            ## LynTerminal v__VERSION__ — Modern Business OS & Indian GST Terminal
-
-            Fast, Minimalist, 100% Offline-First, Zero-Telemetry Business OS and Full Indian GST Accounting Terminal for Retail Stores, Boutiques, Showrooms, Warehouses & Modern Enterprises.
-
-            ### Downloads
-            - **macOS (Universal Intel x86_64 + Apple Silicon M1–M4):** Download the `.dmg`, open it, and drag **lynterminal** to **Applications**.
-            - **Windows (x64):** Download the NSIS `.exe` or `.msi` installer.
-            - **Linux (Universal 1-Line Install):**
-              ```bash
-              curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
-              ```
-
-            ### Highlights
-            - **macOS Universal Desktop Support**: Native `x86_64` + `aarch64` build, Apple menu integration, CUPS & USB serial thermal printing, and `~/Library/Application Support/com.lynterminal.app` storage.
-            - **Windows & macOS Commercial Edition (7-Day Free Trial)**: Offline SHA-256 license verification and multi-currency billing.
-            - **Full India GST Suite & Rule 48 Prints**: Multi-bank custom accounts, CGST/SGST/IGST splits, GSTR-1/GSTR-3B, and 80mm thermal / A4 PDF billing.
-          releaseDraft: false
+          tagName: ''
+          releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
 
-      - name: Upload Native Distribution Packages to GitHub Release
+      - name: Verify Release Binary (Keygen Stripped) & Stage OS Packages (Linux)
         if: matrix.platform == 'ubuntu-22.04'
         run: |
-          find release bin -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" -o -name "*.gz" \) -exec gh release upload "${{ github.ref_name }}" --clobber {} + || true
+          set -euo pipefail
+          bun run release verify-binary src-tauri/target/release/lynterminal
+          mkdir -p staging
+          gzip -9 -c src-tauri/target/release/lynterminal > staging/lynterminal.gz
+          find src-tauri/target/release/bundle -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" \) -exec cp {} staging/ \;
+          ls -lh staging/
+
+      - name: Verify Release Binary (Keygen Stripped) & Stage OS Packages (Windows)
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          bun run release verify-binary src-tauri/target/release/lynterminal.exe
+          New-Item -ItemType Directory -Path staging -Force | Out-Null
+          $bundles = Get-ChildItem -Path src-tauri/target/release/bundle -Recurse -Include *.exe, *.msi | Where-Object { $_.Length -gt 0 }
+          if ($bundles.Count -eq 0) {
+            throw "No Windows release installers (.exe / .msi) generated!"
+          }
+          foreach ($b in $bundles) {
+            Copy-Item $b.FullName -Destination staging/
+          }
+          Get-ChildItem staging/ | Format-Table Name, Length -AutoSize
+
+      - name: Verify Release Binary (Keygen Stripped) & Stage OS Packages (macOS)
+        if: matrix.platform == 'macos-latest'
+        run: |
+          set -euo pipefail
+          MAC_BIN=""
+          for candidate in \
+            "src-tauri/target/universal-apple-darwin/release/lynterminal" \
+            "src-tauri/target/release/lynterminal"; do
+            if [ -f "$candidate" ]; then
+              MAC_BIN="$candidate"
+              break
+            fi
+          done
+          test -n "$MAC_BIN"
+          bun run release verify-binary "$MAC_BIN"
+          mkdir -p staging
+          for d in src-tauri/target/universal-apple-darwin/release/bundle src-tauri/target/release/bundle; do
+            if [ -d "$d" ]; then
+              find "$d" -type f -name "*.dmg" -exec cp {} staging/ \;
+            fi
+          done
+          test -n "$(ls -A staging)"
+          ls -lh staging/
+
+      - name: Upload Platform Packages Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: staging/*
+          if-no-files-found: error
+
+  publish-draft-release:
+    name: Generate Checksums & Create Draft GitHub Release
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Download Built Platform Packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          bun run release checksums release-assets
+          ls -lh release-assets/
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Publish Draft Release & Upload Assets (No Silent Failures)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION_NUM="${TAG_NAME#v}"
+          NOTES_FILE="$(mktemp)"
+          cat << EOF > "$NOTES_FILE"
+          ## LynTerminal v${VERSION_NUM} — Modern Business OS & Indian GST Terminal
+
+          Fast, Minimalist, 100% Offline-First, Zero-Telemetry Business OS and Full Indian GST Accounting Terminal for Retail Stores, Boutiques, Showrooms, Warehouses & Modern Enterprises.
+
+          ### Downloads
+          - **macOS (Universal Intel x86_64 + Apple Silicon M1–M4):** Download the \`.dmg\`, open it, and drag **lynterminal** to **Applications**.
+          - **Windows (x64):** Download the NSIS \`.exe\` or \`.msi\` installer.
+          - **Linux (Universal 1-Line Install):**
+            \`\`\`bash
+            curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
+            \`\`\`
+
+          ### Integrity Verification
+          Verify downloaded binaries against \`SHA256SUMS.txt\`:
+          \`\`\`bash
+          sha256sum -c SHA256SUMS.txt
+          \`\`\`
+          EOF
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --draft --title "LynTerminal v${VERSION_NUM}" --notes-file "$NOTES_FILE"
+            gh release upload "$TAG_NAME" --clobber release-assets/*
+          else
+            gh release create "$TAG_NAME" --draft --title "LynTerminal v${VERSION_NUM}" --notes-file "$NOTES_FILE" release-assets/*
+          fi

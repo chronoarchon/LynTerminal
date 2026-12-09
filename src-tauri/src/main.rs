@@ -42,26 +42,128 @@ fn configure_windows_webview2_fallback() {
         candidates.into_iter().next().map(|(_, p)| p)
     };
 
-    // If system-wide Evergreen WebView2 exists in Program Files, let standard loader handle it cleanly
-    for pf_var in ["ProgramFiles(x86)", "ProgramFiles"] {
-        if let Ok(pf) = std::env::var(pf_var) {
-            let sys_base = PathBuf::from(pf).join("Microsoft").join("EdgeWebView").join("Application");
-            if find_latest_version_in(&sys_base).is_some() {
-                return;
+    let has_valid_edgeupdate_registry = || -> bool {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+
+        type Hkey = isize;
+        const HKEY_LOCAL_MACHINE: Hkey = 0x80000002u32 as isize;
+        const HKEY_CURRENT_USER: Hkey = 0x80000001u32 as isize;
+        const KEY_READ: u32 = 0x20019;
+        const RRF_RT_REG_SZ: u32 = 1;
+
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn RegOpenKeyExW(
+                hkey: Hkey,
+                lp_sub_key: *const u16,
+                ul_options: u32,
+                sam_desired: u32,
+                phk_result: *mut Hkey,
+            ) -> i32;
+            fn RegQueryValueExW(
+                hkey: Hkey,
+                lp_value_name: *const u16,
+                lp_reserved: *mut u32,
+                lp_type: *mut u32,
+                lp_data: *mut u8,
+                lpcb_data: *mut u32,
+            ) -> i32;
+            fn RegCloseKey(hkey: Hkey) -> i32;
+        }
+
+        let to_wide = |s: &str| -> Vec<u16> {
+            OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        };
+
+        let read_reg_sz = |hkey: Hkey, val_name: &str| -> Option<String> {
+            let name_w = to_wide(val_name);
+            let mut ty: u32 = 0;
+            let mut size: u32 = 0;
+            let rc = unsafe {
+                RegQueryValueExW(
+                    hkey,
+                    name_w.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut ty,
+                    std::ptr::null_mut(),
+                    &mut size,
+                )
+            };
+            if rc != 0 || ty != RRF_RT_REG_SZ || size < 2 {
+                return None;
+            }
+            let mut buf = vec![0u16; (size as usize + 1) / 2];
+            let mut actual = (buf.len() * 2) as u32;
+            let rc2 = unsafe {
+                RegQueryValueExW(
+                    hkey,
+                    name_w.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut ty,
+                    buf.as_mut_ptr() as *mut u8,
+                    &mut actual,
+                )
+            };
+            if rc2 != 0 {
+                return None;
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let s = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+            if s.is_empty() { None } else { Some(s) }
+        };
+
+        let hives = [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER];
+        let subkeys = [
+            "SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+        ];
+
+        for hive in hives {
+            for subkey in subkeys {
+                let sub_w = to_wide(subkey);
+                let mut hkey: Hkey = 0;
+                if unsafe { RegOpenKeyExW(hive, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) } == 0 {
+                    let pv = read_reg_sz(hkey, "pv");
+                    let loc = read_reg_sz(hkey, "location");
+                    unsafe { RegCloseKey(hkey) };
+                    if let Some(ver) = pv.filter(|v| v != "0.0.0.0") {
+                        let mut dirs = Vec::new();
+                        if let Some(l) = loc {
+                            dirs.push(PathBuf::from(l));
+                        }
+                        for env_key in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
+                            if let Ok(base) = std::env::var(env_key) {
+                                dirs.push(PathBuf::from(base).join("Microsoft").join("EdgeWebView").join("Application"));
+                            }
+                        }
+                        if dirs.into_iter().any(|d| is_valid_webview2_dir(&d.join(&ver))) {
+                            return true;
+                        }
+                    }
+                }
             }
         }
+        false
+    };
+
+    if has_valid_edgeupdate_registry() {
+        return;
     }
 
-    // Fallback: EdgeUpdate per-user registry sometimes breaks across updates while the binary remains in LocalAppData
-    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        let user_base = PathBuf::from(local_app_data)
-            .join("Microsoft")
-            .join("EdgeWebView")
-            .join("Application");
-        if let Some(valid_dir) = find_latest_version_in(&user_base) {
+    // Fallback when EdgeUpdate registry keys are missing or stale while Evergreen binaries remain on disk
+    let mut bases = Vec::new();
+    for env_var in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
+        if let Ok(val) = std::env::var(env_var) {
+            bases.push(PathBuf::from(val).join("Microsoft").join("EdgeWebView").join("Application"));
+        }
+    }
+    for base in bases {
+        if let Some(valid_dir) = find_latest_version_in(&base) {
             unsafe {
                 std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", valid_dir);
             }
+            break;
         }
     }
 }

@@ -6,7 +6,7 @@
 # =============================================================================
 set -e
 
-VERSION="1.7.4"
+VERSION="1.7.5"
 PRIMARY_URL="https://lynterminal.wintershogun.tech/lynterminal"
 RELEASE_URL="https://github.com/chronoarchon/LynTerminal/releases/download/v${VERSION}/lynterminal.gz"
 LATEST_RELEASE_URL="https://github.com/chronoarchon/LynTerminal/releases/latest/download/lynterminal.gz"
@@ -148,16 +148,49 @@ trap cleanup EXIT
 # -----------------------------------------------------------------------------
 echo -e "${CYAN}${BOLD}◆ [1/4]${RESET} ${BOLD}Acquiring LynTerminal binary...${RESET}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo "")"
-LOCAL_BIN="$SCRIPT_DIR/bin/lynterminal.gz"
-LOCAL_RELEASE_BIN="$SCRIPT_DIR/src-tauri/target/release/lynterminal"
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo "")"
+fi
+LOCAL_BIN="${SCRIPT_DIR:+$SCRIPT_DIR/bin/lynterminal.gz}"
+LOCAL_RELEASE_BIN="${SCRIPT_DIR:+$SCRIPT_DIR/src-tauri/target/release/lynterminal}"
 TARGET_BIN="$TEMP_DIR/lynterminal"
 
-if [ -f "$LOCAL_RELEASE_BIN" ]; then
+verify_release_sha256() {
+    local sums_url="$1"
+    local archive_path="$2"
+    local asset_name="$3"
+    local sums_file="$TEMP_DIR/SHA256SUMS.txt"
+    if ! curl -fsSL --max-time 8 "$sums_url" -o "$sums_file" 2>/dev/null; then
+        return 0
+    fi
+    local expected_hash=""
+    expected_hash=$(awk -v name="$asset_name" '{ f=$2; sub(/^\.\//, "", f); if (f == name) { print tolower($1); exit } }' "$sums_file")
+    if [ -z "$expected_hash" ]; then
+        return 0
+    fi
+    local actual_hash=""
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_hash=$(sha256sum "$archive_path" | awk '{print tolower($1)}')
+    elif command -v shasum >/dev/null 2>&1; then
+        actual_hash=$(shasum -a 256 "$archive_path" | awk '{print tolower($1)}')
+    else
+        return 0
+    fi
+    if [ "$expected_hash" != "$actual_hash" ]; then
+        echo -e "      ${RED}✖${RESET} SHA256 verification failed for ${asset_name} (expected ${expected_hash}, got ${actual_hash})"
+        return 1
+    fi
+    echo -e "      ${GREEN}✔${RESET} SHA256 checksum verified against SHA256SUMS.txt"
+    return 0
+}
+
+if [ -n "$LOCAL_RELEASE_BIN" ] && [ -f "$LOCAL_RELEASE_BIN" ]; then
     echo -e "      ${GREEN}✔${RESET} Using freshly built local binary: ${DIM}${LOCAL_RELEASE_BIN}${RESET}"
     cp "$LOCAL_RELEASE_BIN" "$TARGET_BIN"
-elif [ -f "$LOCAL_BIN" ]; then
+elif [ -n "$LOCAL_BIN" ] && [ -f "$LOCAL_BIN" ]; then
     echo -e "      ${GREEN}✔${RESET} Decompressing local package bundle: ${DIM}${LOCAL_BIN}${RESET}"
+    gzip -t "$LOCAL_BIN"
     gzip -dc "$LOCAL_BIN" > "$TARGET_BIN"
 else
     echo -e "      ${BLUE}➜${RESET} Downloading package bundle from ${BOLD}lynterminal.wintershogun.tech${RESET}..."
@@ -165,8 +198,10 @@ else
 
     # Attempt 1: Official GitHub Release asset for exact version
     if curl -fSL --progress-bar "${RELEASE_URL}" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null && gzip -t "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
-        DOWNLOADED=true
-        echo -e "      ${GREEN}✔${RESET} Verified download via GitHub Releases (v${VERSION})"
+        if verify_release_sha256 "https://github.com/chronoarchon/LynTerminal/releases/download/v${VERSION}/SHA256SUMS.txt" "$TEMP_DIR/lynterminal.gz" "lynterminal.gz"; then
+            DOWNLOADED=true
+            echo -e "      ${GREEN}✔${RESET} Verified download via GitHub Releases (v${VERSION})"
+        fi
     fi
 
     # Attempt 2: Official custom domain via Cloudflare
@@ -182,8 +217,10 @@ else
     if [ "$DOWNLOADED" = false ]; then
         echo -e "      ${AMBER}➜${RESET} Trying GitHub latest release mirror..."
         if curl -fSL --progress-bar "${LATEST_RELEASE_URL}" -o "$TEMP_DIR/lynterminal.gz" 2>/dev/null && gzip -t "$TEMP_DIR/lynterminal.gz" 2>/dev/null; then
-            DOWNLOADED=true
-            echo -e "      ${GREEN}✔${RESET} Downloaded from GitHub latest release"
+            if verify_release_sha256 "https://github.com/chronoarchon/LynTerminal/releases/latest/download/SHA256SUMS.txt" "$TEMP_DIR/lynterminal.gz" "lynterminal.gz"; then
+                DOWNLOADED=true
+                echo -e "      ${GREEN}✔${RESET} Downloaded from GitHub latest release"
+            fi
         fi
     fi
 
@@ -312,7 +349,7 @@ install -Dm644 "$SVG_ICON" "$HOME/.local/share/pixmaps/lynterminal.svg"
 SIZES=("16x16" "32x32" "48x48" "64x64" "128x128" "256x256" "512x512")
 for size in "${SIZES[@]}"; do
     mkdir -p "$HOME/.local/share/icons/hicolor/$size/apps"
-    if [ -f "$SCRIPT_DIR/public/icons/$size.png" ]; then
+    if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/public/icons/$size.png" ]; then
         cp "$SCRIPT_DIR/public/icons/$size.png" "$HOME/.local/share/icons/hicolor/$size/apps/lynterminal.png"
     elif curl -fsSL "${PRIMARY_URL}/icons/$size.png" -o "$HOME/.local/share/icons/hicolor/$size/apps/lynterminal.png" 2>/dev/null; then
         :
@@ -361,7 +398,7 @@ echo -e "${CYAN}${BOLD}◆ [4/4]${RESET} ${BOLD}Finalizing launcher caches and u
 
 # Deploy Uninstaller CLI
 UNINSTALL_BIN="$TEMP_DIR/uninstall.sh"
-if [ -f "$SCRIPT_DIR/uninstall.sh" ]; then
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/uninstall.sh" ]; then
     cp "$SCRIPT_DIR/uninstall.sh" "$UNINSTALL_BIN"
 elif curl -fsSL "${PRIMARY_URL}/uninstall.sh" -o "$UNINSTALL_BIN" 2>/dev/null; then
     :

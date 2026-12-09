@@ -382,7 +382,8 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
   for (const inv of report.b2b) {
     const invAny = inv as any;
     const isCreditNote = inv.invoice_type === "C" || inv.invoice_value < 0 || inv.taxable_value < 0;
-    const idt = inv.invoice_date.split("-").reverse().join("-"); // DD-MM-YYYY
+    const datePart = (inv.invoice_date || "").split("T")[0].slice(0, 10);
+    const idt = datePart.split("-").reverse().join("-"); // DD-MM-YYYY
     const pos = inv.place_of_supply.split("-")[0].padStart(2, "0");
     const absTaxable = Math.abs(inv.taxable_value);
     const absIgst = Math.abs(inv.igst_amount);
@@ -462,7 +463,8 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
   for (const inv of report.b2cl) {
     const posCode = inv.place_of_supply.split("-")[0].padStart(2, "0");
     const isCreditNote = inv.invoice_value < 0 || inv.taxable_value < 0;
-    const idt = inv.invoice_date.split("-").reverse().join("-");
+    const datePart = (inv.invoice_date || "").split("T")[0].slice(0, 10);
+    const idt = datePart.split("-").reverse().join("-");
     const absTaxable = Math.abs(inv.taxable_value);
     const absIgst = Math.abs(inv.igst_amount);
     const absCgst = Math.abs(inv.cgst_amount);

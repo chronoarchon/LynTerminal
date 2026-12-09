@@ -6,7 +6,7 @@
 # =============================================================================
 set -e
 
-VERSION="1.7.4"
+VERSION="1.7.5"
 
 # Color & Style Setup
 setup_colors() {
@@ -95,10 +95,26 @@ for arg in "$@"; do
     fi
 done
 
-# Terminate running instances
+# Terminate running app instances without killing this uninstaller itself
 echo -e "${CYAN}${BOLD}◆ [1/3]${RESET} ${BOLD}Closing active application processes...${RESET}"
-pkill -f "lynterminal" 2>/dev/null || true
-pkill -f "lyndesk" 2>/dev/null || true
+pkill -x "lynterminal" 2>/dev/null || true
+pkill -x "lyndesk" 2>/dev/null || true
+if command -v pgrep >/dev/null 2>&1; then
+    while read -r pid cmdline; do
+        [ -z "$pid" ] && continue
+        [ "$pid" = "$$" ] && continue
+        [ "$pid" = "$PPID" ] && continue
+        exe_token="${cmdline%% *}"
+        exe_base="${exe_token##*/}"
+        exe_lower=$(printf '%s' "$exe_base" | tr '[:upper:]' '[:lower:]')
+        case "$exe_lower" in
+            *uninstall*) continue ;;
+            lynterminal|lynterminal-*|lynterminal.*|lyndesk|lyndesk-*|lyndesk.*)
+                kill "$pid" 2>/dev/null || true
+                ;;
+        esac
+    done < <(pgrep -afi "lynterminal|lyndesk" 2>/dev/null || true)
+fi
 echo -e "      ${GREEN}✔${RESET} Running processes stopped"
 
 # Sudo detection for system directories
@@ -162,11 +178,13 @@ if [ "$PURGE_DATA" = false ]; then
 fi
 
 if [ "$PURGE_DATA" = true ]; then
+    DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+    CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
     echo -e "      ${AMBER}➜${RESET} Purging local database and store configurations..."
-    rm -rf "$HOME/.local/share/com.lynterminal.app"
-    rm -rf "$HOME/.config/lynterminal"
-    rm -rf "$HOME/.local/share/com.lyndesk.app"
-    rm -rf "$HOME/.config/lyndesk"
+    rm -rf "$DATA_HOME/com.lynterminal.app" "$HOME/.local/share/com.lynterminal.app"
+    rm -rf "$CONFIG_HOME/lynterminal" "$HOME/.config/lynterminal"
+    rm -rf "$DATA_HOME/com.lyndesk.app" "$HOME/.local/share/com.lyndesk.app"
+    rm -rf "$CONFIG_HOME/lyndesk" "$HOME/.config/lyndesk"
     echo -e "      ${GREEN}✔${RESET} All local store databases successfully wiped"
 fi
 

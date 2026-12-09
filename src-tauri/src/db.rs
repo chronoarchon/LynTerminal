@@ -1,11 +1,12 @@
-use rusqlite::{params, Connection, Result};
+use rusqlite::{params, Connection, OpenFlags, Result};
 use std::fs;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use sha2::{Digest, Sha256};
 use crate::models::LicenseStatus;
 
-pub const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
+const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
+pub const CURRENT_SCHEMA_VERSION: i32 = 175;
 
 pub fn verify_offline_license_key(key: &str) -> std::result::Result<(String, String), String> {
     let cleaned = key.trim().to_uppercase().replace(' ', "-");
@@ -56,6 +57,7 @@ pub fn verify_offline_license_key(key: &str) -> std::result::Result<(String, Str
     Ok((tier.to_string(), cleaned))
 }
 
+#[cfg(test)]
 pub fn generate_offline_license_key(p1: &str, p2: &str) -> String {
     let p1_clean = p1.trim().to_uppercase();
     let p2_clean = p2.trim().to_uppercase();
@@ -81,35 +83,431 @@ impl DatabaseManager {
         Self::open_path(db_path)
     }
 
-    pub fn open_path(db_path: PathBuf) -> Result<Self> {
-        if let Some(parent) = db_path.parent() {
-            fs::create_dir_all(parent).ok();
+    pub fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.conn.lock().map_err(|e| {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                Some(format!("Database mutex poisoned: {}", e)),
+            )
+        })
+    }
+
+    pub fn verify_sqlite_quick_check(conn: &Connection) -> Result<()> {
+        let mut stmt = conn.prepare("PRAGMA quick_check")?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        if rows.len() == 1 && rows[0].eq_ignore_ascii_case("ok") {
+            Ok(())
+        } else {
+            let detail = if rows.is_empty() {
+                "empty quick_check output".to_string()
+            } else {
+                rows.join("; ")
+            };
+            Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                Some(format!("Database integrity check failed: {}", detail)),
+            ))
+        }
+    }
+
+    pub fn vacuum_into_verified(conn: &Connection, target_path: &Path) -> std::result::Result<(), String> {
+        if let Some(parent) = target_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating snapshot dir: {}", e))?;
+        }
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+
+        let tmp_name = format!(
+            ".{}.tmp.{}",
+            target_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("snapshot.db"),
+            uuid::Uuid::new_v4()
+        );
+        let tmp_path = target_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(tmp_name);
+        if tmp_path.exists() {
+            let _ = fs::remove_file(&tmp_path);
         }
 
-        let conn = Connection::open(&db_path)?;
-        
+        let safe_tmp = tmp_path.to_string_lossy().replace('\\', "/").replace('\'', "''");
+        let sql = format!("VACUUM INTO '{}'", safe_tmp);
+        if let Err(e) = conn.execute_batch(&sql) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("VACUUM INTO error: {}", e));
+        }
+
+        {
+            let verify_conn = match Connection::open_with_flags(&tmp_path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(format!("Snapshot verification open failed: {}", e));
+                }
+            };
+            if let Err(e) = Self::verify_sqlite_quick_check(&verify_conn) {
+                drop(verify_conn);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("Snapshot quick_check failed: {}", e));
+            }
+        }
+
+        if target_path.exists() {
+            let _ = fs::remove_file(target_path);
+        }
+        if let Err(e) = fs::rename(&tmp_path, target_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("Failed finalizing snapshot file: {}", e));
+        }
+        Ok(())
+    }
+
+    pub fn get_app_backups_and_vault_dirs() -> (PathBuf, PathBuf) {
+        #[cfg(target_os = "windows")]
+        {
+            let appdata = std::env::var("APPDATA")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var("USERPROFILE")
+                        .ok()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|p| PathBuf::from(p).join("AppData").join("Roaming"))
+                })
+                .unwrap_or_else(|| std::env::temp_dir().join("lynterminal_appdata"));
+            let root = appdata.join("lynterminal");
+            (root.join("backups"), root.join("vault"))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let home = std::env::var("HOME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir);
+            let root = home
+                .join("Library")
+                .join("Application Support")
+                .join("com.lynterminal.app");
+            (root.join("backups"), root.join("vault"))
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            let data_base = std::env::var("XDG_DATA_HOME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    let home = std::env::var("HOME")
+                        .ok()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(std::env::temp_dir);
+                    home.join(".local").join("share")
+                });
+            let config_base = std::env::var("XDG_CONFIG_HOME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    let home = std::env::var("HOME")
+                        .ok()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(std::env::temp_dir);
+                    home.join(".config")
+                });
+            (
+                data_base.join("com.lynterminal.app").join("backups"),
+                config_base.join("lynterminal").join("vault"),
+            )
+        }
+    }
+
+    fn nonempty_env_path(key: &str) -> Option<PathBuf> {
+        std::env::var(key)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+    }
+
+    fn paths_equivalent(a: &Path, b: &Path) -> bool {
+        if a == b {
+            return true;
+        }
+        if let (Ok(ca), Ok(cb)) = (fs::canonicalize(a), fs::canonicalize(b)) {
+            return ca == cb;
+        }
+        let norm = |p: &Path| -> String {
+            let s = p.to_string_lossy().replace('/', "\\");
+            let trimmed = s.strip_prefix("\\\\?\\").unwrap_or(&s).to_string();
+            if cfg!(windows) {
+                trimmed.to_lowercase()
+            } else {
+                p.to_string_lossy().to_string()
+            }
+        };
+        norm(a) == norm(b)
+    }
+
+    pub fn canonical_db_path() -> PathBuf {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(home) = Self::nonempty_env_path("HOME") {
+                return home
+                    .join("Library")
+                    .join("Application Support")
+                    .join("com.lynterminal.app")
+                    .join("lynterminal.db");
+            }
+        }
+        if let Some(app_data) = Self::nonempty_env_path("APPDATA") {
+            app_data.join("lynterminal").join("lynterminal.db")
+        } else if let Some(xdg) = Self::nonempty_env_path("XDG_DATA_HOME") {
+            xdg.join("com.lynterminal.app").join("lynterminal.db")
+        } else if let Some(home) = Self::nonempty_env_path("HOME") {
+            home
+                .join(".local")
+                .join("share")
+                .join("com.lynterminal.app")
+                .join("lynterminal.db")
+        } else {
+            PathBuf::from("lynterminal.db")
+        }
+    }
+
+    pub fn backup_dirs_for_path(db_path: &Path) -> (PathBuf, PathBuf) {
+        if db_path.as_os_str().is_empty() || db_path == Path::new(":memory:") {
+            let base = std::env::temp_dir().join("lynterminal_test_backups");
+            return (base.join("backups"), base.join("vault"));
+        }
+        if Self::paths_equivalent(db_path, Self::canonical_db_path().as_path()) {
+            return Self::get_app_backups_and_vault_dirs();
+        }
+        let parent = db_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        (parent.join("backups"), parent.join("vault"))
+    }
+
+    pub fn copy_file_verified(src: &Path, dst: &Path) -> std::result::Result<(), String> {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Create dir failed: {}", e))?;
+        }
+        let tmp_dst = dst.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
+        fs::copy(src, &tmp_dst).map_err(|e| format!("Copy to temp failed: {}", e))?;
+        {
+            let check_conn = match Connection::open_with_flags(&tmp_dst, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = fs::remove_file(&tmp_dst);
+                    return Err(format!("Vault verification open failed: {}", e));
+                }
+            };
+            if let Err(e) = Self::verify_sqlite_quick_check(&check_conn) {
+                drop(check_conn);
+                let _ = fs::remove_file(&tmp_dst);
+                return Err(format!("Vault verification quick_check failed: {}", e));
+            }
+        }
+        if dst.exists() {
+            let _ = fs::remove_file(dst);
+        }
+        if let Err(e) = fs::rename(&tmp_dst, dst) {
+            let _ = fs::remove_file(&tmp_dst);
+            return Err(format!("Vault finalize rename failed: {}", e));
+        }
+        Ok(())
+    }
+
+    fn create_pre_upgrade_snapshot(conn: &Connection, db_path: &Path, from_version: i32) -> Result<()> {
+        let (backup_dir, vault_dir) = Self::backup_dirs_for_path(db_path);
+        let now_str = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f").to_string();
+        let rand_suffix = &uuid::Uuid::new_v4().to_string()[..8];
+        let filename = format!(
+            "lynterminal_preupgrade_v{}_to_v{}_{}_{}.db",
+            from_version, CURRENT_SCHEMA_VERSION, now_str, rand_suffix
+        );
+        let target_path = backup_dir.join(&filename);
+        let vault_path = vault_dir.join(&filename);
+
+        Self::vacuum_into_verified(conn, &target_path).map_err(|msg| {
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+                Some(format!("Pre-upgrade snapshot failed: {}", msg)),
+            )
+        })?;
+
+        if let Err(e) = Self::copy_file_verified(&target_path, &vault_path) {
+            eprintln!("[LynTerminal Upgrade] Warning: Could not mirror pre-upgrade snapshot to vault: {}", e);
+        }
+        Ok(())
+    }
+
+    fn is_recoverable_corruption_error(err: &rusqlite::Error) -> bool {
+        match err {
+            rusqlite::Error::SqliteFailure(ffi_err, msg) => {
+                matches!(
+                    ffi_err.code,
+                    rusqlite::ErrorCode::DatabaseCorrupt
+                        | rusqlite::ErrorCode::NotADatabase
+                        | rusqlite::ErrorCode::CannotOpen
+                        | rusqlite::ErrorCode::DiskFull
+                ) || msg
+                    .as_deref()
+                    .map(|m| {
+                        let lower = m.to_lowercase();
+                        lower.contains("quick_check")
+                            || lower.contains("malformed")
+                            || lower.contains("not a database")
+                            || lower.contains("corrupt")
+                    })
+                    .unwrap_or(false)
+            }
+            _ => false,
+        }
+    }
+
+    fn try_recover_corrupt_db(db_path: &Path) -> Option<PathBuf> {
+        let (backup_dir, vault_dir) = Self::backup_dirs_for_path(db_path);
+        let mut candidates: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
+        for dir in [&backup_dir, &vault_dir] {
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.filter_map(Result::ok) {
+                    let path = entry.path();
+                    if path.extension().and_then(|s| s.to_str()) == Some("db") {
+                        if let Ok(meta) = path.metadata() {
+                            if meta.len() > 0 {
+                                let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                                candidates.push((path, modified));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        candidates.sort_by(|a, b| b.1.cmp(&a.1));
+
+        for (candidate, _) in candidates {
+            let Ok(check_conn) = Connection::open_with_flags(&candidate, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+                continue;
+            };
+            if Self::verify_sqlite_quick_check(&check_conn).is_err() {
+                continue;
+            }
+            let has_settings: bool = check_conn
+                .query_row(
+                    "SELECT COUNT(*) > 0 FROM settings",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(false);
+            if !has_settings {
+                continue;
+            }
+            drop(check_conn);
+
+            let ts = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f").to_string();
+            let quarantine_dir = db_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(format!("corrupt_quarantine_{}", ts));
+            if fs::create_dir_all(&quarantine_dir).is_ok() {
+                for suffix in ["", "-wal", "-shm"] {
+                    let src = PathBuf::from(format!("{}{}", db_path.to_string_lossy(), suffix));
+                    if src.exists() {
+                        if let Some(fname) = src.file_name() {
+                            let dst = quarantine_dir.join(fname);
+                            if fs::rename(&src, &dst).is_err() {
+                                let _ = fs::copy(&src, &dst);
+                                let _ = fs::remove_file(&src);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if Self::copy_file_verified(&candidate, db_path).is_ok() {
+                eprintln!(
+                    "[LynTerminal Recovery] Recovered database from verified snapshot {:?}",
+                    candidate
+                );
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    fn open_and_init_path(db_path: &PathBuf) -> Result<Self> {
+        let conn = Connection::open(db_path)?;
+
         // Optimizations & safety pragmas
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;
-             PRAGMA trusted_schema = OFF;"
+             PRAGMA trusted_schema = OFF;",
         )?;
 
-        // Startup integrity verification
-        let integrity: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap_or_else(|_| "ok".into());
-        if integrity != "ok" {
-            eprintln!("[LynTerminal Security] Database integrity check notice: {}", integrity);
+        // Fail loudly on database corruption instead of silently masking quick_check failures
+        Self::verify_sqlite_quick_check(&conn)?;
+
+        Self::init_schema_on_conn(&conn, Some(db_path.as_path()))?;
+
+        Ok(Self {
+            conn: Mutex::new(conn),
+            db_path: db_path.clone(),
+        })
+    }
+
+    pub fn open_path(db_path: PathBuf) -> Result<Self> {
+        if let Some(parent) = db_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+                        Some(format!("Failed to create database directory {:?}: {}", parent, e)),
+                    )
+                })?;
+            }
         }
 
-        let mgr = Self {
-            conn: Mutex::new(conn),
-            db_path,
-        };
+        let is_zero_byte_existing = db_path.exists()
+            && fs::metadata(&db_path).map(|m| m.len() == 0).unwrap_or(false);
+        if is_zero_byte_existing {
+            eprintln!(
+                "[LynTerminal Security] Detected 0-byte database file at {:?}; checking verified backups...",
+                db_path
+            );
+            let _ = Self::try_recover_corrupt_db(&db_path);
+        }
 
-        mgr.init_schema()?;
-        Ok(mgr)
+        let had_existing_nonempty = db_path.exists()
+            && fs::metadata(&db_path).map(|m| m.len() > 0).unwrap_or(false);
+
+        match Self::open_and_init_path(&db_path) {
+            Ok(mgr) => Ok(mgr),
+            Err(err) => {
+                if had_existing_nonempty && Self::is_recoverable_corruption_error(&err) {
+                    eprintln!(
+                        "[LynTerminal Security] Database startup check failed ({}); searching verified backups...",
+                        err
+                    );
+                    if Self::try_recover_corrupt_db(&db_path).is_some() {
+                        return Self::open_and_init_path(&db_path);
+                    }
+                }
+                Err(err)
+            }
+        }
     }
 
     pub fn in_memory() -> Result<Self> {
@@ -164,28 +562,26 @@ impl DatabaseManager {
             }
         }
 
-        let (target_db, old_db) = if let Ok(app_data) = std::env::var("APPDATA") {
+        let (target_db, old_db) = if let Some(app_data) = Self::nonempty_env_path("APPDATA") {
             // Windows AppData
             (
-                PathBuf::from(&app_data).join("lynterminal").join("lynterminal.db"),
-                PathBuf::from(&app_data).join("lyndesk").join("lyndesk.db"),
+                app_data.join("lynterminal").join("lynterminal.db"),
+                app_data.join("lyndesk").join("lyndesk.db"),
             )
-        } else if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        } else if let Some(xdg) = Self::nonempty_env_path("XDG_DATA_HOME") {
             // Linux XDG standard
             (
-                PathBuf::from(&xdg).join("com.lynterminal.app").join("lynterminal.db"),
-                PathBuf::from(&xdg).join("com.lyndesk.app").join("lyndesk.db"),
+                xdg.join("com.lynterminal.app").join("lynterminal.db"),
+                xdg.join("com.lyndesk.app").join("lyndesk.db"),
             )
-        } else if let Ok(home) = std::env::var("HOME") {
+        } else if let Some(home) = Self::nonempty_env_path("HOME") {
             // Unix / macOS / Linux default
             (
-                PathBuf::from(&home)
-                    .join(".local")
+                home.join(".local")
                     .join("share")
                     .join("com.lynterminal.app")
                     .join("lynterminal.db"),
-                PathBuf::from(&home)
-                    .join(".local")
+                home.join(".local")
                     .join("share")
                     .join("com.lyndesk.app")
                     .join("lyndesk.db"),
@@ -215,7 +611,71 @@ impl DatabaseManager {
     }
 
     pub fn init_schema(&self) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn()?;
+        let backup_target = if self.db_path.as_os_str().is_empty()
+            || self.db_path == Path::new(":memory:")
+        {
+            None
+        } else {
+            Some(self.db_path.as_path())
+        };
+        Self::init_schema_on_conn(&conn, backup_target)
+    }
+
+    fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+        let sql = format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\""));
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            if name.eq_ignore_ascii_case(column) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn add_column_if_missing(
+        conn: &Connection,
+        table: &str,
+        column: &str,
+        col_def: &str,
+    ) -> Result<()> {
+        if !Self::table_has_column(conn, table, column)? {
+            let sql = format!(
+                "ALTER TABLE \"{}\" ADD COLUMN {} {}",
+                table.replace('"', "\"\""),
+                column,
+                col_def
+            );
+            conn.execute(&sql, [])?;
+        }
+        Ok(())
+    }
+
+    pub fn init_schema_on_conn(conn: &Connection, backup_db_path: Option<&Path>) -> Result<()> {
+        let settings_existed_before: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
+            [],
+            |r| r.get(0),
+        )?;
+        let old_user_version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+
+        if settings_existed_before && old_user_version < CURRENT_SCHEMA_VERSION {
+            if let Some(db_path) = backup_db_path {
+                Self::create_pre_upgrade_snapshot(conn, db_path, old_user_version)?;
+            }
+        }
+
+        // If upgrading a legacy pre-barcode items table, ensure barcode exists before idx_items_barcode creation
+        let items_existed: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'items'",
+            [],
+            |r| r.get(0),
+        )?;
+        if items_existed {
+            Self::add_column_if_missing(conn, "items", "barcode", "TEXT NOT NULL DEFAULT ''")?;
+        }
 
         conn.execute_batch(
             "
@@ -244,6 +704,10 @@ impl DatabaseManager {
                 recovery_code TEXT NOT NULL DEFAULT '',
                 is_setup_completed INTEGER NOT NULL DEFAULT 0,
                 is_locked INTEGER NOT NULL DEFAULT 0,
+                failed_attempts INTEGER NOT NULL DEFAULT 0,
+                lockout_until TEXT NOT NULL DEFAULT '',
+                rec_failed_attempts INTEGER NOT NULL DEFAULT 0,
+                rec_lockout_until TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT '',
                 last_login_at TEXT NOT NULL DEFAULT ''
             );
@@ -252,7 +716,7 @@ impl DatabaseManager {
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 sku TEXT NOT NULL,
-                barcode TEXT NOT NULL,
+                barcode TEXT NOT NULL DEFAULT '',
                 category TEXT NOT NULL,
                 unit TEXT NOT NULL,
                 purchase_price REAL NOT NULL,
@@ -300,6 +764,7 @@ impl DatabaseManager {
                 payment_method TEXT NOT NULL,
                 notes TEXT NOT NULL,
                 created_at TEXT NOT NULL,
+                bank_account_id TEXT DEFAULT '',
                 FOREIGN KEY(party_id) REFERENCES parties(id) ON DELETE SET NULL
             );
 
@@ -545,7 +1010,7 @@ impl DatabaseManager {
                 payment_date TEXT NOT NULL,
                 payment_source TEXT NOT NULL,
                 for_month TEXT NOT NULL,
-                days_present INTEGER NOT NULL,
+                days_present REAL NOT NULL,
                 bonus REAL NOT NULL DEFAULT 0.0,
                 deductions REAL NOT NULL DEFAULT 0.0,
                 reference TEXT NOT NULL DEFAULT '',
@@ -684,24 +1149,24 @@ impl DatabaseManager {
             "
         )?;
 
-        // Safe column additions for existing installations
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN tax_mode TEXT DEFAULT 'EXCLUSIVE'", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN tax_preset TEXT DEFAULT 'CUSTOM'", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN preview_after_sale INTEGER DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN auto_print INTEGER DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN opening_cash REAL DEFAULT 0.0", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN opening_bank REAL DEFAULT 0.0", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN opening_balance_mode TEXT DEFAULT 'CASH'", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN capital_cash REAL DEFAULT 0.0", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN capital_bank REAL DEFAULT 0.0", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN capital_mode TEXT DEFAULT 'CASH'", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN custom_payment_1_name TEXT DEFAULT 'UPI'", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN custom_payment_1_enabled INTEGER DEFAULT 0", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN custom_payment_2_name TEXT DEFAULT 'Bank Transfer'", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN custom_payment_2_enabled INTEGER DEFAULT 0", []);
+        // Checked schema column additions for existing installations (fails loudly on real SQLite errors)
+        Self::add_column_if_missing(conn, "settings", "tax_mode", "TEXT DEFAULT 'EXCLUSIVE'")?;
+        Self::add_column_if_missing(conn, "settings", "tax_preset", "TEXT DEFAULT 'CUSTOM'")?;
+        Self::add_column_if_missing(conn, "settings", "preview_after_sale", "INTEGER DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "settings", "auto_print", "INTEGER DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "settings", "opening_cash", "REAL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "settings", "opening_bank", "REAL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "settings", "opening_balance_mode", "TEXT DEFAULT 'CASH'")?;
+        Self::add_column_if_missing(conn, "settings", "capital_cash", "REAL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "settings", "capital_bank", "REAL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "settings", "capital_mode", "TEXT DEFAULT 'CASH'")?;
+        Self::add_column_if_missing(conn, "settings", "custom_payment_1_name", "TEXT DEFAULT 'UPI'")?;
+        Self::add_column_if_missing(conn, "settings", "custom_payment_1_enabled", "INTEGER DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "settings", "custom_payment_2_name", "TEXT DEFAULT 'Bank Transfer'")?;
+        Self::add_column_if_missing(conn, "settings", "custom_payment_2_enabled", "INTEGER DEFAULT 0")?;
 
         // Safe backward-compatible mode backfill for existing databases
-        let _ = conn.execute(
+        conn.execute(
             "UPDATE settings SET opening_balance_mode = CASE
                 WHEN (opening_cash > 0 AND opening_bank > 0) THEN 'SPLIT'
                 WHEN (opening_bank > 0 AND (opening_cash IS NULL OR opening_cash = 0)) THEN 'BANK'
@@ -709,8 +1174,8 @@ impl DatabaseManager {
              END
              WHERE opening_balance_mode IS NULL OR opening_balance_mode = ''",
             [],
-        );
-        let _ = conn.execute(
+        )?;
+        conn.execute(
             "UPDATE settings SET capital_mode = CASE
                 WHEN (capital_cash > 0 AND capital_bank > 0) THEN 'SPLIT'
                 WHEN (capital_bank > 0 AND (capital_cash IS NULL OR capital_cash = 0)) THEN 'BANK'
@@ -718,9 +1183,9 @@ impl DatabaseManager {
              END
              WHERE capital_mode IS NULL OR capital_mode = ''",
             [],
-        );
+        )?;
 
-        let _ = conn.execute_batch(
+        conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS cash_bank_transfers (
                 id TEXT PRIMARY KEY,
@@ -744,26 +1209,31 @@ impl DatabaseManager {
             );
             CREATE INDEX IF NOT EXISTS idx_loan_tx_ts ON loan_transactions(timestamp);
             "
-        );
+        )?;
 
-        let _ = conn.execute("ALTER TABLE items ADD COLUMN size TEXT DEFAULT ''", []);
-        let _ = conn.execute("ALTER TABLE items ADD COLUMN brand TEXT DEFAULT ''", []);
-        let _ = conn.execute("ALTER TABLE items ADD COLUMN tax_rate REAL DEFAULT NULL", []);
+        Self::add_column_if_missing(conn, "items", "size", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "items", "brand", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "items", "tax_rate", "REAL DEFAULT NULL")?;
 
-        let _ = conn.execute("ALTER TABLE invoices ADD COLUMN reference TEXT DEFAULT ''", []);
-        let _ = conn.execute("ALTER TABLE expenses ADD COLUMN created_at TEXT DEFAULT ''", []);
-        let _ = conn.execute("ALTER TABLE payments ADD COLUMN bank_account_id TEXT DEFAULT ''", []);
-        let _ = conn.execute("ALTER TABLE bank_accounts ADD COLUMN account_type TEXT NOT NULL DEFAULT 'Current Account'", []);
+        Self::add_column_if_missing(conn, "invoices", "reference", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "invoices", "bank_account_id", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "expenses", "created_at", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "payments", "bank_account_id", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "bank_accounts", "account_type", "TEXT NOT NULL DEFAULT 'Current Account'")?;
+        Self::add_column_if_missing(conn, "app_auth", "failed_attempts", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "app_auth", "lockout_until", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "app_auth", "rec_failed_attempts", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "app_auth", "rec_lockout_until", "TEXT NOT NULL DEFAULT ''")?;
 
         // Hardware / Printer configuration columns on settings
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN printer_type TEXT NOT NULL DEFAULT 'BROWSER_DIALOG'", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN printer_target TEXT NOT NULL DEFAULT ''", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN paper_width TEXT NOT NULL DEFAULT '80mm'", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN auto_cut INTEGER NOT NULL DEFAULT 1", []);
-        let _ = conn.execute("ALTER TABLE settings ADD COLUMN open_cash_drawer INTEGER NOT NULL DEFAULT 0", []);
+        Self::add_column_if_missing(conn, "settings", "printer_type", "TEXT NOT NULL DEFAULT 'BROWSER_DIALOG'")?;
+        Self::add_column_if_missing(conn, "settings", "printer_target", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "settings", "paper_width", "TEXT NOT NULL DEFAULT '80mm'")?;
+        Self::add_column_if_missing(conn, "settings", "auto_cut", "INTEGER NOT NULL DEFAULT 1")?;
+        Self::add_column_if_missing(conn, "settings", "open_cash_drawer", "INTEGER NOT NULL DEFAULT 0")?;
 
         // Idempotent v1.7.0 data & status reconciliation
-        let _ = conn.execute_batch(
+        conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS schema_migrations (
                 name TEXT PRIMARY KEY,
@@ -783,137 +1253,227 @@ impl DatabaseManager {
               AND paid_amount > 0.01
               AND paid_amount < total_amount - 0.01;
             "
-        );
+        )?;
 
-        let vendor_fix_applied: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM schema_migrations WHERE name = 'v1_7_0_vendor_open_bal_fix'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(false);
+        let vendor_fix_applied: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM schema_migrations WHERE name = 'v1_7_0_vendor_open_bal_fix'",
+            [],
+            |r| r.get(0),
+        )?;
 
         if !vendor_fix_applied {
             let now = chrono::Local::now().to_rfc3339();
-            let _ = conn.execute(
-                "UPDATE parties
-                 SET current_balance = current_balance - (2.0 * opening_balance)
-                 WHERE party_type = 'VENDOR'
-                   AND opening_balance > 0.01
-                   AND current_balance > 0.01
-                   AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.party_id = parties.id)
-                   AND NOT EXISTS (SELECT 1 FROM purchase_returns pr WHERE pr.party_id = parties.id)
-                   AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.party_id = parties.id AND i.status = 'RETURNED')",
-                [],
-            );
-            let _ = conn.execute(
-                "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES ('v1_7_0_vendor_open_bal_fix', ?1)",
-                params![now],
-            );
+            conn.execute_batch("BEGIN IMMEDIATE;")?;
+            let vendor_res: Result<()> = (|| {
+                conn.execute(
+                    "UPDATE parties
+                     SET current_balance = current_balance - (2.0 * opening_balance)
+                     WHERE party_type = 'VENDOR'
+                       AND opening_balance > 0.01
+                       AND current_balance > 0.01
+                       AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.party_id = parties.id)
+                       AND NOT EXISTS (SELECT 1 FROM purchase_returns pr WHERE pr.party_id = parties.id)
+                       AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.party_id = parties.id AND i.status = 'RETURNED')",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES ('v1_7_0_vendor_open_bal_fix', ?1)",
+                    params![now],
+                )?;
+                conn.execute_batch("COMMIT;")?;
+                Ok(())
+            })();
+            if vendor_res.is_err() {
+                let _ = conn.execute_batch("ROLLBACK;");
+            }
+            vendor_res?;
         }
 
-        let fk_integrity_applied: bool = conn
-            .query_row(
-                "SELECT COUNT(*) > 0 FROM schema_migrations WHERE name = 'v1_7_1_nullable_fk_integrity'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(false);
+        let fk_integrity_applied: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM schema_migrations WHERE name = 'v1_7_1_nullable_fk_integrity'",
+            [],
+            |r| r.get(0),
+        )?;
 
         if !fk_integrity_applied {
             let now = chrono::Local::now().to_rfc3339();
             conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
-            let rebuild_res = conn.execute_batch(
-                "
-                BEGIN IMMEDIATE;
+            let rebuild_res: Result<()> = (|| {
+                conn.execute_batch("BEGIN IMMEDIATE;")?;
+                conn.execute_batch(
+                    "
+                    CREATE TABLE payments_new (
+                        id TEXT PRIMARY KEY,
+                        invoice_id TEXT,
+                        party_id TEXT,
+                        party_name TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        payment_type TEXT NOT NULL,
+                        payment_method TEXT NOT NULL,
+                        payment_date TEXT NOT NULL,
+                        reference TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        bank_account_id TEXT DEFAULT '',
+                        FOREIGN KEY(invoice_id) REFERENCES invoices(id) ON DELETE SET NULL,
+                        FOREIGN KEY(party_id) REFERENCES parties(id) ON DELETE RESTRICT
+                    );
+                    INSERT INTO payments_new (
+                        id, invoice_id, party_id, party_name, amount, payment_type,
+                        payment_method, payment_date, reference, notes, bank_account_id
+                    )
+                    SELECT
+                        id, NULLIF(TRIM(invoice_id), ''), NULLIF(TRIM(party_id), ''), party_name, amount, payment_type,
+                        payment_method, payment_date, reference, notes, COALESCE(bank_account_id, '')
+                    FROM payments;
+                    DROP TABLE payments;
+                    ALTER TABLE payments_new RENAME TO payments;
+                    CREATE INDEX IF NOT EXISTS idx_payments_date ON payments(payment_date);
+                    CREATE INDEX IF NOT EXISTS idx_payments_party ON payments(party_id);
+                    CREATE INDEX IF NOT EXISTS idx_payments_type ON payments(payment_type);
+                    CREATE INDEX IF NOT EXISTS idx_payments_party_date ON payments(party_id, payment_date);
 
-                CREATE TABLE payments_new (
-                    id TEXT PRIMARY KEY,
-                    invoice_id TEXT,
-                    party_id TEXT,
-                    party_name TEXT NOT NULL,
-                    amount REAL NOT NULL,
-                    payment_type TEXT NOT NULL,
-                    payment_method TEXT NOT NULL,
-                    payment_date TEXT NOT NULL,
-                    reference TEXT NOT NULL,
-                    notes TEXT NOT NULL,
-                    bank_account_id TEXT DEFAULT '',
-                    FOREIGN KEY(invoice_id) REFERENCES invoices(id) ON DELETE SET NULL,
-                    FOREIGN KEY(party_id) REFERENCES parties(id) ON DELETE RESTRICT
-                );
-                INSERT INTO payments_new (
-                    id, invoice_id, party_id, party_name, amount, payment_type,
-                    payment_method, payment_date, reference, notes, bank_account_id
-                )
-                SELECT
-                    id, invoice_id, NULLIF(TRIM(party_id), ''), party_name, amount, payment_type,
-                    payment_method, payment_date, reference, notes, COALESCE(bank_account_id, '')
-                FROM payments;
-                DROP TABLE payments;
-                ALTER TABLE payments_new RENAME TO payments;
-                CREATE INDEX IF NOT EXISTS idx_payments_date ON payments(payment_date);
-                CREATE INDEX IF NOT EXISTS idx_payments_party ON payments(party_id);
-                CREATE INDEX IF NOT EXISTS idx_payments_type ON payments(payment_type);
-                CREATE INDEX IF NOT EXISTS idx_payments_party_date ON payments(party_id, payment_date);
+                    CREATE TABLE bill_settlements_new (
+                        id TEXT PRIMARY KEY,
+                        payment_id TEXT,
+                        invoice_id TEXT NOT NULL,
+                        party_id TEXT NOT NULL,
+                        settled_amount REAL NOT NULL,
+                        settlement_date TEXT NOT NULL,
+                        notes TEXT DEFAULT '',
+                        FOREIGN KEY(payment_id) REFERENCES payments(id) ON DELETE CASCADE,
+                        FOREIGN KEY(invoice_id) REFERENCES invoices(id) ON DELETE CASCADE,
+                        FOREIGN KEY(party_id) REFERENCES parties(id) ON DELETE RESTRICT
+                    );
+                    INSERT INTO bill_settlements_new (
+                        id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes
+                    )
+                    SELECT
+                        id, NULLIF(TRIM(payment_id), ''), invoice_id, party_id, settled_amount, settlement_date, COALESCE(notes, '')
+                    FROM bill_settlements;
+                    DROP TABLE bill_settlements;
+                    ALTER TABLE bill_settlements_new RENAME TO bill_settlements;
 
-                CREATE TABLE bill_settlements_new (
-                    id TEXT PRIMARY KEY,
-                    payment_id TEXT,
-                    invoice_id TEXT NOT NULL,
-                    party_id TEXT NOT NULL,
-                    settled_amount REAL NOT NULL,
-                    settlement_date TEXT NOT NULL,
-                    notes TEXT DEFAULT '',
-                    FOREIGN KEY(payment_id) REFERENCES payments(id) ON DELETE CASCADE,
-                    FOREIGN KEY(invoice_id) REFERENCES invoices(id) ON DELETE CASCADE,
-                    FOREIGN KEY(party_id) REFERENCES parties(id) ON DELETE RESTRICT
-                );
-                INSERT INTO bill_settlements_new (
-                    id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes
-                )
-                SELECT
-                    id, NULLIF(TRIM(payment_id), ''), invoice_id, party_id, settled_amount, settlement_date, COALESCE(notes, '')
-                FROM bill_settlements;
-                DROP TABLE bill_settlements;
-                ALTER TABLE bill_settlements_new RENAME TO bill_settlements;
-
-                CREATE TABLE salary_payments_new (
-                    id TEXT PRIMARY KEY,
-                    voucher_number TEXT NOT NULL UNIQUE,
-                    employee_id TEXT NOT NULL,
-                    employee_name TEXT NOT NULL,
-                    amount REAL NOT NULL,
-                    payment_date TEXT NOT NULL,
-                    payment_source TEXT NOT NULL,
-                    for_month TEXT NOT NULL,
-                    days_present INTEGER NOT NULL,
-                    bonus REAL NOT NULL DEFAULT 0.0,
-                    deductions REAL NOT NULL DEFAULT 0.0,
-                    reference TEXT NOT NULL DEFAULT '',
-                    notes TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL,
-                    FOREIGN KEY(employee_id) REFERENCES employees(id) ON DELETE RESTRICT
-                );
-                INSERT INTO salary_payments_new
-                SELECT
-                    id, voucher_number, employee_id, employee_name, amount, payment_date,
-                    payment_source, for_month, days_present, bonus, deductions,
-                    reference, notes, created_at
-                FROM salary_payments;
-                DROP TABLE salary_payments;
-                ALTER TABLE salary_payments_new RENAME TO salary_payments;
-
-                COMMIT;
-                "
-            );
-            let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+                    CREATE TABLE salary_payments_new (
+                        id TEXT PRIMARY KEY,
+                        voucher_number TEXT NOT NULL UNIQUE,
+                        employee_id TEXT NOT NULL,
+                        employee_name TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        payment_date TEXT NOT NULL,
+                        payment_source TEXT NOT NULL,
+                        for_month TEXT NOT NULL,
+                        days_present REAL NOT NULL,
+                        bonus REAL NOT NULL DEFAULT 0.0,
+                        deductions REAL NOT NULL DEFAULT 0.0,
+                        reference TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY(employee_id) REFERENCES employees(id) ON DELETE RESTRICT
+                    );
+                    INSERT INTO salary_payments_new
+                    SELECT
+                        id, voucher_number, employee_id, employee_name, amount, payment_date,
+                        payment_source, for_month, CAST(days_present AS REAL),
+                        COALESCE(bonus, 0.0), COALESCE(deductions, 0.0),
+                        COALESCE(reference, ''), COALESCE(notes, ''), created_at
+                    FROM salary_payments;
+                    DROP TABLE salary_payments;
+                    ALTER TABLE salary_payments_new RENAME TO salary_payments;
+                    "
+                )?;
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES ('v1_7_1_nullable_fk_integrity', ?1)",
+                    params![now],
+                )?;
+                conn.execute_batch("COMMIT;")?;
+                Ok(())
+            })();
+            if rebuild_res.is_err() {
+                let _ = conn.execute_batch("ROLLBACK;");
+            }
+            let fk_res = conn.execute_batch("PRAGMA foreign_keys = ON;");
             rebuild_res?;
-            let _ = conn.execute(
-                "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES ('v1_7_1_nullable_fk_integrity', ?1)",
-                params![now],
-            );
+            fk_res?;
         }
+
+        // Idempotent v1.7.5 migration: ensure salary_payments.days_present uses REAL (supports fractional 0.5 days)
+        let days_present_is_int: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('salary_payments')
+                 WHERE LOWER(name) = 'days_present' AND UPPER(type) != 'REAL'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        let salary_real_applied: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM schema_migrations WHERE name = 'v1_7_5_salary_days_present_real'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if days_present_is_int || !salary_real_applied {
+            let now = chrono::Local::now().to_rfc3339();
+            if days_present_is_int {
+                conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+                let sal_rebuild_res: Result<(), rusqlite::Error> = (|| {
+                    conn.execute_batch(
+                        "
+                        BEGIN IMMEDIATE;
+                        DROP TABLE IF EXISTS salary_payments_new;
+                        CREATE TABLE salary_payments_new (
+                            id TEXT PRIMARY KEY,
+                            voucher_number TEXT NOT NULL UNIQUE,
+                            employee_id TEXT NOT NULL,
+                            employee_name TEXT NOT NULL,
+                            amount REAL NOT NULL,
+                            payment_date TEXT NOT NULL,
+                            payment_source TEXT NOT NULL,
+                            for_month TEXT NOT NULL,
+                            days_present REAL NOT NULL,
+                            bonus REAL NOT NULL DEFAULT 0.0,
+                            deductions REAL NOT NULL DEFAULT 0.0,
+                            reference TEXT NOT NULL DEFAULT '',
+                            notes TEXT NOT NULL DEFAULT '',
+                            created_at TEXT NOT NULL,
+                            FOREIGN KEY(employee_id) REFERENCES employees(id) ON DELETE RESTRICT
+                        );
+                        INSERT INTO salary_payments_new
+                        SELECT
+                            id, voucher_number, employee_id, employee_name, amount, payment_date,
+                            payment_source, for_month, CAST(COALESCE(days_present, 0.0) AS REAL),
+                            COALESCE(bonus, 0.0), COALESCE(deductions, 0.0),
+                            COALESCE(reference, ''), COALESCE(notes, ''), created_at
+                        FROM salary_payments;
+                        DROP TABLE salary_payments;
+                        ALTER TABLE salary_payments_new RENAME TO salary_payments;
+                        COMMIT;
+                        ",
+                    )?;
+                    Ok(())
+                })();
+                if sal_rebuild_res.is_err() {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                }
+                let fk_res = conn.execute_batch("PRAGMA foreign_keys = ON;");
+                sal_rebuild_res?;
+                fk_res?;
+            }
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES ('v1_7_5_salary_days_present_real', ?1)",
+                params![now],
+            )?;
+        }
+
+        // Normalize blank FK strings that older versions or imported snapshots could contain
+        conn.execute(
+            "UPDATE payments SET party_id = NULL WHERE TRIM(COALESCE(party_id, '')) = '' AND party_id IS NOT NULL",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE payments SET invoice_id = NULL WHERE TRIM(COALESCE(invoice_id, '')) = '' AND invoice_id IS NOT NULL",
+            [],
+        )?;
 
         // Ensure default recurring bills exist
         let bill_count: i64 = conn.query_row(
@@ -951,15 +1511,15 @@ impl DatabaseManager {
             "SELECT COUNT(*) FROM bank_accounts",
             [],
             |r| r.get(0),
-        ).unwrap_or(0);
+        )?;
 
         if bank_count == 0 {
             let now = chrono::Local::now().to_rfc3339();
-            let _ = conn.execute(
+            conn.execute(
                 "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
                  VALUES ('BANK-PRIMARY', 'Primary Operating Account', 'Commercial Bank', '0001', 0.0, 1, ?1)",
                 params![now],
-            );
+            )?;
         }
 
         // Ensure default settings exist with clean zero opening balances
@@ -995,7 +1555,7 @@ impl DatabaseManager {
             "SELECT COUNT(*) FROM app_auth WHERE id = 1",
             [],
             |r| r.get(0),
-        ).unwrap_or(0);
+        )?;
 
         if auth_count == 0 {
             conn.execute(
@@ -1009,11 +1569,11 @@ impl DatabaseManager {
             "SELECT COUNT(*) FROM gst_settings WHERE id = 1",
             [],
             |r| r.get(0),
-        ).unwrap_or(0);
+        )?;
 
         if gst_count == 0 {
             let now = chrono::Local::now().to_rfc3339();
-            let _ = conn.execute(
+            conn.execute(
                 "INSERT INTO gst_settings (
                     id, is_enabled, gstin, legal_name, trade_name, state_code, state_name,
                     pan, gst_composition, einvoice_enabled, eway_bill_threshold,
@@ -1025,14 +1585,14 @@ impl DatabaseManager {
                     'Fort, Mumbai', 'lynterminal@okhdfcbank', ?1
                 )",
                 params![now],
-            );
+            )?;
         }
 
         let lic_count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM app_license WHERE id = 1",
             [],
             |r| r.get(0),
-        ).unwrap_or(0);
+        )?;
 
         if lic_count == 0 {
             let now = chrono::Utc::now().to_rfc3339();
@@ -1041,7 +1601,7 @@ impl DatabaseManager {
             #[cfg(not(target_os = "linux"))]
             let (is_lic_init, key_init, tier_init) = (0, "", "");
 
-            let _ = conn.execute(
+            conn.execute(
                 "INSERT INTO app_license (
                     id, first_run_date, last_run_date, is_licensed,
                     license_key, license_tier, customer_email, activated_at,
@@ -1052,32 +1612,36 @@ impl DatabaseManager {
                     7, ''
                 )",
                 params![now, is_lic_init, key_init, tier_init],
-            );
+            )?;
         }
 
         // Migrate unlicensed installations from legacy 14-day limit to 7-day trial
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = conn.execute(
+            conn.execute(
                 "UPDATE app_license SET trial_days_limit = 7 WHERE id = 1 AND is_licensed = 0 AND trial_days_limit = 14",
                 [],
-            );
+            )?;
         }
 
         // On Linux, ensure existing installations are permanently unlocked community edition
         #[cfg(target_os = "linux")]
         {
-            let _ = conn.execute(
+            conn.execute(
                 "UPDATE app_license SET is_licensed = 1, license_key = 'LINUX-FREE', license_tier = 'community' WHERE id = 1 AND is_licensed = 0",
                 [],
-            );
+            )?;
         }
+
+        // Stamp schema version and validate database integrity at end of migration
+        conn.execute(&format!("PRAGMA user_version = {};", CURRENT_SCHEMA_VERSION), [])?;
+        Self::verify_sqlite_quick_check(conn)?;
 
         Ok(())
     }
 
     pub fn get_license_status(&self) -> std::result::Result<LicenseStatus, String> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn().map_err(|e| e.to_string())?;
         let row = conn.query_row(
             "SELECT first_run_date, last_run_date, is_licensed, license_key, license_tier, customer_email, activated_at, trial_days_limit
              FROM app_license WHERE id = 1",
@@ -1201,7 +1765,7 @@ impl DatabaseManager {
         let now_str = chrono::Utc::now().to_rfc3339();
         let customer_email = email.unwrap_or_default();
 
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn().map_err(|e| e.to_string())?;
         conn.execute(
             "UPDATE app_license SET is_licensed = 1, license_key = ?1, license_tier = ?2, customer_email = ?3, activated_at = ?4 WHERE id = 1",
             params![valid_key, tier, customer_email, now_str],
@@ -1231,7 +1795,7 @@ impl DatabaseManager {
 
     pub fn set_trial_start_days_ago(&self, days_ago: i64) -> std::result::Result<(), String> {
         let target = chrono::Utc::now() - chrono::Duration::days(days_ago) - chrono::Duration::seconds(5);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.lock_conn().map_err(|e| e.to_string())?;
         conn.execute(
             "UPDATE app_license SET first_run_date = ?1, last_run_date = ?1 WHERE id = 1",
             params![target.to_rfc3339()],
@@ -1254,5 +1818,84 @@ impl DatabaseManager {
             params![action, entity, entity_id, details, now],
         )?;
         Ok(())
+    }
+}
+
+pub fn handle_fatal_startup_db_error(err: &rusqlite::Error) {
+    let db_path = DatabaseManager::canonical_db_path();
+    let (backup_dir, vault_dir) = DatabaseManager::backup_dirs_for_path(&db_path);
+    let msg = format!(
+        "LynTerminal failed to initialize its local database.\n\nError: {}\nDatabase path: {}\nBackups folder: {}\nVault folder: {}\n\nAny damaged files were preserved in a corrupt_quarantine folder if recovery was attempted.",
+        err,
+        db_path.display(),
+        backup_dir.display(),
+        vault_dir.display()
+    );
+    eprintln!("[LynTerminal Fatal Startup Error]\n{}", msg);
+
+    let log_dir = db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let _ = fs::create_dir_all(&log_dir);
+    let log_file = log_dir.join("lynterminal_startup_error.log");
+    let _ = fs::write(&log_file, format!("[{}]\n{}\n", chrono::Local::now().to_rfc3339(), msg));
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MessageBoxW(
+                hWnd: *mut core::ffi::c_void,
+                lpText: *const u16,
+                lpCaption: *const u16,
+                uType: u32,
+            ) -> i32;
+        }
+        let text_w: Vec<u16> = OsStr::new(&msg).encode_wide().chain(std::iter::once(0)).collect();
+        let title_w: Vec<u16> = OsStr::new("LynTerminal Database Startup Error")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            // MB_OK (0x0) | MB_ICONERROR (0x10) | MB_SETFOREGROUND (0x10000)
+            MessageBoxW(
+                core::ptr::null_mut(),
+                text_w.as_ptr(),
+                title_w.as_ptr(),
+                0x0001_0010,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod db_unit_tests {
+    use super::*;
+
+    #[test]
+    fn test_release_test_keygen_roundtrip_and_verification() {
+        let key = generate_offline_license_key("UNIT", "2026");
+        assert!(key.starts_with("LYN-COMM-UNIT-2026-"));
+        assert!(verify_offline_license_key(&key).is_ok());
+
+        let mut tampered = key.clone();
+        tampered.pop();
+        tampered.push(if key.ends_with('Z') { 'Y' } else { 'Z' });
+        assert!(verify_offline_license_key(&tampered).is_err());
+    }
+
+    #[test]
+    fn test_schema_sets_user_version_to_current() {
+        let db = DatabaseManager::in_memory().expect("in-memory init");
+        let conn = db.lock_conn().expect("lock_conn");
+        let uv: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("read user_version");
+        assert_eq!(uv, CURRENT_SCHEMA_VERSION);
+        DatabaseManager::verify_sqlite_quick_check(&conn).expect("quick_check ok");
     }
 }

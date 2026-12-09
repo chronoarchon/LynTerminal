@@ -29,16 +29,24 @@ echo [*] Target Platform: Windows 64-bit (x86_64)
 echo [*] Fetching latest release binary from GitHub Releases...
 
 :: 2. Download Installer using PowerShell with TLS 1.2+
-set "INSTALLER_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.4/lynterminal_1.7.4_x64-setup.exe"
-set "DEST_FILE=%TEMP%\lynterminal_1.7.4_setup.exe"
+set "ASSET_NAME=lynterminal_1.7.5_x64-setup.exe"
+set "INSTALLER_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/%ASSET_NAME%"
+set "CHECKSUMS_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/SHA256SUMS.txt"
+set "DEST_FILE=%TEMP%\lynterminal_1.7.5_setup.exe"
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13; " ^
     "$wc = New-Object System.Net.WebClient; " ^
     "$wc.Headers.Add('User-Agent', 'LynTerminal-Installer'); " ^
-    "Write-Host '[*] Downloading LynTerminal v1.7.4...'; " ^
-    "$wc.DownloadFile('%INSTALLER_URL%', '%DEST_FILE%'); " ^
-    "if (Test-Path '%DEST_FILE%') { Write-Host '[+] Download complete (' + (Get-Item '%DEST_FILE%').Length + ' bytes).' } else { exit 1 }"
+    "Write-Host '[*] Downloading LynTerminal v1.7.5...'; " ^
+    "$dest = $env:DEST_FILE; " ^
+    "$wc.DownloadFile($env:INSTALLER_URL, $dest); " ^
+    "if (-not (Test-Path $dest) -or (Get-Item $dest).Length -lt 1048576) { exit 1 } " ^
+    "$hdr = New-Object byte[] 2; $fs = [System.IO.File]::OpenRead($dest); try { $n = $fs.Read($hdr, 0, 2) } finally { $fs.Dispose() }; " ^
+    "if ($n -lt 2 -or $hdr[0] -ne 0x4D -or $hdr[1] -ne 0x5A) { Remove-Item $dest -Force -ErrorAction SilentlyContinue; Write-Host '[ERROR] Invalid PE signature'; exit 1 } " ^
+    "$sums = $null; try { $wc2 = New-Object System.Net.WebClient; $wc2.Headers.Add('User-Agent', 'LynTerminal-Installer'); $sums = $wc2.DownloadString($env:CHECKSUMS_URL) } catch { if ($_.Exception.Message -notmatch '\(404\)') { Write-Host '[ERROR] Checksum download failed'; exit 2 } } " ^
+    "if ($null -ne $sums) { $m = [regex]::Match($sums, '(?im)^([a-f0-9]{64})\s+(?:\./)?' + [regex]::Escape($env:ASSET_NAME) + '\s*$'); if (-not $m.Success) { Remove-Item $dest -Force -ErrorAction SilentlyContinue; Write-Host '[ERROR] Missing checksum entry'; exit 2 } $h = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToLowerInvariant(); if ($h -ne $m.Groups[1].Value.ToLowerInvariant()) { Remove-Item $dest -Force -ErrorAction SilentlyContinue; Write-Host '[ERROR] SHA256 mismatch'; exit 2 } Write-Host '[+] SHA256 verified.' } " ^
+    "Write-Host ('[+] Download complete (' + (Get-Item $dest).Length + ' bytes).')"
 
 if %ERRORLEVEL% neq 0 (
     echo.

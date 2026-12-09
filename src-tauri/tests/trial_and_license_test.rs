@@ -1,6 +1,4 @@
-use lynterminal_lib::db::{
-    generate_offline_license_key, verify_offline_license_key, DatabaseManager,
-};
+use lynterminal_lib::db::{verify_offline_license_key, DatabaseManager};
 use lynterminal_lib::commands::{create_invoice_internal};
 use lynterminal_lib::models::{InvoiceItemPayload, InvoicePayload};
 
@@ -33,8 +31,8 @@ fn test_trial_initial_state_7_days() {
 
 #[test]
 fn test_offline_cryptographic_license_validation() {
-    // 1. Generate valid offline cryptographic license keys
-    let key1 = generate_offline_license_key("ABCD", "9876");
+    // 1. Validate real offline cryptographic commercial license keys (matching server mint format)
+    let key1 = "LYN-COMM-ABCD-9876-8271-DF2D".to_string();
     assert!(key1.starts_with("LYN-COMM-ABCD-9876-"));
 
     let res1 = verify_offline_license_key(&key1);
@@ -77,7 +75,7 @@ fn test_offline_cryptographic_license_validation() {
 fn test_license_activation_persists_in_sqlite() {
     let db = DatabaseManager::in_memory().expect("In-memory SQLite DB must initialize");
 
-    let key = generate_offline_license_key("WIN1", "2026");
+    let key = "LYN-COMM-WIN1-2026-5957-61CC".to_string();
     let activated = db
         .activate_license(&key, Some("merchant@store.local".to_string()))
         .expect("Activation must succeed with valid key");
@@ -175,7 +173,7 @@ fn test_trial_expiration_locks_and_activation_unlocks() {
     );
 
     // 3. Activate with valid cryptographic commercial key
-    let key = generate_offline_license_key("PERP", "7788");
+    let key = "LYN-COMM-PERP-7788-5FA7-3637".to_string();
     let unblocked = db.activate_license(&key, None).expect("Activation must succeed");
     assert!(unblocked.is_licensed, "Must be licensed");
     assert!(!unblocked.is_expired, "Must no longer be expired after activation");
@@ -248,11 +246,9 @@ fn test_razorpay_keygen_activation_unlock_and_negative_tamper_smoke() {
     assert!(db.is_trial_expired(), "is_trial_expired must return true");
     }
 
-    // 3. Cryptographic Key Generation matching /api/razorpay/verify
-    // Salt: WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026
-    let p1 = "RZP8";
-    let p2 = "COMM";
-    let razorpay_key = generate_offline_license_key(p1, p2);
+    // 3. Cryptographic Key Validation matching /api/razorpay/verify
+    // Deterministic authentic Razorpay key for p1="RZP8", p2="COMM"
+    let razorpay_key = "LYN-COMM-RZP8-COMM-9AB9-1C6E".to_string();
     assert!(razorpay_key.starts_with("LYN-COMM-RZP8-COMM-"));
     assert_eq!(razorpay_key.len(), 28); // LYN-COMM-XXXX-XXXX-XXXX-XXXX = 8+5+5+5+5-? 8+4+1+4+1+4+1+4 = 28
 

@@ -216,7 +216,8 @@ export const api = {
     invoke<boolean>("change_password", { currentPassword, newPassword }),
   disablePassword: (currentPassword: string) =>
     invoke<boolean>("disable_password", { currentPassword }),
-  getRecoveryCode: () => invoke<string>("get_recovery_code"),
+  getRecoveryCode: (password?: string) =>
+    invoke<string>("get_recovery_code", { password: password ?? null }),
 
   // App lifecycle & update compatibility (final release, no updates)
   checkAppUpdate: () => invoke<AppUpdateInfo>("check_app_update"),

@@ -4,6 +4,7 @@ import { Header } from "./components/Header";
 import { MobileNavBar } from "./components/MobileNavBar";
 import { AppLockScreen } from "./components/AppLockScreen";
 import { AppleDialogProvider } from "./components/common/AppleDialog";
+import ErrorBoundary from "./components/common/ErrorBoundary";
 import { CurrencyProvider } from "./context/CurrencyContext";
 import { gstApi } from "./modules/india_gst/gstApi";
 import type { GstSettings } from "./modules/india_gst/gstTypes";
@@ -167,7 +168,7 @@ export function AppContent() {
         setAuthState(fetchedAuth);
         if (!fetchedAuth.is_setup_completed) {
           setIsSetupOpen(true);
-        } else if (fetchedAuth.is_locked && fetchedAuth.has_account) {
+        } else if (fetchedAuth.is_locked) {
           setIsLocked(true);
         }
       }
@@ -483,9 +484,15 @@ export function AppContent() {
                 : "main-scroll-container overflow-y-auto p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8"
             }`}
           >
-            <Suspense fallback={<ViewFallback />}>
-              {renderContent()}
-            </Suspense>
+            <ErrorBoundary
+              resetKey={activeTab}
+              fallbackTitle="View failed to load"
+              onReset={loadAllData}
+            >
+              <Suspense fallback={<ViewFallback />}>
+                {renderContent()}
+              </Suspense>
+            </ErrorBoundary>
           </main>
 
           {/* Mobile Bottom Navigation Bar (Shows on screens < lg) */}
@@ -500,18 +507,20 @@ export function AppContent() {
         </div>
 
         {/* First-time Onboarding & Privacy Setup Wizard */}
-        <Suspense fallback={null}>
-          <SetupWizardModal
-            isOpen={isSetupOpen}
-            onComplete={async (selectedCurrencyCode) => {
-              setIsSetupOpen(false);
-              await loadAllData();
-              if (selectedCurrencyCode === "INR") {
-                setActiveTab("gst_pos");
-              }
-            }}
-          />
-        </Suspense>
+        <ErrorBoundary fallbackTitle="Onboarding wizard failed to load">
+          <Suspense fallback={null}>
+            <SetupWizardModal
+              isOpen={isSetupOpen}
+              onComplete={async (selectedCurrencyCode) => {
+                setIsSetupOpen(false);
+                await loadAllData();
+                if (selectedCurrencyCode === "INR") {
+                  setActiveTab("gst_pos");
+                }
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
 
         {/* Sovereign Master Lock Screen */}
         <AppLockScreen

@@ -1,7 +1,7 @@
 use crate::db::DatabaseManager;
 use crate::models::*;
 use chrono::Local;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use tauri::State;
@@ -425,17 +425,89 @@ pub fn save_item(mut item: Item, state: State<'_, Mutex<AppState>>) -> Result<It
     Ok(item)
 }
 
+pub fn ensure_primary_bank_account(conn: &Connection) -> String {
+    if let Ok(id) = conn.query_row(
+        "SELECT id FROM bank_accounts WHERE is_primary = 1 LIMIT 1",
+        [],
+        |r| r.get::<_, String>(0),
+    ) {
+        return id;
+    }
+    if let Ok(id) = conn.query_row(
+        "SELECT id FROM bank_accounts ORDER BY created_at ASC LIMIT 1",
+        [],
+        |r| r.get::<_, String>(0),
+    ) {
+        let _ = conn.execute("UPDATE bank_accounts SET is_primary = 1 WHERE id = ?1", params![id]);
+        return id;
+    }
+    let now = Local::now().to_rfc3339();
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
+         VALUES ('BANK-PRIMARY', 'Primary Operating Account', 'Commercial Bank', '0001', 0.0, 1, ?1)",
+        params![now],
+    );
+    "BANK-PRIMARY".to_string()
+}
+
+pub fn delete_item_internal(conn: &Connection, id: &str) -> Result<bool, String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return Err("Item ID is required.".into());
+    }
+
+    let inv_refs: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM invoice_items WHERE item_id = ?1",
+            params![trimmed],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if inv_refs > 0 {
+        return Err(
+            "Cannot delete product: it is referenced by existing invoices/bills.".into(),
+        );
+    }
+
+    let gst_refs: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM gst_invoice_items WHERE item_id = ?1",
+            params![trimmed],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if gst_refs > 0 {
+        return Err(
+            "Cannot delete product: it is referenced by existing GST invoices.".into(),
+        );
+    }
+
+    let mov_refs: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM stock_movements WHERE item_id = ?1",
+            params![trimmed],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if mov_refs > 0 {
+        return Err(
+            "Cannot delete product: it has historical stock movements and audit records.".into(),
+        );
+    }
+
+    conn.execute("DELETE FROM items WHERE id = ?1", params![trimmed])
+        .map_err(|e| e.to_string())?;
+
+    DatabaseManager::log_audit(conn, "DELETE", "ITEM", trimmed, "Deleted product").ok();
+
+    Ok(true)
+}
+
 #[tauri::command]
 pub fn delete_item(id: String, state: State<'_, Mutex<AppState>>) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-
-    conn.execute("DELETE FROM items WHERE id = ?1", params![id])
-        .map_err(|e| e.to_string())?;
-
-    DatabaseManager::log_audit(&conn, "DELETE", "ITEM", &id, "Deleted product").ok();
-
-    Ok(true)
+    delete_item_internal(&conn, &id)
 }
 
 #[tauri::command]
@@ -833,12 +905,29 @@ pub fn create_invoice_internal(
         _ => None,
     };
 
+    let effective_bank_id: String = if payload.paid_amount > 0.0 {
+        let (_, bank_part) = parse_payment_liquidity(&payload.payment_method, payload.paid_amount);
+        if bank_part > 0.0 {
+            payload
+                .bank_account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| ensure_primary_bank_account(&tx))
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
     tx.execute(
         "INSERT INTO invoices (id, invoice_number, invoice_type, party_id,
                               party_name, invoice_date, due_date, subtotal,
                               discount_amount, tax_amount, total_amount, paid_amount,
-                              status, payment_method, notes, created_at, reference)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                              status, payment_method, notes, created_at, reference, bank_account_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             invoice_id,
             invoice_number,
@@ -857,6 +946,7 @@ pub fn create_invoice_internal(
             payload.notes,
             now,
             payload.reference.as_deref().unwrap_or(""),
+            effective_bank_id,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -1005,8 +1095,8 @@ pub fn create_invoice_internal(
                 tx.execute(
                     "INSERT INTO payments (id, invoice_id, party_id, party_name,
                                           amount, payment_type, payment_method,
-                                          payment_date, reference, notes)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                          payment_date, reference, notes, bank_account_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         Uuid::new_v4().to_string(),
                         invoice_id,
@@ -1018,6 +1108,7 @@ pub fn create_invoice_internal(
                         payload.invoice_date,
                         invoice_number,
                         format!("Payment for Sale #{}", invoice_number),
+                        effective_bank_id,
                     ],
                 )
                 .ok();
@@ -1034,8 +1125,8 @@ pub fn create_invoice_internal(
                 tx.execute(
                     "INSERT INTO payments (id, invoice_id, party_id, party_name,
                                           amount, payment_type, payment_method,
-                                          payment_date, reference, notes)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                          payment_date, reference, notes, bank_account_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         Uuid::new_v4().to_string(),
                         invoice_id,
@@ -1047,6 +1138,7 @@ pub fn create_invoice_internal(
                         payload.invoice_date,
                         invoice_number,
                         format!("Payment for Purchase #{}", invoice_number),
+                        effective_bank_id,
                     ],
                 )
                 .ok();
@@ -1058,12 +1150,11 @@ pub fn create_invoice_internal(
     if payload.paid_amount > 0.0 {
         let (_, bank_part) = parse_payment_liquidity(&payload.payment_method, payload.paid_amount);
         if bank_part > 0.0 {
-            let target_bank = payload.bank_account_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
             if payload.invoice_type == "SALE" {
-                if let Some(bid) = target_bank {
+                if !effective_bank_id.is_empty() {
                     tx.execute(
                         "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                        params![bank_part, bid],
+                        params![bank_part, effective_bank_id],
                     )
                     .ok();
                 } else {
@@ -1074,10 +1165,10 @@ pub fn create_invoice_internal(
                     .ok();
                 }
             } else if payload.invoice_type == "PURCHASE" {
-                if let Some(bid) = target_bank {
+                if !effective_bank_id.is_empty() {
                     tx.execute(
                         "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
-                        params![bank_part, bid],
+                        params![bank_part, effective_bank_id],
                     )
                     .ok();
                 } else {
@@ -1649,32 +1740,26 @@ pub fn get_bills_storage_dir() -> std::path::PathBuf {
 }
 
 pub fn get_backups_storage_dir() -> (std::path::PathBuf, std::path::PathBuf) {
-    let base = get_user_home_dir();
-    #[cfg(target_os = "windows")]
-    {
-        let appdata = std::env::var("APPDATA")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| base.join("AppData").join("Roaming"));
-        let backup_dir = appdata.join("lynterminal").join("backups");
-        let vault_dir = appdata.join("lynterminal").join("vault");
-        (backup_dir, vault_dir)
+    DatabaseManager::get_app_backups_and_vault_dirs()
+}
+
+pub fn sanitize_invoice_filename(invoice_number: &str) -> Result<String, String> {
+    let mut cleaned = String::with_capacity(invoice_number.len());
+    for ch in invoice_number.trim().chars() {
+        if ch.is_control() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+            cleaned.push('-');
+        } else {
+            cleaned.push(ch);
+        }
     }
-    #[cfg(target_os = "macos")]
-    {
-        let app_support = base
-            .join("Library")
-            .join("Application Support")
-            .join("com.lynterminal.app");
-        let backup_dir = app_support.join("backups");
-        let vault_dir = app_support.join("vault");
-        (backup_dir, vault_dir)
+    while cleaned.contains("..") {
+        cleaned = cleaned.replace("..", "-");
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        let backup_dir = base.join(".local").join("share").join("com.lynterminal.app").join("backups");
-        let vault_dir = base.join(".config").join("lynterminal").join("vault");
-        (backup_dir, vault_dir)
+    let trimmed = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    if trimmed.is_empty() || trimmed.chars().all(|c| c == '.' || c == '-' || c.is_whitespace()) {
+        return Err("Invalid invoice number for PDF file name".into());
     }
+    Ok(trimmed.to_string())
 }
 
 pub fn generate_and_save_invoice_pdf(
@@ -1687,14 +1772,15 @@ pub fn generate_and_save_invoice_pdf(
     std::fs::create_dir_all(&bills_dir)
         .map_err(|e| format!("Failed to create bills directory: {}", e))?;
 
-    let dest_pdf = bills_dir.join(format!("{}.pdf", detail.invoice.invoice_number));
+    let safe_name = sanitize_invoice_filename(&detail.invoice.invoice_number)?;
+    let dest_pdf = bills_dir.join(format!("{}.pdf", safe_name));
     let pdf_bytes = generate_native_invoice_pdf(detail, settings, party_address);
 
     std::fs::write(&dest_pdf, pdf_bytes)
         .map_err(|e| format!("Failed to write invoice PDF: {}", e))?;
 
     // Clean up any stale fallback .html file with the same invoice number
-    let old_html = bills_dir.join(format!("{}.html", detail.invoice.invoice_number));
+    let old_html = bills_dir.join(format!("{}.html", safe_name));
     if old_html.exists() {
         let _ = std::fs::remove_file(old_html);
     }
@@ -1746,17 +1832,7 @@ pub fn save_invoice_pdf_file(
     std::fs::create_dir_all(&bills_dir)
         .map_err(|e| format!("Failed to create bills directory: {}", e))?;
 
-    let safe_name = invoice_number
-        .replace('/', "-")
-        .replace('\\', "-")
-        .replace(':', "-")
-        .replace('*', "-")
-        .replace('?', "-")
-        .replace('"', "-")
-        .replace('<', "-")
-        .replace('>', "-")
-        .replace('|', "-");
-
+    let safe_name = sanitize_invoice_filename(&invoice_number)?;
     let dest_pdf = bills_dir.join(format!("{}.pdf", safe_name));
     if let Some(parent) = dest_pdf.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -1875,20 +1951,65 @@ pub fn export_invoice_pdf(
     generate_and_save_invoice_pdf(&detail, &settings, &party_address)
 }
 
+#[cfg(target_os = "windows")]
+fn open_file_windows_shell(path: &std::path::Path) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut core::ffi::c_void,
+            lpOperation: *const u16,
+            lpFile: *const u16,
+            lpParameters: *const u16,
+            lpDirectory: *const u16,
+            nShowCmd: i32,
+        ) -> isize;
+    }
+
+    let op_w: Vec<u16> = OsStr::new("open").encode_wide().chain(std::iter::once(0)).collect();
+    let file_w: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let rc = unsafe {
+        ShellExecuteW(
+            core::ptr::null_mut(),
+            op_w.as_ptr(),
+            file_w.as_ptr(),
+            core::ptr::null(),
+            core::ptr::null(),
+            1, // SW_SHOWNORMAL
+        )
+    };
+    if rc <= 32 {
+        Err(format!(
+            "Failed to open PDF on Windows (ShellExecuteW code {}): {}",
+            rc,
+            path.display()
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 #[tauri::command]
 pub fn open_invoice_pdf(invoice_number: String) -> Result<bool, String> {
-    let dest_pdf = get_bills_storage_dir().join(format!("{}.pdf", invoice_number));
+    let bills_dir = get_bills_storage_dir();
+    let safe_name = sanitize_invoice_filename(&invoice_number)?;
+    let dest_pdf = bills_dir.join(format!("{}.pdf", safe_name));
 
     if !dest_pdf.exists() {
         return Err(format!("PDF not found at {}", dest_pdf.display()));
     }
 
+    if let (Ok(canon_dir), Ok(canon_file)) = (std::fs::canonicalize(&bills_dir), std::fs::canonicalize(&dest_pdf)) {
+        if !canon_file.starts_with(&canon_dir) {
+            return Err("Blocked invalid PDF path outside bills directory".into());
+        }
+    }
+
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &dest_pdf.to_string_lossy()])
-            .spawn()
-            .map_err(|e| format!("Failed to open PDF on Windows: {}", e))?;
+        open_file_windows_shell(&dest_pdf)?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -1956,6 +2077,20 @@ pub fn record_payment_internal(
         }
     }
 
+    if payment
+        .bank_account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none()
+    {
+        payment.bank_account_id = None;
+    }
+    let (_, bank_part) = parse_payment_liquidity(&payment.payment_method, payment.amount);
+    if bank_part > 0.0 && payment.bank_account_id.is_none() {
+        payment.bank_account_id = Some(ensure_primary_bank_account(&tx));
+    }
+
     let party_id_opt: Option<&str> = if payment.party_id.trim().is_empty() {
         None
     } else {
@@ -2002,7 +2137,6 @@ pub fn record_payment_internal(
     }
 
     // Update bank account balance when tender goes through bank/digital channels
-    let (_, bank_part) = parse_payment_liquidity(&payment.payment_method, payment.amount);
     if bank_part > 0.0 {
         let delta = if payment.payment_type == "IN" { bank_part } else { -bank_part };
         if let Some(ref bid) = payment.bank_account_id {
@@ -2012,9 +2146,10 @@ pub fn record_payment_internal(
             )
             .ok();
         } else {
+            let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                params![delta],
+                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                params![delta, primary_id],
             )
             .ok();
         }
@@ -2214,14 +2349,10 @@ pub fn record_payment(
     record_payment_internal(&mut conn, payment)
 }
 
-#[tauri::command]
-pub fn list_payments(
-    party_id: Option<String>,
-    state: State<'_, Mutex<AppState>>,
+pub fn list_payments_internal(
+    conn: &Connection,
+    party_id: Option<&str>,
 ) -> Result<Vec<Payment>, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-
     let mut query = "SELECT id, invoice_id, party_id, party_name, amount,
                             payment_type, payment_method, payment_date, reference, notes,
                             COALESCE(bank_account_id, '')
@@ -2229,9 +2360,9 @@ pub fn list_payments(
 
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
     if let Some(pid) = party_id {
-        if !pid.is_empty() {
+        if !pid.trim().is_empty() {
             query.push_str(" AND party_id = ?");
-            params_vec.push(Box::new(pid));
+            params_vec.push(Box::new(pid.trim().to_string()));
         }
     }
 
@@ -2246,8 +2377,8 @@ pub fn list_payments(
             Ok(Payment {
                 id: row.get(0)?,
                 invoice_id: row.get(1)?,
-                party_id: row.get(2)?,
-                party_name: row.get(3)?,
+                party_id: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                party_name: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
                 amount: row.get(4)?,
                 payment_type: row.get(5)?,
                 payment_method: row.get(6)?,
@@ -2264,6 +2395,16 @@ pub fn list_payments(
         payments.push(p.map_err(|e| e.to_string())?);
     }
     Ok(payments)
+}
+
+#[tauri::command]
+pub fn list_payments(
+    party_id: Option<String>,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Vec<Payment>, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    list_payments_internal(&conn, party_id.as_deref())
 }
 
 // ----------------------------------------------------------------------------
@@ -2349,9 +2490,10 @@ pub fn save_expense(
 
         let (_, bank_out) = parse_payment_liquidity(&expense.payment_method, expense.amount);
         if bank_out > 0.0 {
+            let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE is_primary = 1",
-                params![bank_out],
+                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
+                params![bank_out, primary_id],
             )
             .ok();
         }
@@ -2398,9 +2540,10 @@ pub fn save_expense(
         let new_bank = parse_payment_liquidity(&expense.payment_method, expense.amount).1;
         let bank_delta = old_bank - new_bank;
         if bank_delta.abs() > 0.0001 {
+            let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                params![bank_delta],
+                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                params![bank_delta, primary_id],
             )
             .ok();
         }
@@ -2442,9 +2585,10 @@ pub fn delete_expense(id: String, state: State<'_, Mutex<AppState>>) -> Result<b
     if let Some((old_amt, old_method)) = old_row {
         let (_, bank_part) = parse_payment_liquidity(&old_method, old_amt);
         if bank_part > 0.0 {
+            let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                params![bank_part],
+                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                params![bank_part, primary_id],
             )
             .ok();
         }
@@ -2785,6 +2929,10 @@ pub fn get_dashboard_summary(
 ) -> Result<DashboardSummary, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    get_dashboard_summary_internal(&conn)
+}
+
+pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSummary, String> {
 
     // 1. Total Sales (Gross Sales - Sales Returns)
     let gross_sales: f64 = conn
@@ -3018,7 +3166,8 @@ pub fn get_dashboard_summary(
     let mut stmt_items = conn
         .prepare(
             "SELECT id, name, sku, barcode, category, unit, purchase_price,
-                    sale_price, stock_quantity, min_stock_alert, godown, created_at
+                    sale_price, stock_quantity, min_stock_alert, godown, created_at,
+                    size, brand, tax_rate
              FROM items WHERE stock_quantity <= min_stock_alert
              ORDER BY stock_quantity ASC LIMIT 6",
         )
@@ -4002,66 +4151,77 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
 #[tauri::command]
 pub fn clear_all_data(state: State<'_, Mutex<AppState>>) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     let now = Local::now().to_rfc3339();
 
-    conn.execute_batch(
-        "PRAGMA foreign_keys = OFF;
-         DELETE FROM gst_invoice_items;
-         DELETE FROM gst_invoices;
-         DELETE FROM gst_items;
-         DELETE FROM gst_parties;
-         DELETE FROM bill_settlements;
-         DELETE FROM deposits;
-         DELETE FROM cash_bank_transfers;
-         DELETE FROM loan_transactions;
-         DELETE FROM invoice_items;
-         DELETE FROM estimate_items;
-         DELETE FROM purchase_return_items;
-         DELETE FROM stock_movements;
-         DELETE FROM employee_attendance;
-         DELETE FROM salary_payments;
-         DELETE FROM payments;
-         DELETE FROM expenses;
-         DELETE FROM recurring_bills;
-         DELETE FROM purchase_orders;
-         DELETE FROM cash_closings;
-         DELETE FROM estimates;
-         DELETE FROM purchase_returns;
-         DELETE FROM invoices;
-         DELETE FROM items;
-         DELETE FROM parties;
-         DELETE FROM employees;
-         DELETE FROM business_loans;
-         DELETE FROM bank_accounts;
-         DELETE FROM audit_logs;
-         UPDATE settings SET
-            opening_cash = 0.0,
-            opening_bank = 0.0,
-            opening_balance_mode = 'CASH',
-            capital_cash = 0.0,
-            capital_bank = 0.0,
-            capital_mode = 'CASH'
-         WHERE id = 1;
-         PRAGMA foreign_keys = ON;"
-    )
-    .map_err(|e| e.to_string())?;
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")
+        .map_err(|e| e.to_string())?;
 
-    conn.execute(
-        "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
-         VALUES ('BANK-PRIMARY', 'Primary Operating Account', 'Commercial Bank', '0001', 0.0, 1, ?1)",
-        params![now],
-    )
-    .ok();
+    let clear_res: Result<(), String> = (|| {
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute_batch(
+            "DELETE FROM gst_invoice_items;
+             DELETE FROM gst_invoices;
+             DELETE FROM gst_items;
+             DELETE FROM gst_parties;
+             DELETE FROM bill_settlements;
+             DELETE FROM deposits;
+             DELETE FROM cash_bank_transfers;
+             DELETE FROM loan_transactions;
+             DELETE FROM invoice_items;
+             DELETE FROM estimate_items;
+             DELETE FROM purchase_return_items;
+             DELETE FROM stock_movements;
+             DELETE FROM employee_attendance;
+             DELETE FROM salary_payments;
+             DELETE FROM payments;
+             DELETE FROM expenses;
+             DELETE FROM recurring_bills;
+             DELETE FROM purchase_orders;
+             DELETE FROM cash_closings;
+             DELETE FROM estimates;
+             DELETE FROM purchase_returns;
+             DELETE FROM invoices;
+             DELETE FROM items;
+             DELETE FROM parties;
+             DELETE FROM employees;
+             DELETE FROM business_loans;
+             DELETE FROM bank_accounts;
+             DELETE FROM audit_logs;
+             UPDATE settings SET
+                opening_cash = 0.0,
+                opening_bank = 0.0,
+                opening_balance_mode = 'CASH',
+                capital_cash = 0.0,
+                capital_bank = 0.0,
+                capital_mode = 'CASH'
+             WHERE id = 1;"
+        )
+        .map_err(|e| e.to_string())?;
 
-    DatabaseManager::log_audit(
-        &conn,
-        "RESET",
-        "DATABASE",
-        "ALL",
-        "Purged all operational, payroll, banking, and opening liquidity records",
-    )
-    .ok();
+        tx.execute(
+            "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
+             VALUES ('BANK-PRIMARY', 'Primary Operating Account', 'Commercial Bank', '0001', 0.0, 1, ?1)",
+            params![now],
+        )
+        .map_err(|e| e.to_string())?;
+
+        DatabaseManager::log_audit(
+            &tx,
+            "RESET",
+            "DATABASE",
+            "ALL",
+            "Purged all operational, payroll, banking, and opening liquidity records",
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+
+    let fk_res = conn.execute_batch("PRAGMA foreign_keys = ON;");
+    clear_res?;
+    fk_res.map_err(|e| e.to_string())?;
 
     Ok(true)
 }
@@ -4101,13 +4261,11 @@ fn get_backups_storage_dir_for_conn(conn: &Connection) -> (std::path::PathBuf, s
         .query_row("PRAGMA database_list", [], |r| r.get::<_, String>(2))
         .unwrap_or_default();
     let trimmed = db_file.trim();
-    let is_ephemeral = trimmed.is_empty()
-        || std::path::Path::new(trimmed).starts_with(std::env::temp_dir());
-    if is_ephemeral {
+    if trimmed.is_empty() {
         let base = std::env::temp_dir().join("lynterminal_test_backups");
         return (base.join("backups"), base.join("vault"));
     }
-    get_backups_storage_dir()
+    DatabaseManager::backup_dirs_for_path(std::path::Path::new(trimmed))
 }
 
 pub fn create_database_backup_internal(conn: &Connection) -> Result<String, String> {
@@ -4122,18 +4280,9 @@ pub fn create_database_backup_internal(conn: &Connection) -> Result<String, Stri
     let target_path = backup_dir.join(&filename);
     let vault_path = vault_dir.join(&filename);
 
-    if target_path.exists() {
-        let _ = std::fs::remove_file(&target_path);
-    }
-    if vault_path.exists() {
-        let _ = std::fs::remove_file(&vault_path);
-    }
-
-    let safe_target_path = target_path.to_string_lossy().replace('\\', "/").replace('\'', "''");
-    let sql = format!("VACUUM INTO '{}'", safe_target_path);
-    conn.execute_batch(&sql).map_err(|e| format!("VACUUM INTO error: {}", e))?;
-
-    let _ = std::fs::copy(&target_path, &vault_path);
+    DatabaseManager::vacuum_into_verified(conn, &target_path)?;
+    DatabaseManager::copy_file_verified(&target_path, &vault_path)
+        .map_err(|e| format!("Failed verifying vault backup copy: {}", e))?;
 
     rotate_backups(&backup_dir, 10);
     rotate_backups(&vault_dir, 10);
@@ -4148,24 +4297,22 @@ pub fn create_pre_update_backup_internal(conn: &Connection, version: &str) -> Re
     std::fs::create_dir_all(&vault_dir).map_err(|e| e.to_string())?;
 
     let rand_suffix = &uuid::Uuid::new_v4().to_string()[..8];
-    let v_clean = version.trim_start_matches('v').trim_end_matches('v');
+    let v_sanitized: String = version
+        .trim()
+        .trim_start_matches('v')
+        .trim_end_matches('v')
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let v_clean = v_sanitized.replace("..", "-");
     let now_str = Local::now().format("%Y%m%d_%H%M%S_%3f").to_string();
     let filename = format!("lynterminal_preupdate_v{}_{}_{}.db", v_clean, now_str, rand_suffix);
     let target_path = backup_dir.join(&filename);
     let vault_path = vault_dir.join(&filename);
 
-    if target_path.exists() {
-        let _ = std::fs::remove_file(&target_path);
-    }
-    if vault_path.exists() {
-        let _ = std::fs::remove_file(&vault_path);
-    }
-
-    let safe_target_path = target_path.to_string_lossy().replace('\\', "/").replace('\'', "''");
-    let sql = format!("VACUUM INTO '{}'", safe_target_path);
-    conn.execute_batch(&sql).map_err(|e| format!("VACUUM INTO error: {}", e))?;
-
-    let _ = std::fs::copy(&target_path, &vault_path);
+    DatabaseManager::vacuum_into_verified(conn, &target_path)?;
+    DatabaseManager::copy_file_verified(&target_path, &vault_path)
+        .map_err(|e| format!("Failed verifying vault pre-update copy: {}", e))?;
 
     rotate_backups(&backup_dir, 10);
     rotate_backups(&vault_dir, 10);
@@ -4183,9 +4330,12 @@ pub fn create_database_backup(state: State<'_, Mutex<AppState>>) -> Result<Strin
 #[tauri::command]
 pub fn list_database_backups() -> Result<Vec<BackupInfo>, String> {
     let (backup_dir, _) = get_backups_storage_dir();
+    list_database_backups_from_dir(&backup_dir)
+}
 
+pub fn list_database_backups_from_dir(backup_dir: &std::path::Path) -> Result<Vec<BackupInfo>, String> {
     let mut result = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&backup_dir) {
+    if let Ok(entries) = std::fs::read_dir(backup_dir) {
         for entry in entries.filter_map(Result::ok) {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("db") {
@@ -4194,7 +4344,7 @@ pub fn list_database_backups() -> Result<Vec<BackupInfo>, String> {
                     let created_at = meta.modified()
                         .map(|t| {
                             let dt: chrono::DateTime<Local> = t.into();
-                            dt.format("%Y-%m-%d %H:%M:%S").to_string()
+                            dt.format("%Y-%m-%dT%H:%M:%S").to_string()
                         })
                         .unwrap_or_else(|_| "Unknown".into());
 
@@ -4222,13 +4372,26 @@ pub fn restore_database_backup(
     backup_path: String,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<bool, String> {
-    let source = std::path::Path::new(&backup_path);
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    restore_database_backup_conn(&backup_path, &mut conn)
+}
+
+pub fn restore_database_backup_conn(
+    backup_path: &str,
+    conn: &mut Connection,
+) -> Result<bool, String> {
+    let source = std::path::Path::new(backup_path);
     if !source.exists() {
         return Err("Selected backup file does not exist".into());
     }
 
-    // 1. Validate backup file & core tables BEFORE creating safety backup or modifying live data
-    let restore_conn = Connection::open(source).map_err(|e| format!("Failed to open backup file: {}", e))?;
+    // 1. Validate backup file integrity, core tables, and settings BEFORE creating safety snapshot or modifying live data
+    let restore_conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("Failed to open backup file: {}", e))?;
+    DatabaseManager::verify_sqlite_quick_check(&restore_conn)
+        .map_err(|e| format!("Corrupted backup rejected before restore: {}", e))?;
+
     let required_tables = ["settings", "invoices", "items", "parties"];
     for tbl in required_tables {
         let exists: bool = restore_conn
@@ -4237,17 +4400,21 @@ pub fn restore_database_backup(
                 params![tbl],
                 |r| r.get(0),
             )
-            .unwrap_or(false);
+            .map_err(|e| format!("Failed inspecting backup table '{}': {}", tbl, e))?;
         if !exists {
             return Err(format!("Invalid or corrupted backup: missing core table '{}'", tbl));
         }
     }
 
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    let settings_rows: i64 = restore_conn
+        .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+        .map_err(|e| format!("Invalid backup settings table: {}", e))?;
+    if settings_rows == 0 {
+        return Err("Invalid backup: settings table is empty".into());
+    }
 
-    // Create safety backup of current state before restore
-    create_database_backup_internal(&conn)
+    // Create safety backup of current live state before restore
+    create_database_backup_internal(conn)
         .map_err(|e| format!("Could not create safety snapshot before restore: {}", e))?;
 
     conn.execute_batch("PRAGMA foreign_keys = OFF;")
@@ -4285,7 +4452,8 @@ pub fn restore_database_backup(
              DELETE FROM bank_accounts;
              DELETE FROM business_loans;
              DELETE FROM employees;
-             DELETE FROM settings;"
+             DELETE FROM settings;
+             DELETE FROM schema_migrations;"
         )
         .map_err(|e| e.to_string())?;
 
@@ -4319,6 +4487,7 @@ pub fn restore_database_backup(
             "purchase_return_items",
             "cash_closings",
             "purchase_orders",
+            "schema_migrations",
         ];
         for table in tables {
             let exists_in_src: bool = restore_conn
@@ -4337,15 +4506,24 @@ pub fn restore_database_backup(
             let col_count = stmt.column_count();
             let col_names: Vec<String> = stmt.column_names().into_iter().map(|s| s.to_string()).collect();
 
-            // Intersect columns supported by target schema so older backups restore cleanly
+            // Intersect columns supported by target schema and populate missing NOT NULL columns without defaults
             let mut target_cols = std::collections::HashSet::new();
+            let mut col_meta: std::collections::HashMap<String, (String, bool, bool, bool)> = std::collections::HashMap::new();
             {
                 let mut pragma_stmt = tx
                     .prepare(&format!("PRAGMA table_info({})", table))
                     .map_err(|e| e.to_string())?;
-                if let Ok(rows) = pragma_stmt.query_map([], |r| r.get::<_, String>(1)) {
-                    for c in rows.flatten() {
-                        target_cols.insert(c);
+                if let Ok(rows) = pragma_stmt.query_map([], |r| {
+                    let name: String = r.get(1)?;
+                    let col_type: String = r.get::<_, String>(2).unwrap_or_default();
+                    let notnull: i64 = r.get::<_, i64>(3).unwrap_or(0);
+                    let has_default = r.get::<_, Option<String>>(4).unwrap_or(None).is_some();
+                    let pk: i64 = r.get::<_, i64>(5).unwrap_or(0);
+                    Ok((name, col_type, notnull != 0, has_default, pk != 0))
+                }) {
+                    for (name, col_type, notnull, has_default, is_pk) in rows.flatten() {
+                        target_cols.insert(name.clone());
+                        col_meta.insert(name, (col_type, notnull, has_default, is_pk));
                     }
                 }
             }
@@ -4358,8 +4536,31 @@ pub fn restore_database_backup(
                 continue;
             }
 
-            let placeholders = vec!["?"; valid_indices.len()].join(", ");
-            let insert_cols: Vec<String> = valid_indices.iter().map(|(_, n)| n.clone()).collect();
+            let present_names: std::collections::HashSet<&str> =
+                valid_indices.iter().map(|(_, n)| n.as_str()).collect();
+            let missing_required: Vec<(String, rusqlite::types::Value)> = col_meta
+                .iter()
+                .filter(|(name, (_, notnull, has_default, is_pk))| {
+                    *notnull && !*has_default && !*is_pk && !present_names.contains(name.as_str())
+                })
+                .map(|(name, (col_type, _, _, _))| {
+                    let upper = col_type.to_uppercase();
+                    let def_val = if upper.contains("INT") {
+                        rusqlite::types::Value::Integer(0)
+                    } else if upper.contains("REAL") || upper.contains("FLOA") || upper.contains("DOUB") || upper.contains("NUM") {
+                        rusqlite::types::Value::Real(0.0)
+                    } else {
+                        rusqlite::types::Value::Text(String::new())
+                    };
+                    (name.clone(), def_val)
+                })
+                .collect();
+
+            let mut insert_cols: Vec<String> = valid_indices.iter().map(|(_, n)| n.clone()).collect();
+            for (missing_name, _) in &missing_required {
+                insert_cols.push(missing_name.clone());
+            }
+            let placeholders = vec!["?"; insert_cols.len()].join(", ");
             let insert_sql = format!(
                 "INSERT OR REPLACE INTO {} ({}) VALUES ({})",
                 table,
@@ -4370,11 +4571,27 @@ pub fn restore_database_backup(
             let mut insert_stmt = tx.prepare(&insert_sql).map_err(|e| format!("Target prepare failed on {}: {}", table, e))?;
             let mut rows = stmt.query([]).map_err(|e| format!("Backup query failed on {}: {}", table, e))?;
             while let Some(row) = rows.next().map_err(|e| format!("Backup row failed on {}: {}", table, e))? {
-                let mut vals: Vec<rusqlite::types::Value> = Vec::with_capacity(valid_indices.len());
-                for (i, _) in &valid_indices {
+                let mut vals: Vec<rusqlite::types::Value> = Vec::with_capacity(insert_cols.len());
+                for (i, col_name) in &valid_indices {
                     if *i < col_count {
-                        vals.push(row.get(*i).map_err(|e| e.to_string())?);
+                        let mut val: rusqlite::types::Value = row.get(*i).map_err(|e| e.to_string())?;
+                        if matches!(val, rusqlite::types::Value::Null) {
+                            if let Some((col_type, true, _, false)) = col_meta.get(col_name) {
+                                let upper = col_type.to_uppercase();
+                                val = if upper.contains("INT") {
+                                    rusqlite::types::Value::Integer(0)
+                                } else if upper.contains("REAL") || upper.contains("FLOA") || upper.contains("DOUB") || upper.contains("NUM") {
+                                    rusqlite::types::Value::Real(0.0)
+                                } else {
+                                    rusqlite::types::Value::Text(String::new())
+                                };
+                            }
+                        }
+                        vals.push(val);
                     }
+                }
+                for (_, def_val) in &missing_required {
+                    vals.push(def_val.clone());
                 }
                 let params_ref: Vec<&dyn rusqlite::ToSql> = vals.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
                 insert_stmt
@@ -4387,17 +4604,23 @@ pub fn restore_database_backup(
             &tx,
             "RESTORE",
             "DATABASE",
-            &backup_path,
+            backup_path,
             "Restored database snapshot",
         )
-        .ok();
+        .map_err(|e| e.to_string())?;
 
         tx.commit().map_err(|e| format!("Failed committing database restore: {}", e))?;
         Ok(())
     })();
 
-    let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+    let fk_res = conn.execute_batch("PRAGMA foreign_keys = ON;");
     restore_res?;
+    fk_res.map_err(|e| e.to_string())?;
+
+    // Re-run post-restore schema/data migrations so older backups are normalized to CURRENT_SCHEMA_VERSION
+    DatabaseManager::init_schema_on_conn(conn, None)
+        .map_err(|e| format!("Post-restore schema migration failed: {}", e))?;
+
     Ok(true)
 }
 
@@ -4523,7 +4746,7 @@ pub fn void_or_delete_invoice_internal(
     {
         let tx = conn.transaction().map_err(|e| e.to_string())?;
 
-        let (invoice_number, invoice_type, party_id, party_name, total_amount, paid_amount, payment_method, inv_status): (
+        let (invoice_number, invoice_type, party_id, party_name, total_amount, paid_amount, payment_method, inv_status, inv_bank_id): (
             String,
             String,
             Option<String>,
@@ -4532,14 +4755,20 @@ pub fn void_or_delete_invoice_internal(
             f64,
             String,
             String,
+            String,
         ) = tx
             .query_row(
-                "SELECT invoice_number, invoice_type, party_id, party_name, total_amount, paid_amount, payment_method, status
+                "SELECT invoice_number, invoice_type, party_id, party_name, total_amount, paid_amount, payment_method, status, COALESCE(bank_account_id, '')
                  FROM invoices WHERE id = ?1",
                 params![invoice_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
             )
             .map_err(|e| format!("Invoice not found: {}", e))?;
+        let inv_bank_opt = if inv_bank_id.trim().is_empty() {
+            None
+        } else {
+            Some(inv_bank_id.trim().to_string())
+        };
 
         if inv_status == "RETURNED" || inv_status == "CANCELLED" {
             return Err(format!("Invoice #{} is already {}", invoice_number, inv_status));
@@ -4706,24 +4935,24 @@ pub fn void_or_delete_invoice_internal(
                         || upper_pm.contains("UDHAAR")
                         || upper_pm.contains("UDHAR");
                     let fallback_method = if is_pure_credit { "CASH".into() } else { payment_method.clone() };
-                    actual_chunks.push((remaining_to_refund, fallback_method, None, false));
+                    actual_chunks.push((remaining_to_refund, fallback_method, inv_bank_opt.clone(), false));
                 }
 
-                for (chunk_amt, refund_method, refund_bank_id, from_payments) in actual_chunks {
+                for (chunk_amt, refund_method, mut refund_bank_id, from_payments) in actual_chunks {
                     let (_, bank_part) = parse_payment_liquidity(&refund_method, chunk_amt);
                     if bank_part > 0.0 {
                         let bank_delta = if invoice_type == "PURCHASE" { bank_part } else { -bank_part };
-                        if let Some(ref bid) = refund_bank_id {
-                            tx.execute(
-                                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                                params![bank_delta, bid],
-                            ).ok();
+                        let target_bank = if let Some(ref bid) = refund_bank_id {
+                            bid.clone()
                         } else {
-                            tx.execute(
-                                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                                params![bank_delta],
-                            ).ok();
-                        }
+                            let primary_id = ensure_primary_bank_account(&tx);
+                            refund_bank_id = Some(primary_id.clone());
+                            primary_id
+                        };
+                        tx.execute(
+                            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                            params![bank_delta, target_bank],
+                        ).ok();
                     }
 
                     // For registered parties OR Walk-in chunks that came from `payments` rows, insert countervailing refund row(s)
@@ -4823,9 +5052,10 @@ pub fn void_or_delete_invoice_internal(
                                     params![bank_delta, pay_bank_id],
                                 ).ok();
                             } else {
+                                let primary_id = ensure_primary_bank_account(&tx);
                                 tx.execute(
-                                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                                    params![bank_delta],
+                                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                                    params![bank_delta, primary_id],
                                 ).ok();
                             }
                         }
@@ -4866,9 +5096,10 @@ pub fn void_or_delete_invoice_internal(
                             params![bank_delta, p_bank_id],
                         ).ok();
                     } else {
+                        let primary_id = ensure_primary_bank_account(&tx);
                         tx.execute(
-                            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                            params![bank_delta],
+                            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                            params![bank_delta, primary_id],
                         ).ok();
                     }
                 }
@@ -4879,10 +5110,18 @@ pub fn void_or_delete_invoice_internal(
                     let (_, bank_part) = parse_payment_liquidity(&payment_method, walkin_front);
                     if bank_part > 0.0 {
                         let bank_delta = if invoice_type == "PURCHASE" { bank_part } else { -bank_part };
-                        tx.execute(
-                            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                            params![bank_delta],
-                        ).ok();
+                        if let Some(ref bid) = inv_bank_opt {
+                            tx.execute(
+                                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                                params![bank_delta, bid],
+                            ).ok();
+                        } else {
+                            let primary_id = ensure_primary_bank_account(&tx);
+                            tx.execute(
+                                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                                params![bank_delta, primary_id],
+                            ).ok();
+                        }
                     }
                 }
             }
@@ -5100,10 +5339,9 @@ pub fn list_cash_closings(
 }
 
 // Feature 5: Multi-Godown Stock Transfer
-#[tauri::command]
-pub fn transfer_godown_stock(
+pub fn transfer_godown_stock_internal(
+    conn: &mut Connection,
     payload: StockTransferPayload,
-    state: State<'_, Mutex<AppState>>,
 ) -> Result<bool, String> {
     if payload.quantity <= 0.0 || !payload.quantity.is_finite() {
         return Err("Transfer quantity must be greater than zero.".into());
@@ -5113,8 +5351,6 @@ pub fn transfer_godown_stock(
         return Err("Destination godown / warehouse is required.".into());
     }
 
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = Local::now().to_rfc3339();
 
@@ -5240,16 +5476,23 @@ pub fn transfer_godown_stock(
                 ],
             ).map_err(|e| e.to_string())?;
 
-            if let Ok((hsn, cess)) = tx.query_row(
-                "SELECT hsn_code, cess_rate FROM gst_items WHERE item_id = ?1",
+            let src_gst_meta: Option<(String, String, i32, f64)> = match tx.query_row(
+                "SELECT COALESCE(hsn_code, ''), COALESCE(description, ''), COALESCE(is_service, 0), COALESCE(cess_rate, 0.0)
+                 FROM gst_items WHERE item_id = ?1",
                 params![payload.item_id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             ) {
-                let _ = tx.execute(
-                    "INSERT INTO gst_items (item_id, hsn_code, tax_preference, cess_rate, gst_rate)
-                     VALUES (?1, ?2, 'TAXABLE', ?3, ?4)",
-                    params![dest_id, hsn, cess, tax_rate.unwrap_or(0.0)],
-                );
+                Ok(meta) => Some(meta),
+                Err(rusqlite::Error::QueryReturnedNoRows) => None,
+                Err(e) => return Err(e.to_string()),
+            };
+            if let Some((hsn, desc, is_service, cess)) = src_gst_meta {
+                tx.execute(
+                    "INSERT OR IGNORE INTO gst_items (item_id, hsn_code, description, is_service, cess_rate)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![dest_id, hsn, desc, is_service, cess],
+                )
+                .map_err(|e| e.to_string())?;
             }
 
             tx.execute(
@@ -5280,6 +5523,16 @@ pub fn transfer_godown_stock(
 
     tx.commit().map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+#[tauri::command]
+pub fn transfer_godown_stock(
+    payload: StockTransferPayload,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<bool, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    transfer_godown_stock_internal(&mut conn, payload)
 }
 
 // ----------------------------------------------------------------------------
@@ -5671,12 +5924,23 @@ pub fn convert_estimate_to_invoice_internal(
             reference: Some(format!("QUOTE:{}", estimate.estimate_number)),
         };
 
+        let effective_bank_id: String = if is_paid && paid_amount > 0.0 {
+            let (_, bank_part) = parse_payment_liquidity(&payment_method, paid_amount);
+            if bank_part > 0.0 {
+                ensure_primary_bank_account(&tx)
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
         tx.execute(
             "INSERT INTO invoices (id, invoice_number, invoice_type, party_id, party_name,
                                   invoice_date, due_date, subtotal, discount_amount,
                                   tax_amount, total_amount, paid_amount, status,
-                                  payment_method, notes, created_at, reference)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                  payment_method, notes, created_at, reference, bank_account_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 new_inv.id,
                 new_inv.invoice_number,
@@ -5695,6 +5959,7 @@ pub fn convert_estimate_to_invoice_internal(
                 new_inv.notes,
                 new_inv.created_at,
                 new_inv.reference,
+                effective_bank_id,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -5876,8 +6141,8 @@ pub fn convert_estimate_to_invoice_internal(
                 let _ = tx.execute(
                     "INSERT INTO payments (id, invoice_id, party_id, party_name,
                                            amount, payment_type, payment_method,
-                                           payment_date, reference, notes)
-                     VALUES (?1, ?2, ?3, ?4, ?5, 'IN', ?6, ?7, ?8, ?9)",
+                                           payment_date, reference, notes, bank_account_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'IN', ?6, ?7, ?8, ?9, ?10)",
                     params![
                         pay_id,
                         inv_id,
@@ -5888,16 +6153,25 @@ pub fn convert_estimate_to_invoice_internal(
                         today,
                         invoice_number,
                         format!("Payment on Quote #{} conversion", estimate.estimate_number),
+                        effective_bank_id,
                     ],
                 );
             }
             let (_, bank_part) = parse_payment_liquidity(&payment_method, paid_amount);
             if bank_part > 0.0 {
-                tx.execute(
-                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                    params![bank_part],
-                )
-                .ok();
+                if !effective_bank_id.is_empty() {
+                    tx.execute(
+                        "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                        params![bank_part, effective_bank_id],
+                    )
+                    .ok();
+                } else {
+                    tx.execute(
+                        "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
+                        params![bank_part],
+                    )
+                    .ok();
+                }
             }
         } else if !is_paid {
             if let Some(ref pid) = estimate.party_id {
@@ -7016,6 +7290,24 @@ pub fn record_loan_transaction(
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     let is_bank = !payload.account_type.to_uppercase().contains("CASH");
+    let resolved_bank_id: Option<String> = if is_bank {
+        Some(
+            payload
+                .bank_account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| ensure_primary_bank_account(&conn)),
+        )
+    } else {
+        payload
+            .bank_account_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
 
     if payload.transaction_type == "DRAWDOWN" {
         // Borrowed capital injected into the business
@@ -7026,16 +7318,10 @@ pub fn record_loan_transaction(
         .map_err(|e| e.to_string())?;
 
         if is_bank {
-            if let Some(ref bid) = payload.bank_account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(ref bid) = resolved_bank_id {
                 conn.execute(
                     "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
                     params![payload.amount, bid],
-                )
-                .ok();
-            } else {
-                conn.execute(
-                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                    params![payload.amount],
                 )
                 .ok();
             }
@@ -7066,16 +7352,10 @@ pub fn record_loan_transaction(
         }
 
         if is_bank {
-            if let Some(ref bid) = payload.bank_account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(ref bid) = resolved_bank_id {
                 conn.execute(
                     "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
                     params![payload.amount, bid],
-                )
-                .ok();
-            } else {
-                conn.execute(
-                    "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE is_primary = 1",
-                    params![payload.amount],
                 )
                 .ok();
             }
@@ -7096,7 +7376,7 @@ pub fn record_loan_transaction(
     let _ = conn.execute(
         "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![tx_id, payload.loan_id, payload.transaction_type, payload.account_type, payload.bank_account_id, payload.amount, payload.notes, now],
+        params![tx_id, payload.loan_id, payload.transaction_type, payload.account_type, resolved_bank_id, payload.amount, payload.notes, now],
     );
 
     let _ = create_database_backup_internal(&conn);
@@ -7137,6 +7417,10 @@ pub fn pay_supplier_bill_internal(
             payload.bank_account_id = None;
         }
     }
+    let (_, bank_part) = parse_payment_liquidity(&payload.payment_method, payload.amount);
+    if bank_part > 0.0 && payload.bank_account_id.is_none() {
+        payload.bank_account_id = Some(ensure_primary_bank_account(&tx));
+    }
 
     let payment_id = Uuid::new_v4().to_string();
     let pay_date = payload
@@ -7174,7 +7458,6 @@ pub fn pay_supplier_bill_internal(
     .map_err(|e| e.to_string())?;
 
     // Deduct from bank account for any bank/card/UPI/transfer tender, falling back to primary bank account
-    let (_, bank_part) = parse_payment_liquidity(&payload.payment_method, payload.amount);
     if bank_part > 0.0 {
         if let Some(ref bid) = payload.bank_account_id {
             tx.execute(
@@ -7183,9 +7466,10 @@ pub fn pay_supplier_bill_internal(
             )
             .ok();
         } else {
+            let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE is_primary = 1",
-                params![bank_part],
+                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
+                params![bank_part, primary_id],
             )
             .ok();
         }
@@ -7584,9 +7868,10 @@ pub fn pay_recurring_bill(
             )
             .ok();
         } else {
+            let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE is_primary = 1",
-                params![bank_part],
+                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
+                params![bank_part, primary_id],
             )
             .ok();
         }
@@ -7905,9 +8190,25 @@ pub fn pay_salary(
     if payload.amount <= 0.0 || !payload.amount.is_finite() {
         return Err("Salary payment amount must be greater than zero.".into());
     }
+    if !payload.days_present.is_finite() || payload.days_present < 0.0 {
+        return Err("Days present must be zero or a valid non-negative number.".into());
+    }
 
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    pay_salary_internal(&mut conn, payload)
+}
+
+pub fn pay_salary_internal(
+    conn: &mut Connection,
+    payload: PaySalaryPayload,
+) -> Result<SalaryPayment, String> {
+    if payload.amount <= 0.0 || !payload.amount.is_finite() {
+        return Err("Salary payment amount must be greater than zero.".into());
+    }
+    if !payload.days_present.is_finite() || payload.days_present < 0.0 {
+        return Err("Days present must be zero or a valid non-negative number.".into());
+    }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     let (emp_name,): (String,) = tx
@@ -7978,9 +8279,10 @@ pub fn pay_salary(
             )
             .ok();
         } else {
+            let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE is_primary = 1",
-                params![bank_part],
+                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
+                params![bank_part, primary_id],
             )
             .ok();
         }
@@ -8073,11 +8375,7 @@ pub fn list_salary_payments(
     Ok(payments)
 }
 
-#[tauri::command]
-pub fn get_staff_stats(state: State<'_, Mutex<AppState>>) -> Result<StaffSummaryStats, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-
+pub fn get_staff_stats_internal(conn: &Connection) -> Result<StaffSummaryStats, String> {
     let total_active_employees: i32 = conn
         .query_row(
             "SELECT COUNT(*) FROM employees WHERE status = 'ACTIVE'",
@@ -8095,13 +8393,24 @@ pub fn get_staff_stats(state: State<'_, Mutex<AppState>>) -> Result<StaffSummary
         )
         .unwrap_or(0);
 
-    let gross_monthly_payroll: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(monthly_salary), 0.0) FROM employees WHERE status = 'ACTIVE'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
+    let mut gross_monthly_payroll: f64 = 0.0;
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT COALESCE(monthly_salary, 0.0), COALESCE(salary_type, 'MONTHLY')
+         FROM employees WHERE status = 'ACTIVE'",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))) {
+            for row in rows.flatten() {
+                let (rate, salary_type) = row;
+                let factor = match salary_type.trim().to_uppercase().as_str() {
+                    "DAILY" => 26.0,
+                    "WEEKLY" => 52.0 / 12.0,
+                    "HOURLY" => 208.0, // 8 hours/day * 26 working days
+                    _ => 1.0,          // MONTHLY
+                };
+                gross_monthly_payroll += rate * factor;
+            }
+        }
+    }
 
     let current_month = chrono::Local::now().format("%Y-%m").to_string();
     let total_payroll_paid_this_month: f64 = conn
@@ -8120,6 +8429,13 @@ pub fn get_staff_stats(state: State<'_, Mutex<AppState>>) -> Result<StaffSummary
         total_monthly_payroll_due,
         total_payroll_paid_this_month,
     })
+}
+
+#[tauri::command]
+pub fn get_staff_stats(state: State<'_, Mutex<AppState>>) -> Result<StaffSummaryStats, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    get_staff_stats_internal(&conn)
 }
 
 // ----------------------------------------------------------------------------
@@ -8261,6 +8577,7 @@ pub fn switch_currency_and_reset_data_internal(
     tx.execute("DELETE FROM salary_payments", []).ok();
     tx.execute("DELETE FROM employee_attendance", []).ok();
     tx.execute("DELETE FROM cash_bank_transfers", []).ok();
+    tx.execute("DELETE FROM deposits", []).ok();
     tx.execute("DELETE FROM loan_transactions", []).ok();
     tx.execute("DELETE FROM business_loans", []).ok();
     tx.execute("DELETE FROM recurring_bills", []).ok();
@@ -8332,22 +8649,271 @@ pub fn switch_currency_and_reset_data(
 // AUTH, SECURITY & ONBOARDING COMMANDS
 // ----------------------------------------------------------------------------
 
-fn compute_password_hash(password: &str, salt: &str) -> String {
+const PBKDF2_PREFIX: &str = "$pbkdf2-sha256$";
+const PBKDF2_ITERATIONS: u32 = 100_000;
+const MAX_AUTH_ATTEMPTS_BEFORE_LOCKOUT: i32 = 5;
+
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff: usize = a.len() ^ b.len();
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        diff |= (x ^ y) as usize;
+    }
+    diff == 0
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        let digest = Sha256::digest(key);
+        key_block[..32].copy_from_slice(&digest);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut i_key_pad = [0x36u8; 64];
+    let mut o_key_pad = [0x5cu8; 64];
+    for i in 0..64 {
+        i_key_pad[i] ^= key_block[i];
+        o_key_pad[i] ^= key_block[i];
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(i_key_pad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(o_key_pad);
+    outer.update(inner_hash);
+    let outer_hash = outer.finalize();
+
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer_hash);
+    out
+}
+
+pub fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32, dk_len: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(dk_len);
+    let mut block_idx: u32 = 1;
+    let iters = iterations.max(1);
+    while out.len() < dk_len {
+        let mut salt_block = Vec::with_capacity(salt.len() + 4);
+        salt_block.extend_from_slice(salt);
+        salt_block.extend_from_slice(&block_idx.to_be_bytes());
+
+        let mut u = hmac_sha256(password, &salt_block);
+        let mut t = u;
+        for _ in 1..iters {
+            u = hmac_sha256(password, &u);
+            for k in 0..32 {
+                t[k] ^= u[k];
+            }
+        }
+        out.extend_from_slice(&t);
+        block_idx += 1;
+    }
+    out.truncate(dk_len);
+    out
+}
+
+fn legacy_sha256_hash(password: &str, salt: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(password.as_bytes());
     hasher.update(salt.as_bytes());
     hex::encode(hasher.finalize())
 }
 
+pub fn compute_password_hash(password: &str, salt: &str) -> String {
+    let dk = pbkdf2_hmac_sha256(password.as_bytes(), salt.as_bytes(), PBKDF2_ITERATIONS, 32);
+    format!("{}{}${}", PBKDF2_PREFIX, PBKDF2_ITERATIONS, hex::encode(dk))
+}
+
+/// Verifies entered password against stored hash (supporting PBKDF2 and legacy single-SHA256)
+/// using constant-time byte comparisons. Returns `(matched, needs_pbkdf2_upgrade)`.
+pub fn verify_password_hash(password: &str, salt: &str, stored_hash: &str) -> (bool, bool) {
+    if stored_hash.trim().is_empty() {
+        return (false, false);
+    }
+    if let Some(rest) = stored_hash.strip_prefix(PBKDF2_PREFIX) {
+        if let Some((iter_str, expected_hex)) = rest.split_once('$')
+            && let Ok(iters) = iter_str.parse::<u32>()
+            && iters > 0
+        {
+            let dk = pbkdf2_hmac_sha256(password.as_bytes(), salt.as_bytes(), iters, 32);
+            let computed_hex = hex::encode(dk);
+            let matched = constant_time_eq(computed_hex.as_bytes(), expected_hex.as_bytes());
+            return (matched, matched && iters < PBKDF2_ITERATIONS);
+        }
+        return (false, false);
+    }
+    let legacy = legacy_sha256_hash(password, salt);
+    let matched = constant_time_eq(legacy.as_bytes(), stored_hash.as_bytes());
+    (matched, matched)
+}
+
+pub fn validate_pin_rule(pin: &str) -> Result<(), String> {
+    if pin.len() != 4 || !pin.chars().all(|c| c.is_ascii_digit()) {
+        return Err("PIN must be exactly 4 numeric digits".into());
+    }
+    Ok(())
+}
+
+fn check_auth_throttle_for_scope(conn: &Connection, scope: &str) -> Result<i32, String> {
+    let (failed_attempts, lockout_until): (i32, String) = if scope == "REC" {
+        conn.query_row(
+            "SELECT COALESCE(rec_failed_attempts, 0), COALESCE(rec_lockout_until, '') FROM app_auth WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0, String::new()))
+    } else {
+        conn.query_row(
+            "SELECT COALESCE(failed_attempts, 0), COALESCE(lockout_until, '') FROM app_auth WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0, String::new()))
+    };
+
+    let raw = lockout_until.trim();
+    if !raw.is_empty() {
+        let (legacy_scope, ts_str) = if let Some((s, t)) = raw.split_once('|') {
+            (Some(s), t)
+        } else {
+            (None, raw)
+        };
+        let scope_matches = legacy_scope.map(|s| s == scope).unwrap_or(true);
+        if scope_matches && let Ok(until) = chrono::DateTime::parse_from_rfc3339(ts_str) {
+            let now = Local::now().fixed_offset();
+            if now < until {
+                let remaining = (until - now).num_seconds().max(1);
+                return Err(format!(
+                    "Too many failed attempts. Try again in {} seconds.",
+                    remaining
+                ));
+            }
+        }
+    }
+    Ok(failed_attempts)
+}
+
+fn record_failed_auth_attempt(
+    conn: &Connection,
+    current_attempts: i32,
+    scope: &str,
+) -> Result<String, String> {
+    let new_attempts = current_attempts.saturating_add(1);
+    let is_rec = scope == "REC";
+    if new_attempts >= MAX_AUTH_ATTEMPTS_BEFORE_LOCKOUT {
+        let exponent = ((new_attempts - MAX_AUTH_ATTEMPTS_BEFORE_LOCKOUT) as u32).min(4);
+        let cooldown_secs = (30i64 * (1i64 << exponent)).min(300);
+        let until_str = format!(
+            "{}|{}",
+            scope,
+            (Local::now() + chrono::Duration::seconds(cooldown_secs)).to_rfc3339()
+        );
+        if is_rec {
+            conn.execute(
+                "UPDATE app_auth SET rec_failed_attempts = ?1, rec_lockout_until = ?2 WHERE id = 1",
+                params![new_attempts, until_str],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "UPDATE app_auth SET failed_attempts = ?1, lockout_until = ?2 WHERE id = 1",
+                params![new_attempts, until_str],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(format!(
+            "Too many failed attempts. Workstation unlock throttled for {} seconds.",
+            cooldown_secs
+        ))
+    } else {
+        if is_rec {
+            conn.execute(
+                "UPDATE app_auth SET rec_failed_attempts = ?1 WHERE id = 1",
+                params![new_attempts],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "UPDATE app_auth SET failed_attempts = ?1 WHERE id = 1",
+                params![new_attempts],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let remaining = MAX_AUTH_ATTEMPTS_BEFORE_LOCKOUT - new_attempts;
+        Ok(format!(
+            "Incorrect 4-digit PIN ({} attempt{} remaining before temporary lockout).",
+            remaining,
+            if remaining == 1 { "" } else { "s" }
+        ))
+    }
+}
+
+fn clear_auth_failures(conn: &Connection) {
+    let _ = conn.execute(
+        "UPDATE app_auth
+         SET failed_attempts = 0,
+             lockout_until = '',
+             rec_failed_attempts = 0,
+             rec_lockout_until = ''
+         WHERE id = 1",
+        [],
+    );
+}
+
+fn verify_stored_pin_and_throttle(conn: &Connection, entered_pin: &str) -> Result<String, String> {
+    let current_fails = check_auth_throttle_for_scope(conn, "PIN")?;
+    let (username, stored_hash, salt) = conn
+        .query_row(
+            "SELECT username, password_hash, password_salt FROM app_auth WHERE id = 1",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+        )
+        .map_err(|e| format!("Auth record not found: {}", e))?;
+
+    if stored_hash.trim().is_empty() {
+        return Err("No PIN is currently configured.".into());
+    }
+
+    let (matched, needs_upgrade) = verify_password_hash(entered_pin, &salt, &stored_hash);
+    if !matched {
+        let msg = record_failed_auth_attempt(conn, current_fails, "PIN")?;
+        return Err(msg);
+    }
+
+    if needs_upgrade {
+        let new_salt = Uuid::new_v4().to_string();
+        let new_hash = compute_password_hash(entered_pin, &new_salt);
+        conn.execute(
+            "UPDATE app_auth
+             SET password_hash = ?1,
+                 password_salt = ?2,
+                 failed_attempts = 0,
+                 lockout_until = '',
+                 rec_failed_attempts = 0,
+                 rec_lockout_until = ''
+             WHERE id = 1",
+            params![new_hash, new_salt],
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        clear_auth_failures(conn);
+    }
+
+    Ok(username)
+}
+
 fn normalize_key(code: &str) -> String {
     code.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_uppercase()
 }
 
-#[tauri::command]
-pub fn get_auth_state(state: State<'_, Mutex<AppState>>) -> Result<AuthState, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-
+pub fn get_auth_state_internal(conn: &Connection) -> Result<AuthState, String> {
     let row = conn.query_row(
         "SELECT username, password_hash, is_setup_completed, is_locked FROM app_auth WHERE id = 1",
         [],
@@ -8362,10 +8928,10 @@ pub fn get_auth_state(state: State<'_, Mutex<AppState>>) -> Result<AuthState, St
 
     match row {
         Ok((username, hash, setup_done, locked)) => {
-            let has_account = !hash.is_empty();
+            let has_account = !hash.trim().is_empty();
             Ok(AuthState {
                 is_setup_completed: setup_done,
-                is_locked: locked && has_account,
+                is_locked: locked,
                 username: if username.is_empty() { "admin".into() } else { username },
                 has_account,
             })
@@ -8380,13 +8946,13 @@ pub fn get_auth_state(state: State<'_, Mutex<AppState>>) -> Result<AuthState, St
 }
 
 #[tauri::command]
-pub fn complete_setup(
-    payload: SetupPayload,
-    state: State<'_, Mutex<AppState>>,
-) -> Result<bool, String> {
+pub fn get_auth_state(state: State<'_, Mutex<AppState>>) -> Result<AuthState, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    get_auth_state_internal(&conn)
+}
 
+pub fn complete_setup_internal(conn: &Connection, payload: SetupPayload) -> Result<bool, String> {
     let raw_username = payload.username.trim();
     let username = if raw_username.is_empty() { "admin" } else { raw_username };
     let pwd = payload.password.trim();
@@ -8396,9 +8962,7 @@ pub fn complete_setup(
         // App lock skipped by user during onboarding
         (String::new(), String::new(), String::new())
     } else {
-        if pwd.len() < 4 {
-            return Err("Password must be at least 4 characters long".into());
-        }
+        validate_pin_rule(pwd)?;
         if recovery_code.is_empty() {
             return Err("Recovery code cannot be empty when app lock is configured".into());
         }
@@ -8417,6 +8981,10 @@ pub fn complete_setup(
              recovery_code = ?4,
              is_setup_completed = 1,
              is_locked = 0,
+             failed_attempts = 0,
+             lockout_until = '',
+             rec_failed_attempts = 0,
+             rec_lockout_until = '',
              created_at = ?5,
              last_login_at = ?5
          WHERE id = 1",
@@ -8487,11 +9055,43 @@ pub fn complete_setup(
     }
 
     DatabaseManager::log_audit(
-        &conn,
+        conn,
         "SETUP_COMPLETED",
         "AUTH",
         username,
         &format!("Initial setup wizard completed for administrator '{}'", username),
+    )
+    .ok();
+
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn complete_setup(
+    payload: SetupPayload,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<bool, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    complete_setup_internal(&conn, payload)
+}
+
+pub fn verify_unlock_password_internal(conn: &Connection, password: &str) -> Result<bool, String> {
+    let username = verify_stored_pin_and_throttle(conn, password)?;
+
+    let now = Local::now().to_rfc3339();
+    conn.execute(
+        "UPDATE app_auth SET is_locked = 0, last_login_at = ?1 WHERE id = 1",
+        params![now],
+    )
+    .map_err(|e| e.to_string())?;
+
+    DatabaseManager::log_audit(
+        conn,
+        "APP_UNLOCKED",
+        "AUTH",
+        &username,
+        "LynTerminal unlocked with verified 4-digit PIN",
     )
     .ok();
 
@@ -8505,46 +9105,18 @@ pub fn verify_unlock_password(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-
-    let row = conn.query_row(
-        "SELECT username, password_hash, password_salt FROM app_auth WHERE id = 1",
-        [],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
-    ).map_err(|e| format!("Auth record not found: {}", e))?;
-
-    let (username, stored_hash, salt) = row;
-    let computed_hash = compute_password_hash(&password, &salt);
-
-    if computed_hash != stored_hash {
-        return Err("Incorrect master password. Please verify your password.".into());
-    }
-
-    let now = Local::now().to_rfc3339();
-    conn.execute(
-        "UPDATE app_auth SET is_locked = 0, last_login_at = ?1 WHERE id = 1",
-        params![now],
-    )
-    .map_err(|e| e.to_string())?;
-
-    DatabaseManager::log_audit(
-        &conn,
-        "APP_UNLOCKED",
-        "AUTH",
-        &username,
-        "LynTerminal unlocked with master password",
-    )
-    .ok();
-
-    Ok(true)
+    verify_unlock_password_internal(&conn, &password)
 }
 
-#[tauri::command]
-pub fn set_app_locked(
-    locked: bool,
-    state: State<'_, Mutex<AppState>>,
-) -> Result<bool, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+pub fn set_app_locked_internal(conn: &Connection, locked: bool) -> Result<bool, String> {
+    if !locked {
+        let stored_hash: String = conn
+            .query_row("SELECT COALESCE(password_hash, '') FROM app_auth WHERE id = 1", [], |r| r.get(0))
+            .unwrap_or_default();
+        if !stored_hash.trim().is_empty() {
+            return Err("A 4-digit PIN is active. Unlock via verified PIN.".into());
+        }
+    }
 
     let val = if locked { 1 } else { 0 };
     conn.execute("UPDATE app_auth SET is_locked = ?1 WHERE id = 1", params![val])
@@ -8552,7 +9124,7 @@ pub fn set_app_locked(
 
     if locked {
         DatabaseManager::log_audit(
-            &conn,
+            conn,
             "APP_LOCKED",
             "AUTH",
             "SYSTEM",
@@ -8565,30 +9137,44 @@ pub fn set_app_locked(
 }
 
 #[tauri::command]
-pub fn reset_password_with_recovery_code(
-    recovery_code: String,
-    new_password: String,
+pub fn set_app_locked(
+    locked: bool,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    set_app_locked_internal(&conn, locked)
+}
 
-    if new_password.len() != 4 || !new_password.chars().all(|c| c.is_ascii_digit()) {
-        return Err("PIN must be exactly 4 numeric digits".into());
-    }
+pub fn reset_password_with_recovery_code_internal(
+    conn: &Connection,
+    recovery_code: &str,
+    new_password: &str,
+) -> Result<bool, String> {
+    let current_fails = check_auth_throttle_for_scope(conn, "REC")?;
+    validate_pin_rule(new_password)?;
 
-    let (username, stored_code) = conn.query_row(
-        "SELECT username, recovery_code FROM app_auth WHERE id = 1",
-        [],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-    ).map_err(|e| format!("Failed to read auth state: {}", e))?;
+    let (username, stored_code) = conn
+        .query_row(
+            "SELECT username, recovery_code FROM app_auth WHERE id = 1",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .map_err(|e| format!("Failed to read auth state: {}", e))?;
 
-    if normalize_key(&recovery_code) != normalize_key(&stored_code) {
-        return Err("Invalid 18-character recovery key. Please check the code you recorded.".into());
+    let norm_entered = normalize_key(recovery_code);
+    let norm_stored = normalize_key(&stored_code);
+    if norm_stored.is_empty() || !constant_time_eq(norm_entered.as_bytes(), norm_stored.as_bytes()) {
+        let msg = record_failed_auth_attempt(conn, current_fails, "REC")?;
+        return Err(if msg.contains("Too many failed attempts") {
+            msg
+        } else {
+            "Invalid 18-character recovery key. Please check the code you recorded.".into()
+        });
     }
 
     let new_salt = Uuid::new_v4().to_string();
-    let new_hash = compute_password_hash(&new_password, &new_salt);
+    let new_hash = compute_password_hash(new_password, &new_salt);
     let now = Local::now().to_rfc3339();
 
     conn.execute(
@@ -8596,6 +9182,10 @@ pub fn reset_password_with_recovery_code(
          SET password_hash = ?1,
              password_salt = ?2,
              is_locked = 0,
+             failed_attempts = 0,
+             lockout_until = '',
+             rec_failed_attempts = 0,
+             rec_lockout_until = '',
              last_login_at = ?3
          WHERE id = 1",
         params![new_hash, new_salt, now],
@@ -8603,11 +9193,84 @@ pub fn reset_password_with_recovery_code(
     .map_err(|e| e.to_string())?;
 
     DatabaseManager::log_audit(
-        &conn,
+        conn,
         "PASSWORD_RESET",
         "AUTH",
         &username,
-        "Master password reset successfully via 18-character recovery code",
+        "Master PIN reset successfully via 18-character recovery code",
+    )
+    .ok();
+
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn reset_password_with_recovery_code(
+    recovery_code: String,
+    new_password: String,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<bool, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    reset_password_with_recovery_code_internal(&conn, &recovery_code, &new_password)
+}
+
+pub fn change_password_internal(
+    conn: &Connection,
+    current_password: &str,
+    new_password: &str,
+) -> Result<bool, String> {
+    validate_pin_rule(new_password)?;
+
+    let (username, stored_hash, stored_recovery) = conn
+        .query_row(
+            "SELECT username, password_hash, recovery_code FROM app_auth WHERE id = 1",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2).unwrap_or_default(),
+                ))
+            },
+        )
+        .map_err(|e| format!("Auth record not found: {}", e))?;
+
+    if !stored_hash.trim().is_empty() {
+        verify_stored_pin_and_throttle(conn, current_password)?;
+    }
+
+    let new_salt = Uuid::new_v4().to_string();
+    let new_hash = compute_password_hash(new_password, &new_salt);
+
+    // Ensure recovery code exists so View Recovery Key always works
+    let recovery_to_save = if stored_recovery.trim().is_empty() {
+        let raw = Uuid::new_v4().simple().to_string().to_uppercase();
+        format!("LYN-{}-{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12], &raw[12..14])
+    } else {
+        stored_recovery
+    };
+
+    conn.execute(
+        "UPDATE app_auth
+         SET password_hash = ?1,
+             password_salt = ?2,
+             recovery_code = ?3,
+             failed_attempts = 0,
+             lockout_until = '',
+             rec_failed_attempts = 0,
+             rec_lockout_until = ''
+         WHERE id = 1",
+        params![new_hash, new_salt, recovery_to_save],
+    )
+    .map_err(|e| e.to_string())?;
+
+    DatabaseManager::log_audit(
+        conn,
+        "PASSWORD_CHANGED",
+        "AUTH",
+        &username,
+        "4-digit lock PIN configured from Settings",
     )
     .ok();
 
@@ -8622,57 +9285,42 @@ pub fn change_password(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    change_password_internal(&conn, &current_password, &new_password)
+}
 
-    if new_password.len() != 4 || !new_password.chars().all(|c| c.is_ascii_digit()) {
-        return Err("PIN must be exactly 4 numeric digits".into());
-    }
+pub fn disable_password_internal(conn: &Connection, current_password: &str) -> Result<bool, String> {
+    let (username, stored_hash) = conn
+        .query_row(
+            "SELECT username, password_hash FROM app_auth WHERE id = 1",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .map_err(|e| format!("Auth record not found: {}", e))?;
 
-    let (username, stored_hash, salt, stored_recovery) = conn.query_row(
-        "SELECT username, password_hash, password_salt, recovery_code FROM app_auth WHERE id = 1",
-        [],
-        |r| Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3).unwrap_or_default(),
-        )),
-    ).map_err(|e| format!("Auth record not found: {}", e))?;
-
-    // Only verify current PIN when a PIN is already configured
     if !stored_hash.trim().is_empty() {
-        let check_hash = compute_password_hash(&current_password, &salt);
-        if check_hash != stored_hash {
-            return Err("Current 4-digit PIN is incorrect".into());
-        }
+        verify_stored_pin_and_throttle(conn, current_password)?;
     }
-
-    let new_salt = Uuid::new_v4().to_string();
-    let new_hash = compute_password_hash(&new_password, &new_salt);
-
-    // Ensure recovery code exists so View Recovery Key always works
-    let recovery_to_save = if stored_recovery.trim().is_empty() {
-        let raw = Uuid::new_v4().simple().to_string().to_uppercase();
-        format!("LYN-{}-{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12], &raw[12..14])
-    } else {
-        stored_recovery
-    };
 
     conn.execute(
         "UPDATE app_auth
-         SET password_hash = ?1,
-             password_salt = ?2,
-             recovery_code = ?3
+         SET password_hash = '',
+             password_salt = '',
+             is_locked = 0,
+             failed_attempts = 0,
+             lockout_until = '',
+             rec_failed_attempts = 0,
+             rec_lockout_until = ''
          WHERE id = 1",
-        params![new_hash, new_salt, recovery_to_save],
+        [],
     )
     .map_err(|e| e.to_string())?;
 
     DatabaseManager::log_audit(
-        &conn,
-        "PASSWORD_CHANGED",
+        conn,
+        "PASSWORD_DISABLED",
         "AUTH",
         &username,
-        "4-digit lock PIN configured from Settings",
+        "4-digit lock PIN disabled; reverted to 1-click lock",
     )
     .ok();
 
@@ -8686,52 +9334,25 @@ pub fn disable_password(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-
-    let (username, stored_hash, salt) = conn.query_row(
-        "SELECT username, password_hash, password_salt FROM app_auth WHERE id = 1",
-        [],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
-    ).map_err(|e| format!("Auth record not found: {}", e))?;
-
-    if !stored_hash.trim().is_empty() {
-        let check_hash = compute_password_hash(&current_password, &salt);
-        if check_hash != stored_hash {
-            return Err("Current 4-digit PIN is incorrect".into());
-        }
-    }
-
-    conn.execute(
-        "UPDATE app_auth
-         SET password_hash = '',
-             password_salt = '',
-             is_locked = 0
-         WHERE id = 1",
-        [],
-    )
-    .map_err(|e| e.to_string())?;
-
-    DatabaseManager::log_audit(
-        &conn,
-        "PASSWORD_DISABLED",
-        "AUTH",
-        &username,
-        "4-digit lock PIN disabled; reverted to 1-click lock",
-    )
-    .ok();
-
-    Ok(true)
+    disable_password_internal(&conn, &current_password)
 }
 
-#[tauri::command]
-pub fn get_recovery_code(state: State<'_, Mutex<AppState>>) -> Result<String, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+pub fn get_recovery_code_internal(conn: &Connection, password: Option<&str>) -> Result<String, String> {
+    let (stored_hash, existing): (String, String) = conn
+        .query_row(
+            "SELECT COALESCE(password_hash, ''), COALESCE(recovery_code, '') FROM app_auth WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or_default();
 
-    let existing: String = conn.query_row(
-        "SELECT recovery_code FROM app_auth WHERE id = 1",
-        [],
-        |r| r.get::<_, String>(0),
-    ).unwrap_or_default();
+    if !stored_hash.trim().is_empty() {
+        let pin = password
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Current 4-digit PIN is required to reveal the recovery key.".to_string())?;
+        verify_stored_pin_and_throttle(conn, pin)?;
+    }
 
     if !existing.trim().is_empty() {
         return Ok(existing);
@@ -8747,6 +9368,16 @@ pub fn get_recovery_code(state: State<'_, Mutex<AppState>>) -> Result<String, St
     .map_err(|e| format!("Could not save recovery code: {}", e))?;
 
     Ok(generated)
+}
+
+#[tauri::command]
+pub fn get_recovery_code(
+    password: Option<String>,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<String, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    get_recovery_code_internal(&conn, password.as_deref())
 }
 
 #[tauri::command]

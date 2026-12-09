@@ -599,7 +599,7 @@ pub struct Employee {
     pub phone: String,
     pub email: String,
     pub monthly_salary: f64,
-    pub salary_type: String, // "MONTHLY" | "DAILY" | "HOURLY"
+    pub salary_type: String, // "MONTHLY" | "DAILY" | "WEEKLY" | "HOURLY"
     pub status: String,      // "ACTIVE" | "INACTIVE"
     pub joining_date: String,
     pub notes: String,
@@ -653,7 +653,7 @@ pub struct SalaryPayment {
     pub payment_date: String,
     pub payment_source: String, // "CASH" | "BANK"
     pub for_month: String,       // e.g. "2026-11"
-    pub days_present: i32,
+    pub days_present: f64,
     pub bonus: f64,
     pub deductions: f64,
     pub reference: String,
@@ -669,7 +669,7 @@ pub struct PaySalaryPayload {
     pub bank_account_id: Option<String>,
     pub payment_date: String,
     pub for_month: String,
-    pub days_present: i32,
+    pub days_present: f64,
     pub bonus: f64,
     pub deductions: f64,
     pub reference: String,
