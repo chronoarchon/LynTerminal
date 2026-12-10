@@ -764,12 +764,17 @@ pub struct LicenseStatus {
     pub customer_email: Option<String>,
     pub activated_at: Option<String>,
     pub platform: String,
+    pub machine_hash: String,
+    pub device_name: String,
+    pub device_bound: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LicenseActivationPayload {
     pub license_key: String,
     pub customer_email: Option<String>,
+    #[serde(default)]
+    pub activation_cert: Option<String>,
 }
 
 // ----------------------------------------------------------------------------

@@ -918,6 +918,9 @@ export function initBrowserMock() {
               customer_email: "support@wintershogun.tech",
               activated_at: new Date(Date.now() - 86400000).toISOString(),
               platform: "windows",
+              machine_hash: "a".repeat(64),
+              device_name: "MOCK-WORKSTATION",
+              device_bound: true,
             };
           }
           if (isExpired) {
@@ -934,6 +937,9 @@ export function initBrowserMock() {
               customer_email: null,
               activated_at: null,
               platform: "windows",
+              machine_hash: "a".repeat(64),
+              device_name: "MOCK-WORKSTATION",
+              device_bound: false,
             };
           }
           return {
@@ -949,12 +955,20 @@ export function initBrowserMock() {
             customer_email: null,
             activated_at: null,
             platform: "windows",
+            machine_hash: "a".repeat(64),
+            device_name: "MOCK-WORKSTATION",
+            device_bound: false,
           };
         }
         case "activate_license": {
           const rawKey = (_args?.payload?.license_key || "").trim().toUpperCase();
+          const email = (_args?.payload?.customer_email || "").trim().toLowerCase();
+          const cert = (_args?.payload?.activation_cert || "").trim();
           if (!rawKey.includes("COMM") || rawKey.length < 15) {
             throw new Error("Invalid license key format. Expected format: LYN-COMM-XXXX-XXXX-XXXX-XXXX");
+          }
+          if (!email || !cert) {
+            throw new Error("Account email and signed workstation certificate are required.");
           }
           return {
             is_licensed: true,
@@ -966,9 +980,12 @@ export function initBrowserMock() {
             first_run_date: new Date(Date.now() - 2 * 86400000).toISOString(),
             license_key: rawKey,
             license_tier: "Commercial Windows Lifetime",
-            customer_email: _args?.payload?.customer_email || "user@store.local",
+            customer_email: email,
             activated_at: new Date().toISOString(),
             platform: "windows",
+            machine_hash: "a".repeat(64),
+            device_name: "MOCK-WORKSTATION",
+            device_bound: true,
           };
         }
         case "list_printers":

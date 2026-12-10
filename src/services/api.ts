@@ -247,13 +247,14 @@ export const api = {
       printerTarget: params?.printerTarget ?? null,
     }),
 
-  // Commercial Licensing & 7-Day Trial Engine
+  // Commercial Licensing & Hardware-Bound Activation Engine
   getLicenseStatus: () => invoke<LicenseStatus>("get_license_status"),
-  activateLicense: (licenseKey: string, customerEmail?: string) =>
+  activateLicense: (licenseKey: string, customerEmail: string, activationCert: string) =>
     invoke<LicenseStatus>("activate_license", {
       payload: {
         license_key: licenseKey,
-        customer_email: customerEmail || null,
+        customer_email: customerEmail,
+        activation_cert: activationCert,
       } as LicenseActivationPayload,
     }),
 };

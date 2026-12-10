@@ -144,7 +144,7 @@ describe("v1.7.5 Release Hygiene, Option A Contract & Print Pipeline", () => {
       expect(cleanVerify.status).toBe(0);
 
       fs.writeFileSync(taintedBin, Buffer.concat([Buffer.alloc(2048), Buffer.from("generate_offline_license_key")]));
-      const badVerify = spawnSync(
+      const badVerify2 = spawnSync(
         process.execPath,
         ["scripts/release-cli.ts", "verify-binary", taintedBin],
         {
@@ -152,7 +152,19 @@ describe("v1.7.5 Release Hygiene, Option A Contract & Print Pipeline", () => {
           encoding: "utf8",
         }
       );
-      expect(badVerify.status).toBe(1);
+      expect(badVerify2.status).toBe(1);
+
+      const testCertBin = path.join(tmpDir, "test_cert_bin");
+      fs.writeFileSync(testCertBin, Buffer.concat([Buffer.alloc(2048), Buffer.from("WSACT2TEST")]));
+      const badTestCertVerify = spawnSync(
+        process.execPath,
+        ["scripts/release-cli.ts", "verify-binary", testCertBin],
+        {
+          cwd: path.resolve(import.meta.dir, ".."),
+          encoding: "utf8",
+        }
+      );
+      expect(badTestCertVerify.status).toBe(1);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

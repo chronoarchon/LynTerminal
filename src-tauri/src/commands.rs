@@ -9462,7 +9462,7 @@ pub fn activate_license(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<LicenseStatus, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
-    app.db.activate_license(&payload.license_key, payload.customer_email)
+    app.db.activate_license(&payload.license_key, payload.customer_email, payload.activation_cert)
 }
 
 

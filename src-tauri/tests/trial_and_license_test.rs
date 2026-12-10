@@ -1,6 +1,54 @@
-use lynterminal_lib::db::{verify_offline_license_key, DatabaseManager};
+use lynterminal_lib::db::{get_machine_fingerprint, verify_offline_license_key, DatabaseManager};
 use lynterminal_lib::commands::{create_invoice_internal};
 use lynterminal_lib::models::{InvoiceItemPayload, InvoicePayload};
+use ed25519_dalek::{Signer, SigningKey};
+
+fn b64url_encode(data: &[u8]) -> String {
+    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    let mut i = 0;
+    while i < data.len() {
+        let b0 = data[i];
+        let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
+        let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
+        out.push(ALPHA[(b0 >> 2) as usize] as char);
+        out.push(ALPHA[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if i + 1 < data.len() {
+            out.push(ALPHA[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        }
+        if i + 2 < data.len() {
+            out.push(ALPHA[(b2 & 0x3f) as usize] as char);
+        }
+        i += 3;
+    }
+    out
+}
+
+fn sign_test_activation_cert(key: &str, email: &str, machine_hash: &str) -> String {
+    let signing_key = SigningKey::from_bytes(&[0x42u8; 32]);
+    let tier = if cfg!(target_os = "macos") {
+        "Commercial macOS Lifetime"
+    } else if cfg!(target_os = "windows") {
+        "Commercial Windows Lifetime"
+    } else {
+        "Commercial Lifetime"
+    };
+    let payload_json = serde_json::json!({
+        "v": 2,
+        "product": "lynterminal",
+        "key": key,
+        "email": email,
+        "machine_hash": machine_hash,
+        "tier": tier,
+        "max_devices": 1,
+        "issued_at": "2026-12-10T05:00:00Z"
+    });
+    let payload_b64 = b64url_encode(payload_json.to_string().as_bytes());
+    let msg = format!("WSACT2TEST.{}", payload_b64);
+    let sig = signing_key.sign(msg.as_bytes());
+    let sig_b64 = b64url_encode(&sig.to_bytes());
+    format!("WSACT2TEST.{}.{}", payload_b64, sig_b64)
+}
 
 #[test]
 fn test_trial_initial_state_7_days() {
@@ -74,11 +122,29 @@ fn test_offline_cryptographic_license_validation() {
 #[test]
 fn test_license_activation_persists_in_sqlite() {
     let db = DatabaseManager::in_memory().expect("In-memory SQLite DB must initialize");
+    let (machine_hash, _device_name) = get_machine_fingerprint();
 
     let key = "LYN-COMM-WIN1-2026-5957-61CC".to_string();
+    let email = "merchant@store.local";
+
+    // Bare activation without signed cert or email must fail cleanly
+    assert!(
+        db.activate_license(&key, Some(email.to_string()), None).is_err(),
+        "Activation without signed certificate must fail"
+    );
+
+    // Certificate bound to a DIFFERENT hardware machine_hash must be rejected
+    let foreign_cert = sign_test_activation_cert(&key, email, &"0".repeat(64));
+    assert!(
+        db.activate_license(&key, Some(email.to_string()), Some(foreign_cert)).is_err(),
+        "Certificate for another PC hardware ID must be rejected"
+    );
+
+    // Authentic certificate bound to live machine_hash + email activates cleanly
+    let cert = sign_test_activation_cert(&key, email, &machine_hash);
     let activated = db
-        .activate_license(&key, Some("merchant@store.local".to_string()))
-        .expect("Activation must succeed with valid key");
+        .activate_license(&key, Some(email.to_string()), Some(cert))
+        .expect("Activation must succeed with valid Ed25519 certificate");
 
     assert!(activated.is_licensed, "Must be licensed after activation");
     assert!(!activated.is_trial, "Must no longer be in trial mode");
@@ -89,13 +155,14 @@ fn test_license_activation_persists_in_sqlite() {
     #[cfg(not(target_os = "linux"))]
     {
         assert_eq!(activated.license_key, Some(key.clone()));
+        assert!(activated.device_bound, "Device must be reported bound");
         let expected_tier = if cfg!(target_os = "macos") {
             "Commercial macOS Lifetime"
         } else {
             "Commercial Windows Lifetime"
         };
         assert_eq!(activated.license_tier, Some(expected_tier.to_string()));
-        assert_eq!(activated.customer_email, Some("merchant@store.local".to_string()));
+        assert_eq!(activated.customer_email, Some(email.to_string()));
     }
 
     // Verify persistence: at minimum the app reports is_licensed = true
@@ -172,9 +239,13 @@ fn test_trial_expiration_locks_and_activation_unlocks() {
         "7-Day Free Trial has expired. Please acquire and activate a perpetual commercial license to issue new sales and invoices."
     );
 
-    // 3. Activate with valid cryptographic commercial key
+    // 3. Activate with valid Ed25519 certificate bound to this workstation
+    let (machine_hash, _) = get_machine_fingerprint();
     let key = "LYN-COMM-PERP-7788-5FA7-3637".to_string();
-    let unblocked = db.activate_license(&key, None).expect("Activation must succeed");
+    let cert = sign_test_activation_cert(&key, "shop@billing.in", &machine_hash);
+    let unblocked = db
+        .activate_license(&key, Some("shop@billing.in".to_string()), Some(cert))
+        .expect("Activation must succeed");
     assert!(unblocked.is_licensed, "Must be licensed");
     assert!(!unblocked.is_expired, "Must no longer be expired after activation");
     assert!(!db.is_trial_expired(), "is_trial_expired must now return false");
@@ -258,25 +329,31 @@ fn test_razorpay_keygen_activation_unlock_and_negative_tamper_smoke() {
     tampered_key.pop();
     tampered_key.push(flipped_char);
 
-    let res_tampered = db.activate_license(&tampered_key, Some("customer@shop.in".to_string()));
+    let res_tampered = db.activate_license(&tampered_key, Some("customer@shop.in".to_string()), None);
     assert!(res_tampered.is_err(), "Tampered signature key must be rejected");
 
     #[cfg(not(target_os = "linux"))]
     assert!(db.is_trial_expired(), "Trial must remain expired after failed activation");
 
-    let res_bad_prefix = db.activate_license("XYZ-COMM-RZP8-COMM-1111-2222", None);
+    let res_bad_prefix = db.activate_license("XYZ-COMM-RZP8-COMM-1111-2222", None, None);
     assert!(res_bad_prefix.is_err(), "Foreign prefix must be rejected");
 
-    let res_empty = db.activate_license("", None);
+    let res_empty = db.activate_license("", None, None);
     assert!(res_empty.is_err(), "Empty license string must be rejected");
 
-    let res_garbage = db.activate_license("CORRUPTED-DATA-NOT-A-KEY", None);
+    let res_garbage = db.activate_license("CORRUPTED-DATA-NOT-A-KEY", None, None);
     assert!(res_garbage.is_err(), "Garbage string must be rejected");
 
-    // 5. Positive test: Activation with authentic Razorpay key unlocks billing
+    // 5. Positive test: Activation with authentic Razorpay key + Ed25519 cert unlocks billing
+    let (machine_hash, _) = get_machine_fingerprint();
+    let valid_cert = sign_test_activation_cert(&razorpay_key, "licensed_merchant@kirana.store", &machine_hash);
     let activated = db
-        .activate_license(&razorpay_key, Some("licensed_merchant@kirana.store".to_string()))
-        .expect("Activation with authentic key must succeed");
+        .activate_license(
+            &razorpay_key,
+            Some("licensed_merchant@kirana.store".to_string()),
+            Some(valid_cert),
+        )
+        .expect("Activation with authentic key + cert must succeed");
 
     assert!(activated.is_licensed, "Workstation must now be licensed");
     assert!(!activated.is_trial, "Trial mode terminated");

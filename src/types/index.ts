@@ -649,11 +649,15 @@ export interface LicenseStatus {
   customer_email?: string | null;
   activated_at?: string | null;
   platform: string;
+  machine_hash: string;
+  device_name: string;
+  device_bound: boolean;
 }
 
 export interface LicenseActivationPayload {
   license_key: string;
   customer_email?: string | null;
+  activation_cert?: string | null;
 }
 
 

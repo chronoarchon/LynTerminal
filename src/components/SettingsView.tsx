@@ -2181,9 +2181,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Full-featured. No license required on Linux.
               </p>
             ) : licenseStatus?.is_licensed ? (
-              <p className="text-[11px] text-[#6E6E73] font-mono">
-                Key: {licenseStatus.license_key || "LYN-COMM-XXXX-XXXX-XXXX-XXXX"}
-              </p>
+              <div className="space-y-0.5">
+                <p className="text-[11px] text-[#6E6E73] font-mono">
+                  Key: {licenseStatus.license_key || "LYN-COMM-XXXX-XXXX-XXXX-XXXX"}
+                </p>
+                {licenseStatus.customer_email && (
+                  <p className="text-[11px] text-[#6E6E73]">
+                    Bound to <span className="font-mono text-[#1D1D1F]">{licenseStatus.customer_email}</span> &bull; {licenseStatus.device_name || "Workstation"}
+                  </p>
+                )}
+              </div>
             ) : (
               <p className="text-[11px] text-[#6E6E73]">
                 Lifetime offline license. One-time payment.

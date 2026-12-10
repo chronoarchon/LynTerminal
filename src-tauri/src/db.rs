@@ -3,10 +3,275 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use sha2::{Digest, Sha256};
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 175;
+pub const CURRENT_SCHEMA_VERSION: i32 = 176;
+
+// Authoritative Ed25519 Public Key for WinterShogun WSACT2 Activation Certificates (32 bytes, non-secret).
+const LICENSE_CERT_PUBLIC_KEY: [u8; 32] = [
+    0x18, 0x15, 0x71, 0xcd, 0x0e, 0x9f, 0x2f, 0x4f,
+    0xb4, 0x08, 0x0a, 0xa8, 0x03, 0x00, 0xd6, 0xdd,
+    0xd6, 0xe4, 0x8b, 0xd3, 0x22, 0xb6, 0xb1, 0x2b,
+    0x27, 0x7a, 0xfe, 0x5a, 0xb5, 0xa1, 0xae, 0xcd,
+];
+
+#[cfg(debug_assertions)]
+const TEST_CERT_PUBLIC_KEY: [u8; 32] = [
+    0x21, 0x52, 0xf8, 0xd1, 0x9b, 0x79, 0x1d, 0x24,
+    0x45, 0x32, 0x42, 0xe1, 0x5f, 0x2e, 0xab, 0x6c,
+    0xb7, 0xcf, 0xfa, 0x7b, 0x6a, 0x5e, 0xd3, 0x00,
+    0x97, 0x96, 0x0e, 0x06, 0x98, 0x81, 0xdb, 0x12,
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivationCertPayload {
+    pub v: u32,
+    pub product: String,
+    pub key: String,
+    pub email: String,
+    pub machine_hash: String,
+    pub tier: String,
+    #[serde(default = "default_max_devices")]
+    pub max_devices: u32,
+    #[serde(default)]
+    pub issued_at: String,
+}
+
+fn default_max_devices() -> u32 {
+    1
+}
+
+fn decode_base64url(input: &str) -> std::result::Result<Vec<u8>, String> {
+    let trimmed = input.trim_end_matches('=');
+    if trimmed.len() % 4 == 1 {
+        return Err("Malformed base64url length.".to_string());
+    }
+    let val_of = |c: u8| -> std::result::Result<u8, String> {
+        match c {
+            b'A'..=b'Z' => Ok(c - b'A'),
+            b'a'..=b'z' => Ok(c - b'a' + 26),
+            b'0'..=b'9' => Ok(c - b'0' + 52),
+            b'-' | b'+' => Ok(62),
+            b'_' | b'/' => Ok(63),
+            _ => Err("Invalid base64url character.".to_string()),
+        }
+    };
+
+    let bytes = trimmed.as_bytes();
+    let mut out = Vec::with_capacity((bytes.len() * 3) / 4 + 2);
+    let mut i = 0;
+    while i < bytes.len() {
+        let rem = bytes.len() - i;
+        let v0 = val_of(bytes[i])?;
+        let v1 = val_of(bytes[i + 1])?;
+        out.push((v0 << 2) | (v1 >> 4));
+        if rem > 2 {
+            let v2 = val_of(bytes[i + 2])?;
+            out.push((v1 << 4) | (v2 >> 2));
+            if rem > 3 {
+                let v3 = val_of(bytes[i + 3])?;
+                out.push((v2 << 6) | v3);
+            }
+        }
+        i += 4;
+    }
+    Ok(out)
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_machine_guid() -> Option<String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    type Hkey = isize;
+    const HKEY_LOCAL_MACHINE: Hkey = 0x80000002u32 as isize;
+    const KEY_READ: u32 = 0x20019;
+    const KEY_WOW64_64KEY: u32 = 0x0100;
+    const RRF_RT_REG_SZ: u32 = 1;
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegOpenKeyExW(
+            hkey: Hkey,
+            lp_sub_key: *const u16,
+            ul_options: u32,
+            sam_desired: u32,
+            phk_result: *mut Hkey,
+        ) -> i32;
+        fn RegQueryValueExW(
+            hkey: Hkey,
+            lp_value_name: *const u16,
+            lp_reserved: *mut u32,
+            lp_type: *mut u32,
+            lp_data: *mut u8,
+            lpcb_data: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(hkey: Hkey) -> i32;
+    }
+
+    let to_wide = |s: &str| -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    };
+
+    let sub_w = to_wide("SOFTWARE\\Microsoft\\Cryptography");
+    let mut hkey: Hkey = 0;
+    let rc_open = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub_w.as_ptr(), 0, KEY_READ | KEY_WOW64_64KEY, &mut hkey) };
+    if rc_open != 0 {
+        return None;
+    }
+
+    let val_w = to_wide("MachineGuid");
+    let mut ty: u32 = 0;
+    let mut size: u32 = 0;
+    let rc1 = unsafe {
+        RegQueryValueExW(hkey, val_w.as_ptr(), std::ptr::null_mut(), &mut ty, std::ptr::null_mut(), &mut size)
+    };
+    if rc1 != 0 || ty != RRF_RT_REG_SZ || size < 2 {
+        unsafe { RegCloseKey(hkey) };
+        return None;
+    }
+
+    let mut buf = vec![0u16; (size as usize + 1) / 2];
+    let mut actual = (buf.len() * 2) as u32;
+    let rc2 = unsafe {
+        RegQueryValueExW(
+            hkey,
+            val_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            buf.as_mut_ptr() as *mut u8,
+            &mut actual,
+        )
+    };
+    unsafe { RegCloseKey(hkey) };
+    if rc2 != 0 {
+        return None;
+    }
+
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let guid = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+    if guid.is_empty() { None } else { Some(guid) }
+}
+
+pub fn get_machine_fingerprint() -> (String, String) {
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+
+    let raw_name = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "Workstation".to_string());
+    let device_name: String = raw_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == ' ')
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(48)
+        .collect();
+    let clean_name = if device_name.is_empty() { "Workstation".to_string() } else { device_name };
+
+    #[cfg(target_os = "windows")]
+    let raw_id = read_windows_machine_guid().unwrap_or_else(|| {
+        let comp = std::env::var("COMPUTERNAME").unwrap_or_default();
+        let proc_id = std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default();
+        let home = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        format!("fallback:{}:{}:{}", comp, proc_id, home)
+    });
+
+    #[cfg(not(target_os = "windows"))]
+    let raw_id = fs::read_to_string("/etc/machine-id")
+        .or_else(|_| fs::read_to_string("/var/lib/dbus/machine-id"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|_| format!("unix-fallback:{}:{}", clean_name, arch));
+
+    let material = format!("WS-MACHINE-V2:{}:{}:{}", os, raw_id, arch);
+    let mut hasher = Sha256::new();
+    hasher.update(material.as_bytes());
+    let machine_hash = hex::encode(hasher.finalize()).to_lowercase();
+    (machine_hash, clean_name)
+}
+
+fn normalize_license_key(raw: &str) -> String {
+    let cleaned = raw.trim().to_uppercase().replace(' ', "-");
+    if cleaned.starts_with("COMM-") {
+        format!("LYN-{}", cleaned)
+    } else {
+        cleaned
+    }
+}
+
+pub fn verify_activation_certificate(
+    cert_str: &str,
+    expected_key: &str,
+    expected_email: &str,
+    current_machine_hash: &str,
+) -> std::result::Result<ActivationCertPayload, String> {
+    let trimmed = cert_str.trim();
+    let parts: Vec<&str> = trimmed.split('.').collect();
+    if parts.len() != 3 {
+        return Err("Invalid workstation activation certificate format.".to_string());
+    }
+
+    let prefix = parts[0];
+    let payload_b64 = parts[1];
+    let sig_b64 = parts[2];
+
+    let pub_key_bytes: [u8; 32] = if prefix == "WSACT2" {
+        LICENSE_CERT_PUBLIC_KEY
+    } else {
+        #[cfg(debug_assertions)]
+        if prefix == "WSACT2TEST" {
+            TEST_CERT_PUBLIC_KEY
+        } else {
+            return Err("Unrecognized activation certificate version.".to_string());
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            return Err("Unrecognized activation certificate version.".to_string());
+        }
+    };
+
+    let verifying_key = VerifyingKey::from_bytes(&pub_key_bytes)
+        .map_err(|_| "Invalid embedded verification key.".to_string())?;
+    let sig_vec = decode_base64url(sig_b64)?;
+    let sig_arr: [u8; 64] = sig_vec
+        .try_into()
+        .map_err(|_| "Malformed activation signature length.".to_string())?;
+    let signature = Signature::from_bytes(&sig_arr);
+
+    let signed_msg = format!("{}.{}", prefix, payload_b64);
+    verifying_key
+        .verify_strict(signed_msg.as_bytes(), &signature)
+        .map_err(|_| "Activation certificate signature failed cryptographic verification.".to_string())?;
+
+    let payload_bytes = decode_base64url(payload_b64)?;
+    let payload: ActivationCertPayload = serde_json::from_slice(&payload_bytes)
+        .map_err(|_| "Corrupt activation certificate payload.".to_string())?;
+
+    if payload.v != 2 || payload.product.to_lowercase() != "lynterminal" {
+        return Err("Activation certificate is not valid for LynTerminal.".to_string());
+    }
+
+    let cert_key = normalize_license_key(&payload.key);
+    let target_key = normalize_license_key(expected_key);
+    if cert_key != target_key {
+        return Err("Activation certificate does not match this license key.".to_string());
+    }
+
+    if !expected_email.trim().is_empty() && !payload.email.trim().eq_ignore_ascii_case(expected_email.trim()) {
+        return Err("Activation certificate does not belong to this account email.".to_string());
+    }
+
+    if !payload.machine_hash.eq_ignore_ascii_case(current_machine_hash) {
+        return Err("This license certificate is bound to a different workstation hardware ID.".to_string());
+    }
+
+    Ok(payload)
+}
 
 pub fn verify_offline_license_key(key: &str) -> std::result::Result<(String, String), String> {
     let cleaned = key.trim().to_uppercase().replace(' ', "-");
@@ -1231,6 +1496,8 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "settings", "paper_width", "TEXT NOT NULL DEFAULT '80mm'")?;
         Self::add_column_if_missing(conn, "settings", "auto_cut", "INTEGER NOT NULL DEFAULT 1")?;
         Self::add_column_if_missing(conn, "settings", "open_cash_drawer", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "app_license", "machine_hash", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "app_license", "activation_cert", "TEXT NOT NULL DEFAULT ''")?;
 
         // Idempotent v1.7.0 data & status reconciliation
         conn.execute_batch(
@@ -1643,7 +1910,7 @@ impl DatabaseManager {
     pub fn get_license_status(&self) -> std::result::Result<LicenseStatus, String> {
         let conn = self.lock_conn().map_err(|e| e.to_string())?;
         let row = conn.query_row(
-            "SELECT first_run_date, last_run_date, is_licensed, license_key, license_tier, customer_email, activated_at, trial_days_limit
+            "SELECT first_run_date, last_run_date, is_licensed, license_key, license_tier, customer_email, activated_at, trial_days_limit, machine_hash, activation_cert
              FROM app_license WHERE id = 1",
             [],
             |r| {
@@ -1656,13 +1923,16 @@ impl DatabaseManager {
                     r.get::<_, String>(5)?,
                     r.get::<_, String>(6)?,
                     r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8).unwrap_or_default(),
+                    r.get::<_, String>(9).unwrap_or_default(),
                 ))
             },
         ).map_err(|e| e.to_string())?;
 
         #[allow(unused_variables)]
-        let (first_run_str, last_run_str, is_lic_num, key_str, tier_str, email_str, act_at_str, trial_limit) = row;
+        let (first_run_str, last_run_str, is_lic_num, key_str, tier_str, email_str, act_at_str, trial_limit, stored_machine_hash, cert_str) = row;
         
+        let (current_machine_hash, device_name) = get_machine_fingerprint();
         let now = chrono::Utc::now();
         let parse_dt = |s: &str| -> Option<chrono::DateTime<chrono::Utc>> {
             chrono::DateTime::parse_from_rfc3339(s)
@@ -1688,8 +1958,11 @@ impl DatabaseManager {
             );
         }
 
-        let is_licensed = if is_lic_num == 1 && !key_str.is_empty() {
+        #[allow(unused_variables)]
+        let is_licensed = if is_lic_num == 1 && !key_str.is_empty() && !cert_str.is_empty() {
             verify_offline_license_key(&key_str).is_ok()
+                && verify_activation_certificate(&cert_str, &key_str, &email_str, &current_machine_hash).is_ok()
+                && (stored_machine_hash.is_empty() || stored_machine_hash.eq_ignore_ascii_case(&current_machine_hash))
         } else {
             false
         };
@@ -1740,6 +2013,9 @@ impl DatabaseManager {
                 customer_email: None,
                 activated_at: None,
                 platform: "linux".to_string(),
+                machine_hash: current_machine_hash,
+                device_name,
+                device_bound: false,
             });
         }
 
@@ -1757,18 +2033,46 @@ impl DatabaseManager {
             customer_email: if !email_str.is_empty() { Some(email_str) } else { None },
             activated_at: if !act_at_str.is_empty() { Some(act_at_str) } else { None },
             platform,
+            machine_hash: current_machine_hash,
+            device_name,
+            device_bound: is_licensed,
         })
     }
 
-    pub fn activate_license(&self, key: &str, email: Option<String>) -> std::result::Result<LicenseStatus, String> {
-        let (tier, valid_key) = verify_offline_license_key(key)?;
+    pub fn activate_license(
+        &self,
+        key: &str,
+        email: Option<String>,
+        activation_cert: Option<String>,
+    ) -> std::result::Result<LicenseStatus, String> {
+        let (_fallback_tier, valid_key) = verify_offline_license_key(key)?;
+        let customer_email = email.unwrap_or_default().trim().to_lowercase();
+        if customer_email.is_empty() || !customer_email.contains('@') {
+            return Err("Buyer account email is required to bind this license key.".to_string());
+        }
+
+        let cert = activation_cert.unwrap_or_default().trim().to_string();
+        if cert.is_empty() {
+            return Err("Signed workstation certificate is missing. Online account activation is required on first setup.".to_string());
+        }
+
+        let (current_machine_hash, _device_name) = get_machine_fingerprint();
+        let cert_payload = verify_activation_certificate(&cert, &valid_key, &customer_email, &current_machine_hash)?;
         let now_str = chrono::Utc::now().to_rfc3339();
-        let customer_email = email.unwrap_or_default();
+        let bound_tier = if cert_payload.tier.trim().is_empty() {
+            _fallback_tier
+        } else {
+            cert_payload.tier
+        };
+
+        let mut tamper_hasher = Sha256::new();
+        tamper_hasher.update(format!("{}:{}:{}", valid_key, current_machine_hash, cert).as_bytes());
+        let anti_tamper_hash = hex::encode(tamper_hasher.finalize());
 
         let conn = self.lock_conn().map_err(|e| e.to_string())?;
         conn.execute(
-            "UPDATE app_license SET is_licensed = 1, license_key = ?1, license_tier = ?2, customer_email = ?3, activated_at = ?4 WHERE id = 1",
-            params![valid_key, tier, customer_email, now_str],
+            "UPDATE app_license SET is_licensed = 1, license_key = ?1, license_tier = ?2, customer_email = ?3, activated_at = ?4, machine_hash = ?5, activation_cert = ?6, anti_tamper_hash = ?7 WHERE id = 1",
+            params![valid_key, bound_tier, customer_email, now_str, current_machine_hash, cert, anti_tamper_hash],
         ).map_err(|e| format!("Failed to record license in local database: {}", e))?;
 
         let _ = conn.execute(
@@ -1777,7 +2081,7 @@ impl DatabaseManager {
                 "LICENSE_ACTIVATED",
                 "LICENSE",
                 "1",
-                format!("Commercial license activated offline: {}", valid_key),
+                format!("Hardware-bound commercial license activated ({}) for {}", valid_key, customer_email),
                 now_str
             ],
         );
@@ -1897,5 +2201,34 @@ mod db_unit_tests {
             .expect("read user_version");
         assert_eq!(uv, CURRENT_SCHEMA_VERSION);
         DatabaseManager::verify_sqlite_quick_check(&conn).expect("quick_check ok");
+    }
+
+    #[test]
+    fn test_phase2_machine_fingerprint_and_db_swap_protection() {
+        let (h1, dev1) = get_machine_fingerprint();
+        let (h2, _) = get_machine_fingerprint();
+        assert_eq!(h1.len(), 64);
+        assert!(h1.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+        assert_eq!(h1, h2);
+        assert!(!dev1.is_empty());
+
+        // Malformed / uncertified certificates rejected cleanly
+        assert!(verify_activation_certificate("INVALID", "LYN-COMM-1111-2222-3333-4444", "a@b.c", &h1).is_err());
+        assert!(verify_activation_certificate("WSACT2.e30.AAAA", "LYN-COMM-1111-2222-3333-4444", "a@b.c", &h1).is_err());
+
+        // Simulate DB copied from another PC (is_licensed=1 in SQLite but missing/foreign cert)
+        #[cfg(not(target_os = "linux"))]
+        {
+            let db = DatabaseManager::in_memory().expect("in-memory init");
+            let key = generate_offline_license_key("SWAP", "TEST");
+            let conn = db.lock_conn().expect("lock_conn");
+            conn.execute(
+                "UPDATE app_license SET is_licensed = 1, license_key = ?1, customer_email = 'a@b.com', machine_hash = ?2, activation_cert = 'WSACT2.e30.bad' WHERE id = 1",
+                params![key, "f".repeat(64)],
+            ).expect("inject copied db row");
+            drop(conn);
+            let status = db.get_license_status().expect("status");
+            assert!(!status.is_licensed, "Copied/forged SQLite license row must not unlock workstation");
+        }
     }
 }

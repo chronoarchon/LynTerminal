@@ -388,11 +388,13 @@ function cmdVerifyBinary(binArg: string): number {
   if (buf.length < 1024) {
     throw new Error(`Binary looks unexpectedly small (${buf.length} bytes): ${binPath}`);
   }
-  const forbidden = "generate_offline_license_key";
-  if (buf.includes(Buffer.from(forbidden, "utf8"))) {
-    throw new Error(`Forbidden keygen symbol/string '${forbidden}' found in release binary: ${binPath}`);
+  const forbiddenStrings = ["generate_offline_license_key", "WSACT2TEST"];
+  for (const forbidden of forbiddenStrings) {
+    if (buf.includes(Buffer.from(forbidden, "utf8"))) {
+      throw new Error(`Forbidden test/keygen symbol '${forbidden}' found in release binary: ${binPath}`);
+    }
   }
-  console.log(`[PASS] Release binary verified clean (no '${forbidden}' present): ${binPath}`);
+  console.log(`[PASS] Release binary verified clean (no keygen/test-cert symbols present): ${binPath}`);
   return 0;
 }
 
