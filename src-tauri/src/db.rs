@@ -190,9 +190,10 @@ pub fn get_machine_fingerprint() -> (String, String) {
     #[cfg(not(target_os = "windows"))]
     let raw_id = fs::read_to_string("/etc/machine-id")
         .or_else(|_| fs::read_to_string("/var/lib/dbus/machine-id"))
+        .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|_| format!("unix-fallback:{}:{}", clean_name, arch));
+        .unwrap_or_else(|| format!("unix-fallback:{}:{}", clean_name, arch));
 
     let material = format!("WS-MACHINE-V2:{}:{}:{}", os, raw_id, arch);
     let mut hasher = Sha256::new();

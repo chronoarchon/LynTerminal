@@ -483,7 +483,7 @@ fn test_global_multicurrency_and_inr_full_gst_defaults() {
 
 #[test]
 fn test_phase2_legacy_v175_db_upgrade_email_mismatch_and_tamper_lock() {
-    use rusqlite::{params, Connection};
+    use rusqlite::Connection;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -570,6 +570,7 @@ fn test_phase2_legacy_v175_db_upgrade_email_mismatch_and_tamper_lock() {
     // Simulate cloning/copying DB onto another computer (different machine_hash cert) -> auto-locks on non-Linux
     #[cfg(not(target_os = "linux"))]
     {
+        use rusqlite::params;
         let other_cert = sign_test_activation_cert(&real_key, "real@shop.in", &"c".repeat(64));
         let conn = db.lock_conn().expect("lock");
         conn.execute(
