@@ -1,8 +1,8 @@
 # Maintainer: chronoarchon <chronoarchon@users.noreply.github.com>
 pkgname=lynterminal
-pkgver=1.7.5
+pkgver=1.7.6
 pkgrel=1
-pkgdesc="LynTerminal v1.7.5 — Global Offline-First Business Management OS & Multi-Currency POS (with Full India GST Suite)"
+pkgdesc="LynTerminal v1.7.6 — Global Offline-First Business Management OS & Multi-Currency POS (with Full India GST Suite)"
 arch=('x86_64')
 url="https://github.com/chronoarchon/LynTerminal"
 license=('Proprietary')

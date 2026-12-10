@@ -480,3 +480,108 @@ fn test_global_multicurrency_and_inr_full_gst_defaults() {
         .unwrap();
     assert_eq!(gst_enabled_eur, 0);
 }
+
+#[test]
+fn test_phase2_legacy_v175_db_upgrade_email_mismatch_and_tamper_lock() {
+    use rusqlite::{params, Connection};
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("lyn_p2_upg_{}", unique));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let db_path: PathBuf = dir.join("lynterminal_v175.db");
+
+    // 1. Seed a legacy v1.7.5 DB (missing machine_hash & activation_cert on app_license)
+    {
+        let conn = Connection::open(&db_path).expect("open legacy v175 db");
+        conn.execute_batch(
+            "
+            CREATE TABLE settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                business_name TEXT NOT NULL, tagline TEXT NOT NULL, address TEXT NOT NULL,
+                phone TEXT NOT NULL, email TEXT NOT NULL, tax_id TEXT NOT NULL,
+                currency_symbol TEXT NOT NULL, currency_code TEXT NOT NULL, tax_name TEXT NOT NULL,
+                default_tax_rate REAL NOT NULL, invoice_prefix TEXT NOT NULL, enable_godowns INTEGER NOT NULL,
+                terms_and_conditions TEXT NOT NULL
+            );
+            INSERT INTO settings VALUES (1, 'Upgrade Shop', 'POS', '', '', '', '', '$', 'USD', 'Tax', 5.0, 'INV-', 1, '');
+            CREATE TABLE app_license (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                first_run_date TEXT NOT NULL,
+                last_run_date TEXT NOT NULL,
+                is_licensed INTEGER NOT NULL DEFAULT 0,
+                license_key TEXT NOT NULL DEFAULT '',
+                license_tier TEXT NOT NULL DEFAULT '',
+                customer_email TEXT NOT NULL DEFAULT '',
+                activated_at TEXT NOT NULL DEFAULT '',
+                trial_days_limit INTEGER NOT NULL DEFAULT 7,
+                anti_tamper_hash TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO app_license VALUES (1, '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z', 0, '', '', '', '', 7, '');
+            PRAGMA user_version = 175;
+            "
+        )
+        .expect("seed v175 schema");
+    }
+
+    // 2. Open with Phase 2 DatabaseManager -> auto-migrates safely to v176 with new columns
+    let db = DatabaseManager::open_path(db_path.clone()).expect("upgrade v175 -> v176");
+    let (machine_hash, _) = get_machine_fingerprint();
+    let key = "LYN-COMM-UPGR-2026-ED11-1111".to_string(); // deliberate invalid checksum test first
+
+    // Invalid checksum key fails even with cert shape
+    assert!(db.activate_license(&key, Some("a@b.com".into()), Some("WSACT2TEST.e30.bad".into())).is_err());
+
+    // Authentic key + authentic cert for real@shop.in
+    let real_key = "LYN-COMM-RZP8-COMM-9AB9-1C6E".to_string();
+    let cert_for_real = sign_test_activation_cert(&real_key, "real@shop.in", &machine_hash);
+
+    // Email mismatch attack must fail
+    assert!(
+        db.activate_license(&real_key, Some("attacker@evil.com".into()), Some(cert_for_real.clone())).is_err(),
+        "Email mismatch must be rejected"
+    );
+
+    // Tampering trailing padding bits (non-canonical base64url) OR interior signature byte must fail
+    let mut bad_tail_cert = cert_for_real.clone();
+    let tail = bad_tail_cert.pop().unwrap_or('A');
+    bad_tail_cert.push(if tail == 'A' { 'B' } else { 'A' });
+    assert!(
+        db.activate_license(&real_key, Some("real@shop.in".into()), Some(bad_tail_cert)).is_err(),
+        "Non-canonical base64url / tampered signature tail must fail"
+    );
+
+    let cert_parts: Vec<&str> = cert_for_real.split('.').collect();
+    let mut bad_sig_chars: Vec<char> = cert_parts[2].chars().collect();
+    bad_sig_chars[0] = if bad_sig_chars[0] == 'A' { 'B' } else { 'A' };
+    let bad_mid_cert = format!("{}.{}.{}", cert_parts[0], cert_parts[1], bad_sig_chars.into_iter().collect::<String>());
+    assert!(
+        db.activate_license(&real_key, Some("real@shop.in".into()), Some(bad_mid_cert)).is_err(),
+        "Tampered Ed25519 signature byte must fail"
+    );
+
+    // Legit activation succeeds & persists
+    let ok_status = db
+        .activate_license(&real_key, Some("real@shop.in".into()), Some(cert_for_real))
+        .expect("Legitimate activation must succeed after v175->v176 upgrade");
+    assert!(ok_status.is_licensed);
+
+    // Simulate cloning/copying DB onto another computer (different machine_hash cert) -> auto-locks on non-Linux
+    #[cfg(not(target_os = "linux"))]
+    {
+        let other_cert = sign_test_activation_cert(&real_key, "real@shop.in", &"c".repeat(64));
+        let conn = db.lock_conn().expect("lock");
+        conn.execute(
+            "UPDATE app_license SET activation_cert = ?1, machine_hash = ?2 WHERE id = 1",
+            params![other_cert, "c".repeat(64)],
+        )
+        .expect("swap machine_hash");
+        drop(conn);
+        let cloned_status = db.get_license_status().expect("status check");
+        assert!(!cloned_status.is_licensed, "Cloned DB from another PC must lock immediately");
+    }
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(&dir);
+}

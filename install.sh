@@ -6,7 +6,7 @@
 # =============================================================================
 set -e
 
-VERSION="1.7.5"
+VERSION="1.7.6"
 APP_VERSION="${VERSION}"
 PRIMARY_URL="https://lynterminal.wintershogun.tech/lynterminal"
 RELEASE_URL="https://github.com/chronoarchon/LynTerminal/releases/download/v${APP_VERSION}/lynterminal.gz"

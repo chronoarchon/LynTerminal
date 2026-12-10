@@ -17,7 +17,7 @@ Open PowerShell and run:
 irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 ```
 
-Or download [`lynterminal_1.7.5_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_x64-setup.exe), [`lynterminal_1.7.5_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_x64_en-US.msi), or double-click [`install.cmd`](install.cmd).
+Or download [`lynterminal_1.7.6_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_x64-setup.exe), [`lynterminal_1.7.6_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_x64_en-US.msi), or double-click [`install.cmd`](install.cmd).
 
 ---
 
@@ -39,16 +39,16 @@ curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
 
 ---
 
-### Distribution Packages (v1.7.5)
+### Distribution Packages (v1.7.6)
 
 | Platform / Distribution | Package | License & Trial | Install / Launch |
 | :--- | :--- | :--- | :--- |
-| **Windows 10/11 (x64 NSIS)** | [`lynterminal_1.7.5_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_x64-setup.exe) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Run setup or `install.ps1` |
-| **Windows 10/11 (x64 MSI)** | [`lynterminal_1.7.5_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_x64_en-US.msi) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Double-click `.msi` installer |
-| **Ubuntu / Debian / Linux Mint** | [`lynterminal_1.7.5_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal_1.7.5_amd64.deb) | Free Community Forever | `sudo apt install ./lynterminal_1.7.5_amd64.deb` |
-| **Fedora / RHEL / openSUSE** | [`lynterminal-1.7.5-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal-1.7.5-1.x86_64.rpm) | Free Community Forever | `sudo dnf install ./lynterminal-1.7.5-1.x86_64.rpm` |
-| **Universal Linux Binary** | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/lynterminal.gz) | Free Community Forever | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
-| **Checksums** | [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.5/SHA256SUMS.txt) | Verification Manifest | `sha256sum -c SHA256SUMS.txt` |
+| **Windows 10/11 (x64 NSIS)** | [`lynterminal_1.7.6_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_x64-setup.exe) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Run setup or `install.ps1` |
+| **Windows 10/11 (x64 MSI)** | [`lynterminal_1.7.6_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_x64_en-US.msi) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Double-click `.msi` installer |
+| **Ubuntu / Debian / Linux Mint** | [`lynterminal_1.7.6_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_amd64.deb) | Free Community Forever | `sudo apt install ./lynterminal_1.7.6_amd64.deb` |
+| **Fedora / RHEL / openSUSE** | [`lynterminal-1.7.6-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal-1.7.6-1.x86_64.rpm) | Free Community Forever | `sudo dnf install ./lynterminal-1.7.6-1.x86_64.rpm` |
+| **Universal Linux Binary** | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal.gz) | Free Community Forever | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
+| **Checksums** | [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/SHA256SUMS.txt) | Verification Manifest | `sha256sum -c SHA256SUMS.txt` |
 
 ---
 

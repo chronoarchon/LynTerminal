@@ -67,9 +67,15 @@ fn decode_base64url(input: &str) -> std::result::Result<Vec<u8>, String> {
         let rem = bytes.len() - i;
         let v0 = val_of(bytes[i])?;
         let v1 = val_of(bytes[i + 1])?;
+        if rem == 2 && (v1 & 0x0f) != 0 {
+            return Err("Non-canonical base64url trailing bits.".to_string());
+        }
         out.push((v0 << 2) | (v1 >> 4));
         if rem > 2 {
             let v2 = val_of(bytes[i + 2])?;
+            if rem == 3 && (v2 & 0x03) != 0 {
+                return Err("Non-canonical base64url trailing bits.".to_string());
+            }
             out.push((v1 << 4) | (v2 >> 2));
             if rem > 3 {
                 let v3 = val_of(bytes[i + 3])?;

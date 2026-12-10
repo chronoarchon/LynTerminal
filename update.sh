@@ -80,7 +80,7 @@ echo -e "${BLUE}==>${RESET} ${BOLD}Step 2: Checking latest release from GitHub (
 LATEST_TAG=$( (curl -fsSL --max-time 10 -H "User-Agent: LynTerminal-Updater" "https://api.github.com/repos/${REPO}/releases/latest" || true) | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || true)
 
 if [ -z "$LATEST_TAG" ]; then
-    LATEST_TAG="v1.7.5"
+    LATEST_TAG="v1.7.6"
 fi
 echo -e "${GREEN}==>${RESET} Target release: ${BOLD}${LATEST_TAG}${RESET}"
 
