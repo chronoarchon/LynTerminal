@@ -17,5 +17,7 @@ The source code is published for transparency, auditing, and personal use. You m
 4. Contributions:
 LynTerminal is an independently developed and maintained project. External pull requests, merge requests, and third-party code contributions are not accepted.
 
-5. Disclaimer:
-This software is provided "as is", without warranty of any kind, express or implied.
+5. Disclaimer & User Responsibility:
+THIS SOFTWARE IS PROVIDED STRICTLY "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. WINTERSHOGUN TECH AND ITS MAINTAINER (chronoarchon) SHALL NOT BE LIABLE FOR SOFTWARE BUGS, SQLITE DATA LOSS, HARDWARE/PRINTER FAILURES, BUSINESS LOSSES, OR STATUTORY/GST TAX PENALTIES. TOTAL AGGREGATE LIABILITY IS STRICTLY CAPPED AT THE COMMERCIAL LICENSE FEE ACTUALLY PAID. USERS BEAR 100% SOLE RESPONSIBILITY FOR OFF-DEVICE DATABASE BACKUPS AND STATUTORY COMPLIANCE.
+
+See src-tauri/nsis/EULA.txt and https://wintershogun.tech/legal/eula for full terms.

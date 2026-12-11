@@ -1,8 +1,11 @@
 # LynTerminal
 
-LynTerminal is an offline desktop business OS and point-of-sale (POS) terminal built for shops, retail counters, and wholesale businesses. It combines fast counter billing, inventory management, customer credit ledgers, and Indian GST tax invoicing in a single local application.
+**LynTerminal** is an offline-first desktop business OS and point-of-sale (POS) terminal built for shops, retail counters, showrooms, and wholesale businesses. It combines fast counter billing, inventory & godown management, customer credit ledgers, and Indian GST tax invoicing in a single local application.
 
-All data is stored locally in an embedded SQLite database on your computer. It requires no cloud connection, no recurring subscriptions, and sends zero telemetry.
+- **Windows Edition (`v1.7.7` — India Only):** Operates strictly in **INR (`₹`)** with the full **India GST Suite** (CGST/SGST/IGST, HSN/SAC, Rule 46 invoices, GSTR-1 & GSTR-3B). Includes a 7-day evaluation trial followed by a single-PC perpetual commercial license (`₹1,999 INR` Non-GST receipt) bound via offline Ed25519 certificate.
+- **Linux Community Edition (`v1.7.6` — Free Forever):** 100% free and unrestricted with full global multi-currency support (`INR`, `USD`, `EUR`, `GBP`, `JPY`, etc.) and regional tax defaults.
+
+All business data stays locally in an embedded SQLite (WAL) database on your computer — zero cloud dependency, zero subscriptions, and zero telemetry.
 
 Built with **Tauri v2**, **Rust**, **React 19**, and **SQLite (WAL mode)**.
 
@@ -17,7 +20,7 @@ Open PowerShell and run:
 irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 ```
 
-Or download [`lynterminal_1.7.6_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_x64-setup.exe), [`lynterminal_1.7.6_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_x64_en-US.msi), or double-click [`install.cmd`](install.cmd).
+Or download [`lynterminal_1.7.7_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.7/lynterminal_1.7.7_x64-setup.exe), [`lynterminal_1.7.7_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.7/lynterminal_1.7.7_x64_en-US.msi), or double-click [`install.cmd`](install.cmd).
 
 ---
 
@@ -39,16 +42,17 @@ curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
 
 ---
 
-### Distribution Packages (v1.7.6)
+### Distribution Packages
 
-| Platform / Distribution | Package | License & Trial | Install / Launch |
+| Platform / Distribution | Package | Edition & License | Install / Launch |
 | :--- | :--- | :--- | :--- |
-| **Windows 10/11 (x64 NSIS)** | [`lynterminal_1.7.6_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_x64-setup.exe) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Run setup or `install.ps1` |
-| **Windows 10/11 (x64 MSI)** | [`lynterminal_1.7.6_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_x64_en-US.msi) | 7-Day Trial &bull; ₹1,999 / $49 Lifetime | Double-click `.msi` installer |
-| **Ubuntu / Debian / Linux Mint** | [`lynterminal_1.7.6_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_amd64.deb) | Free Community Forever | `sudo apt install ./lynterminal_1.7.6_amd64.deb` |
-| **Fedora / RHEL / openSUSE** | [`lynterminal-1.7.6-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal-1.7.6-1.x86_64.rpm) | Free Community Forever | `sudo dnf install ./lynterminal-1.7.6-1.x86_64.rpm` |
-| **Universal Linux Binary** | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal.gz) | Free Community Forever | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
-| **Checksums** | [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/SHA256SUMS.txt) | Verification Manifest | `sha256sum -c SHA256SUMS.txt` |
+| **Windows 10/11 (x64 NSIS — `v1.7.7`)** | [`lynterminal_1.7.7_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.7/lynterminal_1.7.7_x64-setup.exe) | India INR/GST &bull; 7-Day Trial &bull; ₹1,999 INR Lifetime | Run setup or `install.ps1` |
+| **Windows 10/11 (x64 MSI — `v1.7.7`)** | [`lynterminal_1.7.7_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.7/lynterminal_1.7.7_x64_en-US.msi) | India INR/GST &bull; 7-Day Trial &bull; ₹1,999 INR Lifetime | Double-click `.msi` installer |
+| **Windows Checksums (`v1.7.7`)** | [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.7/SHA256SUMS.txt) | Verification Manifest | `certutil -hashfile ... SHA256` |
+| **Ubuntu / Debian / Linux Mint (`v1.7.6`)** | [`lynterminal_1.7.6_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_amd64.deb) | Free Community Forever (Multi-Currency) | `sudo apt install ./lynterminal_1.7.6_amd64.deb` |
+| **Fedora / RHEL / openSUSE (`v1.7.6`)** | [`lynterminal-1.7.6-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal-1.7.6-1.x86_64.rpm) | Free Community Forever (Multi-Currency) | `sudo dnf install ./lynterminal-1.7.6-1.x86_64.rpm` |
+| **Universal Linux Binary (`v1.7.6`)** | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal.gz) | Free Community Forever (Multi-Currency) | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
+| **Linux Checksums (`v1.7.6`)** | [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/SHA256SUMS.txt) | Verification Manifest | `sha256sum -c SHA256SUMS.txt` |
 
 ---
 
@@ -170,12 +174,12 @@ Database files are stored locally at:
 
 ---
 
-## License
+## License & Legal Disclaimer
 
-LynTerminal is licensed under the **LynTerminal Software License**:
-- **Linux**: Free Community Edition for personal, retail, and commercial business operations.
-- **Windows & macOS**: Include a full 7-day evaluation trial, followed by a single perpetual commercial license (`₹1,999 INR` / `$49 USD`) from [wintershogun.tech/pricing](https://wintershogun.tech/pricing).
-- **Commercial Use & Redistribution**: You may not resell, sublicense, or distribute modified copies for commercial gain.
-- **Contributions**: LynTerminal is maintained exclusively by `@chronoarchon`. External pull requests are not accepted.
+LynTerminal is published by **WinterShogun Tech** (MSME Udyam Reg: `UDYAM-KR-12-0076758`, Maintainer: `@chronoarchon`) under the **LynTerminal Software License** & NSIS [EULA](src-tauri/nsis/EULA.txt):
+- **Linux (`v1.7.6`):** Free Community Edition for personal, retail, and commercial operations with multi-currency support.
+- **Windows (`v1.7.7` — India Only):** Includes a 7-day evaluation trial, followed by a single-PC perpetual commercial license (`₹1,999 INR`, Non-GST commercial receipt) from [wintershogun.tech/pricing](https://wintershogun.tech/pricing), locked strictly to INR (`₹`) and India GST ledgers.
+- **"AS IS" & Limitation of Liability:** The software is provided strictly **"AS IS" and "AS AVAILABLE"** without warranties of any kind. WinterShogun Tech is not liable for software bugs, local SQLite corruption/data loss, hardware/printer failures, business losses, or statutory/GST penalties. Users bear **100% sole responsibility** for off-device database backups and CA/tax verification prior to filing statutory returns.
+- **Commercial Use & Redistribution:** You may not resell, sublicense, or distribute modified copies for commercial gain. External pull requests are not accepted.
 
-See the [LICENSE](LICENSE) file for complete details.
+See [LICENSE](LICENSE) and [src-tauri/nsis/EULA.txt](src-tauri/nsis/EULA.txt) for complete terms.
