@@ -76,13 +76,31 @@ pub fn get_settings(state: State<'_, Mutex<AppState>>) -> Result<Settings, Strin
     get_settings_internal(&conn)
 }
 
-#[tauri::command]
-pub fn save_settings(
-    settings: Settings,
-    state: State<'_, Mutex<AppState>>,
+/// Enforce India-only INR & GST rules on Windows while keeping Linux free/multi-currency.
+pub fn normalize_settings_for_platform(settings: &mut Settings) {
+    #[cfg(target_os = "windows")]
+    {
+        settings.currency_symbol = "₹".into();
+        settings.currency_code = "INR".into();
+        if settings.tax_preset.trim() != "NO_TAX" {
+            settings.tax_preset = "INDIA_GST".into();
+        }
+        let upper_tax = settings.tax_name.trim().to_uppercase();
+        if upper_tax.is_empty()
+            || matches!(upper_tax.as_str(), "SALES TAX" | "VAT" | "CONSUMPTION TAX" | "GST / HST")
+        {
+            settings.tax_name = "GST".into();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = settings;
+}
+
+pub fn save_settings_internal(
+    conn: &rusqlite::Connection,
+    mut settings: Settings,
 ) -> Result<Settings, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    normalize_settings_for_platform(&mut settings);
 
     let old_business_name: String = conn
         .query_row("SELECT COALESCE(business_name, '') FROM settings WHERE id = 1", [], |r| r.get(0))
@@ -180,6 +198,11 @@ pub fn save_settings(
         ).ok();
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        conn.execute("UPDATE gst_settings SET is_enabled = 1 WHERE id = 1", []).ok();
+    }
+
     // Sync primary bank balance only when a single bank account exists (avoid clobbering multi-bank balances)
     let (_, cash_in_bank) = calculate_liquidity_internal(&conn).unwrap_or((0.0, 0.0));
     let bank_count: i64 = conn
@@ -212,6 +235,16 @@ pub fn save_settings(
     let _ = create_database_backup_internal(&conn);
 
     get_settings_internal(&conn)
+}
+
+#[tauri::command]
+pub fn save_settings(
+    settings: Settings,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Settings, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    save_settings_internal(&conn, settings)
 }
 
 // ----------------------------------------------------------------------------
@@ -8557,6 +8590,11 @@ pub fn switch_currency_and_reset_data_internal(
     conn: &mut Connection,
     payload: SwitchCurrencyPayload,
 ) -> Result<Settings, String> {
+    #[cfg(target_os = "windows")]
+    if !payload.new_currency_code.trim().eq_ignore_ascii_case("INR") {
+        return Err("LynTerminal Windows Edition operates exclusively in INR (₹) with India GST billing.".into());
+    }
+
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     // Clear all financial transactions to prevent mixed-currency corruption
@@ -8992,12 +9030,17 @@ pub fn complete_setup_internal(conn: &Connection, payload: SetupPayload) -> Resu
     )
     .map_err(|e| format!("Failed to update auth table: {}", e))?;
 
-    // Update settings if business name provided
+    // Update settings with business name and platform currency rules
     let b_name = payload.business_name.trim();
     if !b_name.is_empty() {
         let tagline = payload.tagline.unwrap_or_else(|| "Retail, Wholesale & Cafe Management".into());
-        let currency_symbol = payload.currency_symbol.unwrap_or_else(|| "$".into());
-        let currency_code = payload.currency_code.unwrap_or_else(|| "USD".into());
+        #[cfg(target_os = "windows")]
+        let (currency_symbol, currency_code) = ("₹".to_string(), "INR".to_string());
+        #[cfg(not(target_os = "windows"))]
+        let (currency_symbol, currency_code) = (
+            payload.currency_symbol.unwrap_or_else(|| "$".into()),
+            payload.currency_code.unwrap_or_else(|| "USD".into()),
+        );
         let (tax_preset, tax_name, default_tax_rate, tax_mode) =
             default_tax_profile_for_currency(&currency_code);
         let is_inr = currency_code.trim().eq_ignore_ascii_case("INR");

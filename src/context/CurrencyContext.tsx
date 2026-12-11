@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useMemo } from "react";
+import { isWindowsEdition } from "../utils/platform";
 
 const ZERO_DECIMAL_CURRENCIES = new Set([
   "JPY", "KRW", "VND", "IDR", "CLP", "ISK", "PYG", "UGX", "RWF",
@@ -52,10 +53,13 @@ interface CurrencyContextType {
   formatAmount: (amount: number | null | undefined, decimals?: number) => string;
 }
 
+const FALLBACK_SYMBOL = isWindowsEdition() ? "₹" : "$";
+const FALLBACK_CODE = isWindowsEdition() ? "INR" : "USD";
+
 const CurrencyContext = createContext<CurrencyContextType>({
-  currencySymbol: "$",
-  currencyCode: "USD",
-  formatCurrency: (amount, decimals) => formatCurrency(amount, "$", decimals),
+  currencySymbol: FALLBACK_SYMBOL,
+  currencyCode: FALLBACK_CODE,
+  formatCurrency: (amount, decimals) => formatCurrency(amount, FALLBACK_SYMBOL, decimals),
   formatAmount: (amount, decimals) => formatAmount(amount, decimals),
 });
 
@@ -66,13 +70,13 @@ interface CurrencyProviderProps {
 }
 
 export const CurrencyProvider: React.FC<CurrencyProviderProps> = ({
-  symbol = "$",
-  code = "USD",
+  symbol = FALLBACK_SYMBOL,
+  code = FALLBACK_CODE,
   children,
 }) => {
   const value = useMemo<CurrencyContextType>(() => {
-    const activeSymbol = symbol || "$";
-    const activeCode = code || "USD";
+    const activeSymbol = symbol || FALLBACK_SYMBOL;
+    const activeCode = code || FALLBACK_CODE;
     const defaultDecimals = getDefaultCurrencyDecimals(activeCode);
     return {
       currencySymbol: activeSymbol,

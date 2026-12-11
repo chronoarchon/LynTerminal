@@ -675,4 +675,62 @@ mod v170_unit_tests {
             "GSTR-1 doc_summary must include Credit Note"
         );
     }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_windows_edition_enforces_inr_and_india_gst_only() {
+        let db = DatabaseManager::in_memory().expect("in_memory db");
+        let mut conn = db.conn.lock().unwrap();
+
+        // 1. Fresh DB seed on Windows defaults strictly to INR / INDIA_GST
+        let initial = commands::get_settings_internal(&conn).unwrap();
+        assert_eq!(initial.currency_code, "INR");
+        assert_eq!(initial.currency_symbol, "₹");
+        assert_eq!(initial.tax_preset, "INDIA_GST");
+
+        // 2. Onboarding setup rejects foreign currency payload and forces INR
+        commands::complete_setup_internal(
+            &conn,
+            models::SetupPayload {
+                username: "admin".into(),
+                password: "".into(),
+                recovery_code: "".into(),
+                business_name: "Bharat Traders".into(),
+                tagline: Some("Retail Store".into()),
+                currency_symbol: Some("$".into()),
+                currency_code: Some("USD".into()),
+            },
+        )
+        .unwrap();
+
+        let after_setup = commands::get_settings_internal(&conn).unwrap();
+        assert_eq!(after_setup.currency_code, "INR");
+        assert_eq!(after_setup.currency_symbol, "₹");
+        assert_eq!(after_setup.tax_preset, "INDIA_GST");
+        let gst_cfg = gst::get_gst_settings_internal(&conn).unwrap();
+        assert!(gst_cfg.is_enabled, "India GST must remain enabled on Windows");
+
+        // 3. save_settings prevents saving foreign currency or US/EU tax presets on Windows
+        let mut spoofed = after_setup.clone();
+        spoofed.currency_code = "EUR".into();
+        spoofed.currency_symbol = "€".into();
+        spoofed.tax_preset = "EU_UK_VAT".into();
+        spoofed.tax_name = "VAT".into();
+        let saved = commands::save_settings_internal(&conn, spoofed).unwrap();
+        assert_eq!(saved.currency_code, "INR");
+        assert_eq!(saved.currency_symbol, "₹");
+        assert_eq!(saved.tax_preset, "INDIA_GST");
+        assert_eq!(saved.tax_name, "GST");
+
+        // 4. switch_currency_and_reset_data rejects non-INR currency on Windows
+        let switch_res = commands::switch_currency_and_reset_data_internal(
+            &mut conn,
+            models::SwitchCurrencyPayload {
+                new_currency_code: "USD".into(),
+                new_currency_symbol: "$".into(),
+                preserve_catalog: true,
+            },
+        );
+        assert!(switch_res.is_err());
+    }
 }

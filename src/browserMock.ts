@@ -475,7 +475,12 @@ export function initBrowserMock() {
       switch (cmd) {
         case "get_settings": {
           const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-          const isGst = urlParams?.get("tab")?.startsWith("gst") || urlParams?.get("currency") === "INR" || urlParams?.get("gst") === "1";
+          const isLinuxMock = urlParams?.get("platform") === "linux";
+          const isGst =
+            !isLinuxMock ||
+            urlParams?.get("tab")?.startsWith("gst") ||
+            urlParams?.get("currency") === "INR" ||
+            urlParams?.get("gst") === "1";
           if (isGst) {
             return {
               ...mockSettings,
@@ -483,6 +488,8 @@ export function initBrowserMock() {
               currency_symbol: "₹",
               tax_name: "GST",
               default_tax_rate: 18.0,
+              tax_mode: "INCLUSIVE",
+              tax_preset: "INDIA_GST",
               business_name: "LynTerminal India Flagship",
               address: "108 Brigade Road, Bengaluru, KA 560001",
               tax_id: "",
@@ -901,8 +908,29 @@ export function initBrowserMock() {
         }
         case "get_license_status": {
           const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+          const isLinuxMock = urlParams?.get("platform") === "linux";
           const isExpired = urlParams?.get("trial") === "expired" || urlParams?.get("expired") === "1";
           const isLicensed = urlParams?.get("licensed") === "1" || urlParams?.get("activated") === "1";
+
+          if (isLinuxMock) {
+            return {
+              is_licensed: true,
+              is_trial: false,
+              is_expired: false,
+              days_elapsed: 0,
+              days_remaining: 9999,
+              trial_days_limit: 9999,
+              first_run_date: new Date(Date.now() - 2 * 86400000).toISOString(),
+              license_key: "LINUX-FREE",
+              license_tier: "community",
+              customer_email: null,
+              activated_at: null,
+              platform: "linux",
+              machine_hash: "a".repeat(64),
+              device_name: "LINUX-WORKSTATION",
+              device_bound: false,
+            };
+          }
 
           if (isLicensed) {
             return {

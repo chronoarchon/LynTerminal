@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "lynterminal",
-  "version": "1.7.6",
+  "version": "1.7.7",
   "identifier": "com.lynterminal.app",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -31,11 +31,12 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi", "deb", "rpm"],
+    "licenseFile": "nsis/EULA.txt",
     "category": "Business",
     "copyright": "Copyright © 2026 WinterShogun Tech (chronoarchon)",
     "publisher": "WinterShogun Tech",
     "homepage": "https://lynterminal.wintershogun.tech",
-    "shortDescription": "Global Offline Business OS & Multi-Currency POS",
+    "shortDescription": "Offline Business OS & POS (Windows India GST / Global Linux)",
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",

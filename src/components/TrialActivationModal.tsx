@@ -411,14 +411,46 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
           )}
         </div>
 
-        {/* Footer info */}
-        <div className="mt-4 pt-3 border-t border-black/[0.06] flex items-center justify-between text-[11px] text-neutral-500">
-          <div className="flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Ed25519 Hardware-Bound Verification</span>
+        {/* Legal Notice & Footer info */}
+        <div className="mt-4 pt-3 border-t border-black/[0.06] space-y-2 text-[11px] text-neutral-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-500">
+            <span>
+              Provided strictly <strong className="text-black">&ldquo;AS IS&rdquo;</strong> without warranty. User bears 100% responsibility for local backups &amp; statutory/GST filings.
+            </span>
+            <div className="flex items-center gap-2 font-semibold text-[#0071E3]">
+              <button
+                type="button"
+                onClick={() => void openExternalUrl("https://wintershogun.tech/legal/eula")}
+                className="hover:underline cursor-pointer"
+              >
+                EULA
+              </button>
+              <span>&middot;</span>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl("https://wintershogun.tech/legal/terms")}
+                className="hover:underline cursor-pointer"
+              >
+                Terms
+              </button>
+              <span>&middot;</span>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl("https://wintershogun.tech/legal/privacy")}
+                className="hover:underline cursor-pointer"
+              >
+                Privacy
+              </button>
+            </div>
           </div>
-          <div>
-            Support: <a href="mailto:support@wintershogun.tech" className="text-black hover:underline">support@wintershogun.tech</a>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Ed25519 Hardware-Bound Verification</span>
+            </div>
+            <div>
+              Support: <a href="mailto:support@wintershogun.tech" className="text-black hover:underline">support@wintershogun.tech</a>
+            </div>
           </div>
         </div>
       </div>

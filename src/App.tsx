@@ -10,6 +10,7 @@ import { gstApi } from "./modules/india_gst/gstApi";
 import type { GstSettings } from "./modules/india_gst/gstTypes";
 import type { Settings, Item, Party, Invoice, DashboardSummary, AuthState, LicenseStatus } from "./types";
 import { api } from "./services/api";
+import { isWindowsEdition } from "./utils/platform";
 
 import { DashboardView } from "./components/DashboardView";
 import { POSBilling } from "./components/POSBilling";
@@ -55,24 +56,26 @@ function ViewFallback() {
   );
 }
 
+const IS_WINDOWS_HOST = isWindowsEdition();
+
 const defaultSettings: Settings = {
   id: 1,
   business_name: "LynTerminal Store",
-  tagline: "Retail, Wholesale & Cafe Management",
-  address: "100 Commercial Way, Suite 10",
-  phone: "+1 (555) 012-3456",
-  email: "orders@lynterminal.local",
-  tax_id: "TAX-102938",
-  currency_symbol: "$",
-  currency_code: "USD",
-  tax_name: "Sales Tax",
-  default_tax_rate: 8.5,
+  tagline: IS_WINDOWS_HOST ? "Retail, Wholesale & India GST POS" : "Retail, Wholesale & Cafe Management",
+  address: IS_WINDOWS_HOST ? "" : "100 Commercial Way, Suite 10",
+  phone: IS_WINDOWS_HOST ? "" : "+1 (555) 012-3456",
+  email: IS_WINDOWS_HOST ? "" : "orders@lynterminal.local",
+  tax_id: IS_WINDOWS_HOST ? "" : "TAX-102938",
+  currency_symbol: IS_WINDOWS_HOST ? "₹" : "$",
+  currency_code: IS_WINDOWS_HOST ? "INR" : "USD",
+  tax_name: IS_WINDOWS_HOST ? "GST" : "Sales Tax",
+  default_tax_rate: IS_WINDOWS_HOST ? 18.0 : 8.5,
   invoice_prefix: "INV-",
   enable_godowns: true,
   terms_and_conditions:
     "Thank you for doing business with us! Goods once sold cannot be returned without original receipt.",
-  tax_mode: "EXCLUSIVE",
-  tax_preset: "CUSTOM",
+  tax_mode: IS_WINDOWS_HOST ? "INCLUSIVE" : "EXCLUSIVE",
+  tax_preset: IS_WINDOWS_HOST ? "INDIA_GST" : "CUSTOM",
   preview_after_sale: false,
   auto_print: false,
 };
@@ -511,6 +514,7 @@ export function AppContent() {
           <Suspense fallback={null}>
             <SetupWizardModal
               isOpen={isSetupOpen}
+              platform={licenseStatus?.platform}
               onComplete={async (selectedCurrencyCode) => {
                 setIsSetupOpen(false);
                 await loadAllData();

@@ -1,8 +1,8 @@
 {
   "name": "lynterminal",
   "private": true,
-  "version": "1.7.6",
-  "description": "LynTerminal v1.7.6 — Global Offline-First Business Management OS & Multi-Currency POS (with Full India GST Suite)",
+  "version": "1.7.7",
+  "description": "LynTerminal v1.7.7 — Offline-First Business Management OS & India INR GST POS (Windows) / Multi-Currency POS (Linux)",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -407,29 +407,70 @@ fn test_multicurrency_switch_reset_and_pdf_winansi() {
         [],
     ).unwrap();
 
-    let updated = switch_currency_and_reset_data_internal(
-        &mut conn,
-        SwitchCurrencyPayload {
-            new_currency_code: "JPY".into(),
-            new_currency_symbol: "¥".into(),
-            preserve_catalog: true,
-        },
-    ).unwrap();
+    #[cfg(target_os = "windows")]
+    let updated = {
+        let jpy_err = switch_currency_and_reset_data_internal(
+            &mut conn,
+            SwitchCurrencyPayload {
+                new_currency_code: "JPY".into(),
+                new_currency_symbol: "¥".into(),
+                preserve_catalog: true,
+            },
+        );
+        assert!(jpy_err.is_err(), "Windows Edition must reject switching to non-INR currency");
 
-    assert_eq!(updated.currency_code, "JPY");
-    assert_eq!(updated.opening_cash, 0.0);
-    assert_eq!(updated.opening_bank, 0.0);
-    assert_eq!(updated.capital_cash, 0.0);
+        let inr_updated = switch_currency_and_reset_data_internal(
+            &mut conn,
+            SwitchCurrencyPayload {
+                new_currency_code: "INR".into(),
+                new_currency_symbol: "₹".into(),
+                preserve_catalog: true,
+            },
+        ).unwrap();
+        assert_eq!(inr_updated.currency_code, "INR");
+        assert_eq!(inr_updated.opening_cash, 0.0);
+        assert_eq!(inr_updated.opening_bank, 0.0);
+        assert_eq!(inr_updated.capital_cash, 0.0);
 
-    let bank_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(bank_count, 0, "bank_accounts must be cleared on currency switch");
+        let bank_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(bank_count, 0, "bank_accounts must be cleared on reset");
 
-    let gst_enabled: i32 = conn
-        .query_row("SELECT is_enabled FROM gst_settings WHERE id = 1", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(gst_enabled, 0, "gst_settings must be disabled when switching to JPY");
+        let gst_enabled: i32 = conn
+            .query_row("SELECT is_enabled FROM gst_settings WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(gst_enabled, 1, "gst_settings must remain enabled on Windows INR");
+        inr_updated
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let updated = {
+        let jpy_updated = switch_currency_and_reset_data_internal(
+            &mut conn,
+            SwitchCurrencyPayload {
+                new_currency_code: "JPY".into(),
+                new_currency_symbol: "¥".into(),
+                preserve_catalog: true,
+            },
+        ).unwrap();
+
+        assert_eq!(jpy_updated.currency_code, "JPY");
+        assert_eq!(jpy_updated.opening_cash, 0.0);
+        assert_eq!(jpy_updated.opening_bank, 0.0);
+        assert_eq!(jpy_updated.capital_cash, 0.0);
+
+        let bank_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(bank_count, 0, "bank_accounts must be cleared on currency switch");
+
+        let gst_enabled: i32 = conn
+            .query_row("SELECT is_enabled FROM gst_settings WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(gst_enabled, 0, "gst_settings must be disabled when switching to JPY");
+        jpy_updated
+    };
 
     // Verify native PDF with ₹ replaces ₹ with Rs. (WinAnsi safe)
     let mut inr_settings = updated;

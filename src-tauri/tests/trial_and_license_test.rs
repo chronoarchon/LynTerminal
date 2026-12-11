@@ -462,23 +462,39 @@ fn test_global_multicurrency_and_inr_full_gst_defaults() {
         .unwrap();
     assert_eq!(gst_enabled_inr, 1);
 
-    // Switching back to EUR configures VAT cleanly and disables India GST
-    let eur_settings = switch_currency_and_reset_data_internal(
-        &mut conn,
-        SwitchCurrencyPayload {
-            new_currency_code: "EUR".into(),
-            new_currency_symbol: "€".into(),
-            preserve_catalog: true,
-        },
-    )
-    .expect("Switch to EUR");
-    assert_eq!(eur_settings.tax_preset, "EU_UK_VAT");
-    assert_eq!(eur_settings.tax_name, "VAT");
-    assert_eq!(eur_settings.default_tax_rate, 20.0);
-    let gst_enabled_eur: i32 = conn
-        .query_row("SELECT is_enabled FROM gst_settings WHERE id = 1", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(gst_enabled_eur, 0);
+    #[cfg(target_os = "windows")]
+    {
+        let eur_err = switch_currency_and_reset_data_internal(
+            &mut conn,
+            SwitchCurrencyPayload {
+                new_currency_code: "EUR".into(),
+                new_currency_symbol: "€".into(),
+                preserve_catalog: true,
+            },
+        );
+        assert!(eur_err.is_err(), "Windows Edition must block switching to EUR");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        // Switching back to EUR configures VAT cleanly and disables India GST
+        let eur_settings = switch_currency_and_reset_data_internal(
+            &mut conn,
+            SwitchCurrencyPayload {
+                new_currency_code: "EUR".into(),
+                new_currency_symbol: "€".into(),
+                preserve_catalog: true,
+            },
+        )
+        .expect("Switch to EUR");
+        assert_eq!(eur_settings.tax_preset, "EU_UK_VAT");
+        assert_eq!(eur_settings.tax_name, "VAT");
+        assert_eq!(eur_settings.default_tax_rate, 20.0);
+        let gst_enabled_eur: i32 = conn
+            .query_row("SELECT is_enabled FROM gst_settings WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(gst_enabled_eur, 0);
+    }
 }
 
 #[test]

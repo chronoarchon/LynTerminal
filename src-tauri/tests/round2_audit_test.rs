@@ -203,15 +203,20 @@ fn test_switch_currency_clears_deposits_and_reseeds_bank_primary() {
         params![now],
     ).unwrap();
 
-    switch_currency_and_reset_data_internal(
-        &mut conn,
-        SwitchCurrencyPayload {
-            new_currency_code: "JPY".into(),
-            new_currency_symbol: "¥".into(),
-            preserve_catalog: true,
-        },
-    )
-    .expect("switch currency reset");
+    #[cfg(target_os = "windows")]
+    let reset_currency = SwitchCurrencyPayload {
+        new_currency_code: "INR".into(),
+        new_currency_symbol: "₹".into(),
+        preserve_catalog: true,
+    };
+    #[cfg(not(target_os = "windows"))]
+    let reset_currency = SwitchCurrencyPayload {
+        new_currency_code: "JPY".into(),
+        new_currency_symbol: "¥".into(),
+        preserve_catalog: true,
+    };
+    switch_currency_and_reset_data_internal(&mut conn, reset_currency)
+        .expect("switch currency reset");
 
     let deposits_cnt: i64 = conn
         .query_row("SELECT COUNT(*) FROM deposits", [], |r| r.get(0))
@@ -848,15 +853,20 @@ fn test_list_payments_handles_null_party_id_and_post_reset_bank_seeding() {
     let mut conn = db.lock_conn().expect("lock");
 
     // Currency reset clears bank_accounts; secondary mutations must lazily provision BANK-PRIMARY
-    switch_currency_and_reset_data_internal(
-        &mut conn,
-        SwitchCurrencyPayload {
-            new_currency_code: "USD".into(),
-            new_currency_symbol: "$".into(),
-            preserve_catalog: true,
-        },
-    )
-    .expect("currency reset");
+    #[cfg(target_os = "windows")]
+    let reset_payload = SwitchCurrencyPayload {
+        new_currency_code: "INR".into(),
+        new_currency_symbol: "₹".into(),
+        preserve_catalog: true,
+    };
+    #[cfg(not(target_os = "windows"))]
+    let reset_payload = SwitchCurrencyPayload {
+        new_currency_code: "USD".into(),
+        new_currency_symbol: "$".into(),
+        preserve_catalog: true,
+    };
+    switch_currency_and_reset_data_internal(&mut conn, reset_payload)
+        .expect("currency reset");
 
     // 1. Walk-in payment with empty party_id (stored as SQL NULL)
     let walkin_pay = record_payment_internal(

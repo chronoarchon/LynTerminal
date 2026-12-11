@@ -1,0 +1,70 @@
+===============================================================================
+LYNTERMINAL END USER LICENSE AGREEMENT (EULA) & LEGAL TERMS
+Windows Edition (India INR & GST) — Version 1.7.7
+Publisher: WinterShogun Tech (MSME Udyam Reg: UDYAM-KR-12-0076758)
+Maintainer: chronoarchon | Support: support@wintershogun.tech
+Website: https://wintershogun.tech | https://lynterminal.wintershogun.tech
+===============================================================================
+
+IMPORTANT — READ CAREFULLY BEFORE INSTALLING OR USING THIS SOFTWARE:
+By installing, copying, activating, or using LynTerminal ("the Software"), you
+("User" or "Customer") agree to be legally bound by this Agreement and our
+Terms of Service (https://wintershogun.tech/legal/terms), EULA
+(https://wintershogun.tech/legal/eula), and Privacy Policy
+(https://wintershogun.tech/legal/privacy). If you do not agree, cancel setup
+and do not install or use the Software.
+
+1. EDITION SCOPE & REGIONAL LOCK (WINDOWS)
+   - LynTerminal Windows Edition operates exclusively in Indian Rupees (INR)
+     with Indian GST billing and ledger modules.
+   - Commercial activation is hardware-bound to one (1) authorized Windows
+     workstation per commercial license key.
+   - Linux Community Edition builds remain separate, free, and open-source with
+     international multi-currency support under Linux community terms.
+
+2. "AS IS" AND "AS AVAILABLE" DISCLAIMER OF WARRANTIES
+   THE SOFTWARE IS PROVIDED STRICTLY "AS IS", "WITH ALL FAULTS", AND
+   "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS, IMPLIED, OR STATUTORY.
+   WINTERSHOGUN TECH AND ITS DEVELOPERS/MAINTAINERS EXPRESSLY DISCLAIM ALL
+   IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+   ACCURACY, TITLE, QUIET ENJOYMENT, AND NON-INFRINGEMENT. WE DO NOT WARRANT
+   THAT THE SOFTWARE WILL BE ERROR-FREE, UNINTERRUPTED, OR COMPATIBLE WITH ALL
+   OPERATING SYSTEMS, THERMAL PRINTERS, BARCODE SCANNERS, OR HARDWARE DEVICES.
+
+3. LIMITATION OF LIABILITY & EXCLUSION OF DAMAGES
+   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE INDIAN LAW, UNDER NO
+   CIRCUMSTANCES SHALL WINTERSHOGUN TECH OR ITS FOUNDER, DEVELOPERS, OR
+   AFFILIATES BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL,
+   EXEMPLARY, OR PUNITIVE DAMAGES, INCLUDING WITHOUT LIMITATION:
+   - SOFTWARE BUGS, CALCULATION DISCREPANCIES, OR UI DEFECTS;
+   - LOCAL SQLITE DATABASE CORRUPTION OR LOSS OF BUSINESS RECORDS;
+   - OPERATING SYSTEM UPDATES, DISK CRASHES, POWER LOSS, OR HARDWARE FAILURE;
+   - LOSS OF REVENUE, PROFITS, CUSTOMERS, INVENTORY, OR GOODWILL; OR
+   - TAX ASSESSMENTS, INTEREST, LATE FEES, PENALTIES, OR AUDIT DISALLOWANCES.
+   IN ALL EVENTS, TOTAL AGGREGATE LIABILITY FOR ANY CLAIM ARISING OUT OF OR
+   RELATING TO THE SOFTWARE SHALL BE STRICTLY LIMITED TO THE LICENSE FEE
+   ACTUALLY PAID BY YOU FOR THE SOFTWARE (INR 0 FOR FREE TRIALS OR FREE BUILDS).
+
+4. USER'S 100% RESPONSIBILITY FOR BACKUPS & STATUTORY COMPLIANCE
+   - LOCAL BACKUPS: LynTerminal is an offline-first local application. You bear
+     100% sole responsibility for creating, verifying, encrypting, and storing
+     off-device backups (USB/external drive/archive) of your SQLite database.
+   - TAX & GST FILINGS: Calculation tools, GST splits (CGST/SGST/IGST), HSN/SAC
+     summaries, GSTR-1/GSTR-3B exports, and invoices are assistive templates
+     only. You are 100% solely responsible for verifying every tax rate, HSN
+     code, invoice figure, and statutory return with a qualified Chartered
+     Accountant or tax practitioner prior to filing with the GST portal or any
+     government authority.
+
+5. OFFLINE PRIVACY & ZERO TELEMETRY
+   - All POS invoices, inventory, party ledgers, and accounting records stay
+     strictly offline on your computer. Zero business data telemetry is sent
+     to WinterShogun Tech servers.
+
+6. GOVERNING LAW & JURISDICTION
+   - This Agreement is governed by the laws of India. Any disputes are subject
+     to the exclusive jurisdiction of competent courts in Karnataka, India.
+
+===============================================================================
+Copyright (c) 2026 WinterShogun Tech. All rights reserved.
+===============================================================================

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Shield,
   ServerOff,
@@ -9,13 +9,18 @@ import {
   ArrowRight,
   ArrowLeft,
   AlertTriangle,
+  Lock,
+  ExternalLink,
 } from "lucide-react";
 import { api } from "../services/api";
 import { useAppleDialog } from "./common/AppleDialog";
 import { AppleSelect } from "./common/AppleSelect";
+import { isWindowsEdition } from "../utils/platform";
+import { openExternalUrl } from "../utils/openExternal";
 
 interface SetupWizardModalProps {
   isOpen: boolean;
+  platform?: string | null;
   onComplete: (selectedCurrencyCode?: string) => void;
 }
 
@@ -38,9 +43,11 @@ const QUICK_CURRENCY_CODES = ["USD", "INR", "EUR", "GBP"];
 
 export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
   isOpen,
+  platform,
   onComplete,
 }) => {
   const { alert } = useAppleDialog();
+  const windowsOnly = isWindowsEdition(platform);
 
   // Streamlined 2-Step Flow: 1. Store Identity -> 2. Review & Launch
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -48,15 +55,25 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
   // Step 1: Store & Currency
   const [businessName, setBusinessName] = useState("");
   const [businessTagline, setBusinessTagline] = useState("");
-  const [currencySymbol, setCurrencySymbol] = useState("$");
-  const [currencyCode, setCurrencyCode] = useState("USD");
+  const [currencySymbol, setCurrencySymbol] = useState(windowsOnly ? "₹" : "$");
+  const [currencyCode, setCurrencyCode] = useState(windowsOnly ? "INR" : "USD");
   const [storeError, setStoreError] = useState("");
 
-  // Step 2: Offline Privacy & Launch
-  const [privacyAgreed, setPrivacyAgreed] = useState(true);
+  // Step 2: Offline Privacy, AS-IS EULA & Launch
+  const [privacyAgreed, setPrivacyAgreed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (windowsOnly) {
+      setCurrencyCode("INR");
+      setCurrencySymbol("₹");
+    }
+  }, [windowsOnly]);
+
   if (!isOpen) return null;
+
+  const effectiveCurrencyCode = windowsOnly ? "INR" : currencyCode;
+  const effectiveCurrencySymbol = windowsOnly ? "₹" : currencySymbol;
 
   const handleStep1Next = () => {
     setStoreError("");
@@ -68,6 +85,14 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
   };
 
   const handleFinalLaunch = async () => {
+    if (!privacyAgreed) {
+      alert({
+        title: "Accept Terms Required",
+        message: "Please confirm you accept the AS IS EULA and local backup / tax responsibility terms.",
+        type: "info",
+      });
+      return;
+    }
     try {
       setIsSubmitting(true);
       await api.completeSetup({
@@ -76,11 +101,11 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
         recovery_code: "",
         business_name: businessName.trim() || "LynTerminal Store",
         tagline: businessTagline.trim() || "Retail & Business OS",
-        currency_symbol: currencySymbol,
-        currency_code: currencyCode,
+        currency_symbol: effectiveCurrencySymbol,
+        currency_code: effectiveCurrencyCode,
       });
 
-      onComplete(currencyCode);
+      onComplete(effectiveCurrencyCode);
     } catch (err) {
       alert({
         title: "Setup Error",
@@ -174,7 +199,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                       if (storeError) setStoreError("");
                     }}
                     onKeyDown={(e) => e.key === "Enter" && handleStep1Next()}
-                    placeholder="e.g. Apex Global Trading"
+                    placeholder={windowsOnly ? "e.g. Bharat Retail & Mart" : "e.g. Apex Global Trading"}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.1] bg-[#FAFAFC] focus:bg-white text-sm font-medium text-black placeholder-neutral-400 outline-none focus:border-[#0071E3] focus:ring-2 focus:ring-[#0071E3]/15 transition"
                   />
                 </div>
@@ -194,52 +219,80 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
 
                 <div className="pt-1 space-y-2">
                   <label className="block text-xs font-semibold text-neutral-700">
-                    Primary Currency
+                    Primary Currency &amp; Tax Engine
                   </label>
 
-                  {/* Quick Pills */}
-                  <div className="grid grid-cols-4 gap-2">
-                    {QUICK_CURRENCY_CODES.map((code) => {
-                      const item = CURRENCIES.find((c) => c.code === code)!;
-                      const active = currencyCode === item.code;
-                      return (
-                        <button
-                          key={item.code}
-                          type="button"
-                          onClick={() => selectCurrency(item.code)}
-                          className={`py-2 px-2.5 rounded-xl border text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                            active
-                              ? "border-[#0071E3] bg-[#0071E3]/8 text-[#0071E3] shadow-2xs"
-                              : "border-black/[0.08] bg-[#FAFAFC] text-neutral-700 hover:bg-neutral-100"
-                          }`}
-                        >
-                          <span className="font-mono font-bold">{item.symbol}</span>
-                          <span>{item.code}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Full Global Currency Selector */}
-                  <AppleSelect
-                    value={currencyCode}
-                    onChange={selectCurrency}
-                    options={CURRENCIES.map((curr) => ({
-                      value: curr.code,
-                      label: curr.name,
-                    }))}
-                  />
-
-                  {currencyCode === "INR" ? (
-                    <div className="p-2.5 rounded-xl bg-amber-50/90 border border-amber-200/80 text-[11px] text-amber-900 leading-snug">
-                      <span className="font-semibold">Full India GST Suite Included:</span>{" "}
-                      CGST/SGST/IGST billing register, HSN/SAC codes, Rule 46 tax invoices, GSTR-1 &amp; GSTR-3B are enabled automatically.
-                    </div>
+                  {windowsOnly ? (
+                    <>
+                      <div className="flex items-center justify-between p-3 rounded-xl border border-[#0071E3]/30 bg-[#0071E3]/6">
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-8 h-8 rounded-lg bg-white border border-black/[0.08] flex items-center justify-center font-mono font-bold text-sm text-black">
+                            ₹
+                          </span>
+                          <div>
+                            <div className="text-xs font-bold text-black">Indian Rupee (₹ INR)</div>
+                            <div className="text-[10px] text-neutral-500">
+                              LynTerminal Windows Edition · India INR &amp; GST Exclusive Mode
+                            </div>
+                          </div>
+                        </div>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-black/[0.08] text-[10px] font-semibold text-neutral-700">
+                          <Lock className="w-3 h-3" />
+                          India Edition
+                        </span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-amber-50/90 border border-amber-200/80 text-[11px] text-amber-900 leading-snug">
+                        <span className="font-semibold">Full India GST Suite Included:</span>{" "}
+                        CGST/SGST/IGST billing register, HSN/SAC codes, Rule 46 tax invoices, GSTR-1 &amp; GSTR-3B are enabled automatically.
+                      </div>
+                    </>
                   ) : (
-                    <div className="p-2.5 rounded-xl bg-[#FAFAFC] border border-black/[0.06] text-[11px] text-neutral-600 leading-snug">
-                      <span className="font-semibold text-black">Global Business Mode:</span>{" "}
-                      Multi-currency POS, decimal precision &amp; regional tax defaults applied automatically.
-                    </div>
+                    <>
+                      {/* Quick Pills (Linux Multi-Currency Freedom) */}
+                      <div className="grid grid-cols-4 gap-2">
+                        {QUICK_CURRENCY_CODES.map((code) => {
+                          const item = CURRENCIES.find((c) => c.code === code)!;
+                          const active = currencyCode === item.code;
+                          return (
+                            <button
+                              key={item.code}
+                              type="button"
+                              onClick={() => selectCurrency(item.code)}
+                              className={`py-2 px-2.5 rounded-xl border text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                active
+                                  ? "border-[#0071E3] bg-[#0071E3]/8 text-[#0071E3] shadow-2xs"
+                                  : "border-black/[0.08] bg-[#FAFAFC] text-neutral-700 hover:bg-neutral-100"
+                              }`}
+                            >
+                              <span className="font-mono font-bold">{item.symbol}</span>
+                              <span>{item.code}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Full Global Currency Selector */}
+                      <AppleSelect
+                        value={currencyCode}
+                        onChange={selectCurrency}
+                        options={CURRENCIES.map((curr) => ({
+                          value: curr.code,
+                          label: curr.name,
+                        }))}
+                      />
+
+                      {currencyCode === "INR" ? (
+                        <div className="p-2.5 rounded-xl bg-amber-50/90 border border-amber-200/80 text-[11px] text-amber-900 leading-snug">
+                          <span className="font-semibold">Full India GST Suite Included:</span>{" "}
+                          CGST/SGST/IGST billing register, HSN/SAC codes, Rule 46 tax invoices, GSTR-1 &amp; GSTR-3B are enabled automatically.
+                        </div>
+                      ) : (
+                        <div className="p-2.5 rounded-xl bg-[#FAFAFC] border border-black/[0.06] text-[11px] text-neutral-600 leading-snug">
+                          <span className="font-semibold text-black">Global Business Mode:</span>{" "}
+                          Multi-currency POS, decimal precision &amp; regional tax defaults applied automatically.
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -270,12 +323,12 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                 </div>
                 <div className="flex items-center justify-between py-1 border-b border-black/[0.06]">
                   <span className="text-neutral-500">Currency</span>
-                  <span className="font-mono font-semibold text-black">{currencyCode} ({currencySymbol.trim()})</span>
+                  <span className="font-mono font-semibold text-black">{effectiveCurrencyCode} ({effectiveCurrencySymbol.trim()})</span>
                 </div>
                 <div className="flex items-center justify-between py-1">
                   <span className="text-neutral-500">Tax &amp; Compliance</span>
                   <span className="font-semibold text-black">
-                    {CURRENCIES.find((c) => c.code === currencyCode)?.taxLabel || "Sales Tax"}
+                    {CURRENCIES.find((c) => c.code === effectiveCurrencyCode)?.taxLabel || "Sales Tax"}
                   </span>
                 </div>
               </div>
@@ -295,11 +348,46 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                 <div className="p-3 rounded-xl bg-white border border-black/[0.07] space-y-1">
                   <HardDrive className="w-4 h-4 text-neutral-700" />
                   <div className="font-semibold text-black">Local SQLite</div>
-                  <div className="text-neutral-400 text-[10px]">1-click backups</div>
+                  <div className="text-neutral-400 text-[10px]">User-owned backups</div>
                 </div>
               </div>
 
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#FAFAFC] border border-black/[0.06] cursor-pointer text-xs text-neutral-700 select-none">
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 text-[11px] text-amber-950 leading-relaxed space-y-1.5">
+                <div className="font-semibold text-black">
+                  Provided Strictly &ldquo;AS IS&rdquo; · User Responsibility Notice
+                </div>
+                <p>
+                  LynTerminal is provided <strong>&ldquo;AS IS&rdquo;</strong> without warranty. WinterShogun Tech and developers are not liable for software bugs, data loss, hardware failures, or tax/GST penalties. You are <strong>100% responsible</strong> for off-device database backups and verifying all GST/statutory filings with a Chartered Accountant.
+                </p>
+                <div className="flex flex-wrap gap-3 pt-0.5 font-semibold text-[#0071E3]">
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl("https://wintershogun.tech/legal/eula")}
+                    className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                  >
+                    <span>EULA</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl("https://wintershogun.tech/legal/terms")}
+                    className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                  >
+                    <span>Terms of Service</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl("https://wintershogun.tech/legal/privacy")}
+                    className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                  >
+                    <span>Privacy Policy</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#FAFAFC] border border-black/[0.08] cursor-pointer text-xs text-neutral-700 select-none">
                 <input
                   type="checkbox"
                   checked={privacyAgreed}
@@ -307,7 +395,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                   className="mt-0.5 h-4 w-4 rounded accent-[#0071E3] cursor-pointer"
                 />
                 <span>
-                  I understand <strong className="text-black">LynTerminal</strong> stores all data locally on this computer under my ownership.
+                  I accept the <strong className="text-black">AS IS EULA &amp; Terms</strong> and confirm that I am solely responsible for local SQLite backups, hardware, and statutory tax/GST filings.
                 </span>
               </label>
             </div>

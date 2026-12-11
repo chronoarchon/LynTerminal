@@ -12,7 +12,7 @@ import {
 import type { Settings, LicenseStatus } from "../types";
 import { Logo } from "./Logo";
 import { useCurrency } from "../context/CurrencyContext";
-import { formatShortcut } from "../utils/platform";
+import { formatShortcut, isWindowsEdition } from "../utils/platform";
 
 interface HeaderProps {
   settings: Settings | null;
@@ -81,7 +81,9 @@ export const Header: React.FC<HeaderProps> = ({
             {settings?.business_name || "LynTerminal Store"}
           </span>
           <span className="hidden sm:inline text-[10px] text-[#6E6E73] font-mono font-medium bg-white px-1.5 py-0.5 rounded border border-black/[0.06] shrink-0">
-            {currencyCode || settings?.currency_code || "USD"}
+            {isWindowsEdition(licenseStatus?.platform)
+              ? "INR"
+              : currencyCode || settings?.currency_code || "USD"}
           </span>
         </div>
 

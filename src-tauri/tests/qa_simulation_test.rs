@@ -179,6 +179,9 @@ fn test_stage_2_accounting_reconciliation_and_working_capital() {
     let default_tax: f64 = conn
         .query_row("SELECT default_tax_rate FROM settings WHERE id = 1", [], |r| r.get(0))
         .expect("Settings should exist");
+    #[cfg(target_os = "windows")]
+    assert_eq!(default_tax, 18.0);
+    #[cfg(not(target_os = "windows"))]
     assert_eq!(default_tax, 5.0);
 
     // Run 30-day retail & inventory business simulation

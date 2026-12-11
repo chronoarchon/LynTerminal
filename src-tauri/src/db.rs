@@ -1804,6 +1804,13 @@ impl DatabaseManager {
         )?;
 
         if count == 0 {
+            #[cfg(target_os = "windows")]
+            let (def_sym, def_code, def_tax, def_rate, def_mode, def_preset) =
+                ("₹", "INR", "GST", 18.0_f64, "INCLUSIVE", "INDIA_GST");
+            #[cfg(not(target_os = "windows"))]
+            let (def_sym, def_code, def_tax, def_rate, def_mode, def_preset) =
+                ("$", "USD", "Sales Tax", 5.0_f64, "EXCLUSIVE", "CUSTOM");
+
             conn.execute(
                 "INSERT INTO settings (
                     id, business_name, tagline, address, phone, email, tax_id,
@@ -1815,12 +1822,34 @@ impl DatabaseManager {
                 ) VALUES (
                     1, 'LynTerminal Store', 'Point of Sale & Business OS',
                     '', '', '', '',
-                    '$', 'USD', 'Sales Tax', 5.0, 'INV-', 1,
+                    ?1, ?2, ?3, ?4, 'INV-', 1,
                     'Thank you for your business!',
-                    'EXCLUSIVE', 'CUSTOM', 0, 0,
+                    ?5, ?6, 0, 0,
                     0.0, 0.0, 'CASH',
                     0.0, 0.0, 'CASH'
                 )",
+                params![def_sym, def_code, def_tax, def_rate, def_mode, def_preset],
+            )?;
+        }
+
+        // Windows Edition (v1.7.7+): Strictly lock settings to INR (₹) & India GST ledgers
+        #[cfg(target_os = "windows")]
+        {
+            conn.execute(
+                "UPDATE settings
+                 SET currency_symbol = '₹',
+                     currency_code = 'INR',
+                     tax_preset = CASE WHEN tax_preset = 'NO_TAX' THEN 'NO_TAX' ELSE 'INDIA_GST' END,
+                     tax_name = CASE WHEN UPPER(TRIM(COALESCE(tax_name, ''))) IN ('', 'SALES TAX', 'VAT', 'CONSUMPTION TAX', 'GST / HST') THEN 'GST' ELSE tax_name END
+                 WHERE id = 1 AND (
+                     UPPER(TRIM(currency_code)) != 'INR'
+                     OR TRIM(currency_symbol) != '₹'
+                     OR tax_preset NOT IN ('INDIA_GST', 'NO_TAX')
+                 )",
+                [],
+            )?;
+            conn.execute(
+                "UPDATE gst_settings SET is_enabled = 1 WHERE id = 1 AND COALESCE(is_enabled, 0) = 0",
                 [],
             )?;
         }

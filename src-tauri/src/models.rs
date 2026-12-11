@@ -72,6 +72,46 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        #[cfg(target_os = "windows")]
+        {
+            return Self {
+                id: 1,
+                business_name: "LynTerminal Store".into(),
+                tagline: "Retail, Wholesale & GST Billing".into(),
+                address: "".into(),
+                phone: "".into(),
+                email: "".into(),
+                tax_id: "".into(),
+                currency_symbol: "₹".into(),
+                currency_code: "INR".into(),
+                tax_name: "GST".into(),
+                default_tax_rate: 18.0,
+                invoice_prefix: "INV-".into(),
+                enable_godowns: true,
+                terms_and_conditions: "Goods once sold will be subject to store terms. Software provided strictly AS IS.".into(),
+                tax_mode: "INCLUSIVE".into(),
+                tax_preset: "INDIA_GST".into(),
+                preview_after_sale: false,
+                auto_print: false,
+                opening_cash: 0.0,
+                opening_bank: 0.0,
+                opening_balance_mode: "CASH".into(),
+                capital_cash: 0.0,
+                capital_bank: 0.0,
+                capital_mode: "CASH".into(),
+                custom_payment_1_name: "UPI".into(),
+                custom_payment_1_enabled: false,
+                custom_payment_2_name: "Bank Transfer".into(),
+                custom_payment_2_enabled: false,
+                printer_type: "BROWSER_DIALOG".into(),
+                printer_target: "".into(),
+                paper_width: "80mm".into(),
+                auto_cut: true,
+                open_cash_drawer: false,
+            };
+        }
+
+        #[cfg(not(target_os = "windows"))]
         Self {
             id: 1,
             business_name: "LynTerminal Merchant".into(),

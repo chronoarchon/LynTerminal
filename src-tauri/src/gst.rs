@@ -2417,6 +2417,9 @@ pub fn get_gstr1_report_internal(
 
                 if !core_items.is_empty() {
                     let disc_factor = if subtotal > 0.0 { taxable / subtotal } else { 1.0 };
+                    let line_sum: f64 = core_items.iter().map(|c| c.4).sum();
+                    let inv_line_inclusive = is_tax_inclusive
+                        && (subtotal < line_sum - 0.05 || total_amt <= subtotal + 0.05);
                     for (u_price, qty, disc_pct, item_rate, line_tot) in core_items {
                         let rate = item_rate.max(0.0);
                         let rate_bps = (rate * 100.0).round() as i64;
@@ -2426,7 +2429,7 @@ pub fn get_gstr1_report_internal(
                             disc_pct,
                             rate,
                             line_tot,
-                            is_tax_inclusive,
+                            inv_line_inclusive,
                             disc_factor,
                         );
                         let (i_igst, i_cgst, i_sgst) = if is_interstate {
@@ -2517,14 +2520,20 @@ pub fn get_gstr1_report_internal(
                         ii.tax_rate as tax_rate,
                         (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * ii.quantity as total_qty,
                         (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                            CASE WHEN (?3 = 1 OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)) THEN
+                            CASE WHEN (
+                                (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
+                                OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
+                            ) THEN
                                 ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)
                             ELSE
                                 (ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) * (1.0 + ii.tax_rate / 100.0)
                             END
                         ) as total_val,
                         (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                            CASE WHEN (?3 = 1 OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)) AND ii.tax_rate > 0 THEN
+                            CASE WHEN (
+                                (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
+                                OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
+                            ) AND ii.tax_rate > 0 THEN
                                 (ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) / (1.0 + ii.tax_rate / 100.0)
                             ELSE
                                 ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)
@@ -2532,7 +2541,10 @@ pub fn get_gstr1_report_internal(
                         ) as taxable_val,
                         CASE WHEN COALESCE(g.is_interstate, 0) = 1 THEN
                             (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                                CASE WHEN (?3 = 1 OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)) AND ii.tax_rate > 0 THEN
+                                CASE WHEN (
+                                    (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
+                                    OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
+                                ) AND ii.tax_rate > 0 THEN
                                     (ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END))
                                     - ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) / (1.0 + ii.tax_rate / 100.0))
                                 ELSE
@@ -2542,7 +2554,10 @@ pub fn get_gstr1_report_internal(
                         ELSE 0.0 END as igst_amt,
                         CASE WHEN COALESCE(g.is_interstate, 0) = 0 THEN
                             (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                                CASE WHEN (?3 = 1 OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)) AND ii.tax_rate > 0 THEN
+                                CASE WHEN (
+                                    (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
+                                    OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
+                                ) AND ii.tax_rate > 0 THEN
                                     ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END))
                                     - ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) / (1.0 + ii.tax_rate / 100.0))) / 2.0
                                 ELSE
@@ -2552,7 +2567,10 @@ pub fn get_gstr1_report_internal(
                         ELSE 0.0 END as cgst_amt,
                         CASE WHEN COALESCE(g.is_interstate, 0) = 0 THEN
                             (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                                CASE WHEN (?3 = 1 OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)) AND ii.tax_rate > 0 THEN
+                                CASE WHEN (
+                                    (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
+                                    OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
+                                ) AND ii.tax_rate > 0 THEN
                                     ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END))
                                     - ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) / (1.0 + ii.tax_rate / 100.0))) / 2.0
                                 ELSE
@@ -2810,6 +2828,10 @@ pub fn get_gstr3b_report_internal(
 
                 if !core_items.is_empty() {
                     let disc_factor = if subtotal > 0.0 { taxable / subtotal } else { 1.0 };
+                    let line_sum: f64 = core_items.iter().map(|c| c.4).sum();
+                    let inv_tax_sum = inv_igst + inv_cgst + inv_sgst + inv_cess;
+                    let inv_line_inclusive = is_tax_inclusive
+                        && (subtotal < line_sum - 0.05 || inv_tax_sum <= 0.05);
                     for (u_price, qty, disc_pct, rate, line_tot) in core_items {
                         let (item_taxable, item_tax, _) = extract_core_item_taxable_and_tax(
                             u_price,
@@ -2817,7 +2839,7 @@ pub fn get_gstr3b_report_internal(
                             disc_pct,
                             rate,
                             line_tot,
-                            is_tax_inclusive,
+                            inv_line_inclusive,
                             disc_factor,
                         );
                         if rate <= 0.001 {
