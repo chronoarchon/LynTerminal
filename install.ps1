@@ -123,7 +123,8 @@ $assetName = $defaultAssetName
 Write-Host "[*] Checking latest release metadata from GitHub..." -ForegroundColor Gray
 $requireChecksums = $false
 try {
-    $releaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ "User-Agent" = "LynTerminal-Installer" } -TimeoutSec 10
+    $releasesList = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=5" -Headers @{ "User-Agent" = "LynTerminal-Installer" } -TimeoutSec 10
+    $releaseInfo = $releasesList | Where-Object { -not $_.draft -and ($_.assets | Where-Object { $_.name -like "*x64-setup.exe" -or $_.name -like "*setup.exe" }) } | Select-Object -First 1
     $exeAsset = $releaseInfo.assets | Where-Object { $_.name -like "*x64-setup.exe" -or $_.name -like "*setup.exe" } | Select-Object -First 1
     if ($exeAsset -and $exeAsset.browser_download_url) {
         $downloadUrl = $exeAsset.browser_download_url
