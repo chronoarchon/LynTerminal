@@ -569,6 +569,18 @@ fn test_deposit_validation_and_bank_capital_mode() {
         .unwrap();
     assert_eq!(cap_cash, 0.0);
     assert_eq!(cap_bank, 750.0);
+    assert!(record_deposit_internal(&conn, &cap_dep).is_err());
+    let (capital_bank, bank_account_balance, deposit_count): (f64, f64, i64) = conn
+        .query_row(
+            "SELECT capital_bank,
+                     (SELECT SUM(current_balance) FROM bank_accounts),
+                     (SELECT COUNT(*) FROM deposits)
+             FROM settings WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((capital_bank, bank_account_balance, deposit_count), (750.0, 750.0, 1));
 }
 
 #[test]

@@ -382,6 +382,20 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
     )
     .unwrap();
 
+    let empty_return = PurchaseReturnPayload {
+        party_id: Some(vendor_id.clone()),
+        party_name: "Supplier One".into(),
+        return_date: "2026-11-12".into(),
+        reason: "Defective".into(),
+        notes: String::new(),
+        items: Vec::new(),
+    };
+    assert!(create_purchase_return_internal(&mut conn, empty_return).is_err());
+    let return_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM purchase_returns", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(return_count, 0);
+
     // Purchase return with 10% discount and 18% GST: 2 * 500 = 1000, -10% = 900, +18% = 1062
     let pr = create_purchase_return_internal(
         &mut conn,

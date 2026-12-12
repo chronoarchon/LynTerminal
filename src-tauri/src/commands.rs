@@ -5696,15 +5696,31 @@ pub fn transfer_godown_stock(
 // FEATURE 2: ESTIMATES & QUOTATIONS
 // ----------------------------------------------------------------------------
 
+fn validate_quotation_or_debit_note_items(items: &[InvoiceItemPayload]) -> Result<(), String> {
+    if items.is_empty() {
+        return Err("Add at least one item.".into());
+    }
+    if items.iter().any(|item| {
+        !item.quantity.is_finite()
+            || item.quantity <= 0.0
+            || !item.unit_price.is_finite()
+            || item.unit_price < 0.0
+            || !(0.0..=100.0).contains(&item.discount_percent)
+            || !item.tax_rate.is_finite()
+            || item.tax_rate < 0.0
+    }) {
+        return Err("Enter a positive quantity, valid price and tax rate, and a discount between 0 and 100%.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn create_estimate(
     payload: EstimatePayload,
     discount_amount: Option<f64>,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<Estimate, String> {
-    if payload.items.is_empty() {
-        return Err("Quotation must include at least one item.".into());
-    }
+    validate_quotation_or_debit_note_items(&payload.items)?;
 
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
@@ -6499,6 +6515,7 @@ pub fn create_purchase_return_internal(
     conn: &mut rusqlite::Connection,
     payload: PurchaseReturnPayload,
 ) -> Result<PurchaseReturn, String> {
+    validate_quotation_or_debit_note_items(&payload.items)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     let return_id = Uuid::new_v4().to_string();
@@ -7129,6 +7146,8 @@ pub fn record_deposit_internal(
         return Err("Deposit amount must be greater than zero".to_string());
     }
 
+    let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let conn = &*transaction;
     let upper_dest = payload.destination.to_uppercase();
     let now_ts = Local::now().to_rfc3339();
     let deposit_date = if payload.date.trim().is_empty() {
@@ -7314,7 +7333,9 @@ pub fn record_deposit_internal(
         .ok();
     }
 
-    calculate_liquidity_internal(conn)
+    let balances = calculate_liquidity_internal(conn)?;
+    transaction.commit().map_err(|e| e.to_string())?;
+    Ok(balances)
 }
 
 #[tauri::command]

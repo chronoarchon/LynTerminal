@@ -53,7 +53,7 @@ jobs:
           RUST_BACKTRACE: 1
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture --test-threads=1
 
-      - name: Build Tauri Windows Executable & NSIS Bundle
+      - name: Build Tauri Windows Executable, NSIS & MSI Bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,7 +61,7 @@ jobs:
           tagName: ''
           releaseDraft: false
           prerelease: false
-          args: --bundles nsis
+          args: --bundles nsis,msi
 
       - name: Verify Windows Binary Artifacts
         shell: pwsh
