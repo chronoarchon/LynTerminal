@@ -85,7 +85,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
   };
 
   const handleFinalLaunch = async () => {
-    if (!privacyAgreed) {
+    if (!windowsOnly && !privacyAgreed) {
       alert({
         title: "Accept Terms Required",
         message: "Please confirm you accept the AS IS EULA and local backup / tax responsibility terms.",
@@ -352,6 +352,21 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                 </div>
               </div>
 
+              {windowsOnly && (
+                <div className="p-3 rounded-xl bg-[#F4F7FB] border border-[#E5EAF1] text-[11px] text-neutral-600 leading-relaxed space-y-1.5">
+                  <p>
+                    Your business data stays on this computer. Keep regular backups. LynTerminal prepares GST invoices and reports but does not file returns or generate IRNs; review filings with your GST adviser.
+                  </p>
+                  <div className="flex flex-wrap gap-3 pt-0.5 font-medium text-[#0071E3]">
+                    <button type="button" onClick={() => void openExternalUrl("https://wintershogun.tech/legal/eula")} className="hover:underline cursor-pointer">EULA</button>
+                    <button type="button" onClick={() => void openExternalUrl("https://wintershogun.tech/legal/terms")} className="hover:underline cursor-pointer">Terms</button>
+                    <button type="button" onClick={() => void openExternalUrl("https://wintershogun.tech/legal/privacy")} className="hover:underline cursor-pointer">Privacy</button>
+                  </div>
+                </div>
+              )}
+
+              {!windowsOnly && (
+                <>
               <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 text-[11px] text-amber-950 leading-relaxed space-y-1.5">
                 <div className="font-semibold text-black">
                   Provided Strictly &ldquo;AS IS&rdquo; · User Responsibility Notice
@@ -398,6 +413,8 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                   I accept the <strong className="text-black">AS IS EULA &amp; Terms</strong> and confirm that I am solely responsible for local SQLite backups, hardware, and statutory tax/GST filings.
                 </span>
               </label>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -432,7 +449,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
             {currentStep === 2 && (
               <button
                 type="button"
-                disabled={isSubmitting || !privacyAgreed}
+                disabled={isSubmitting || (!windowsOnly && !privacyAgreed)}
                 onClick={handleFinalLaunch}
                 className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >

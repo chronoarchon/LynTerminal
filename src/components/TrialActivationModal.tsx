@@ -416,7 +416,7 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
         <div className="mt-4 pt-3 border-t border-black/[0.06] space-y-2 text-[11px] text-neutral-500">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-500">
             <span>
-              Provided strictly <strong className="text-black">&ldquo;AS IS&rdquo;</strong> without warranty. User bears 100% responsibility for local backups &amp; statutory/GST filings.
+              Your business data stays on this computer. Keep regular backups. LynTerminal does not file GST returns or generate IRNs; review filings with your GST adviser.
             </span>
             <div className="flex items-center gap-2 font-semibold text-[#0071E3]">
               <button
