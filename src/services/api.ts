@@ -14,6 +14,7 @@ import type {
   DaybookEntry,
   BackupInfo,
   CashClosing,
+  CashShift,
   PurchaseOrder,
   StockTransferPayload,
   QuickProductPayload,
@@ -105,6 +106,7 @@ export const api = {
   // Dashboard & Reports
   getDashboardSummary: () => invoke<DashboardSummary>("get_dashboard_summary"),
   getDaybook: (date: string) => invoke<DaybookEntry[]>("get_daybook", { date }),
+  getCashShift: (date: string) => invoke<CashShift>("get_cash_shift", { date }),
 
   // Extended Business OS Features
   // Feature 1: Low-Stock Purchase Order Generator

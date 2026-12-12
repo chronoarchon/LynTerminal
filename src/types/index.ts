@@ -272,6 +272,12 @@ export interface CashClosing {
   closed_at: string;
 }
 
+export interface CashShift {
+  opening_cash: number;
+  net_cash: number;
+  expected_cash: number;
+}
+
 export interface PurchaseOrder {
   id: string;
   po_number: string;

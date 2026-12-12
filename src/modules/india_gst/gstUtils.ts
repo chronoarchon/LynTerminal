@@ -611,7 +611,7 @@ export function generateGstr1Csv(report: Gstr1ReportData): string {
   lines.push("");
 
   // Table 5: B2CL
-  lines.push("--- TABLE 5: B2CL LARGE INVOICES (UNREGISTERED INTER-STATE > ₹2.5 LAKH) ---");
+  lines.push("--- TABLE 5: B2CL LARGE INVOICES (UNREGISTERED INTER-STATE) ---");
   lines.push("Invoice Number,Invoice Date,Invoice Value,Place Of Supply,Taxable Value,IGST Amount,Cess Amount");
   for (const l of report.b2cl) {
     lines.push(

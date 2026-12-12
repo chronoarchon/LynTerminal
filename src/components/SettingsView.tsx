@@ -323,7 +323,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
     if (pwModalMode === "forgot") {
       if (!forgotRecoveryCode.trim()) {
-        setChangePwError("Please enter your 18-character recovery key.");
+        setChangePwError("Please enter your recovery key.");
         return;
       }
       if (!/^\d{4}$/.test(newMasterPassword)) {
@@ -2013,12 +2013,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
 
-          {/* 18-Character Recovery Key */}
+          {/* Recovery key */}
           <div className="p-4 rounded-2xl bg-[#FAFAFC] border border-black/[0.05] flex flex-col justify-between space-y-3">
             <div>
               <div className="text-xs font-semibold text-[#1D1D1F] flex items-center gap-1.5">
                 <Shield className="w-4 h-4 text-emerald-600" />
-                <span>18-Char Recovery Key</span>
+                <span>Workstation Recovery Key</span>
               </div>
               <p className="text-[11px] text-[#86868B] mt-1 leading-relaxed">
                 View your emergency sovereign recovery key used for forgot password reset.
@@ -2361,7 +2361,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {pwModalMode === "forgot" ? (
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    18-Char Recovery Key
+                    Recovery Key
                   </label>
                   <input
                     type="text"

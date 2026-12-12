@@ -27,6 +27,8 @@ import type { CompleteGstInvoice, GstSettings } from "../modules/india_gst/gstTy
 import { gstApi } from "../modules/india_gst/gstApi";
 import { GSTTaxInvoiceModal } from "../modules/india_gst/GSTTaxInvoiceModal";
 import { useAppleDialog } from "./common/AppleDialog";
+import { ResultsPagination, useResultsPage } from "./common/ResultsPagination";
+import { useDesktopTable } from "../hooks/useDesktopTable";
 
 interface InvoicesViewProps {
   invoices: Invoice[];
@@ -53,6 +55,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const showTable = useDesktopTable();
   const [selectedInvoiceDetail, setSelectedInvoiceDetail] = useState<InvoiceDetail | null>(null);
   const [selectedGstInvoice, setSelectedGstInvoice] = useState<CompleteGstInvoice | null>(null);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
@@ -241,6 +244,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     });
   }, [purchaseReturns, searchTerm]);
 
+  const invoicePage = useResultsPage(filteredInvoices, JSON.stringify([searchTerm, typeFilter, statusFilter]));
+  const estimatePage = useResultsPage(filteredEstimates, searchTerm);
+  const returnPage = useResultsPage(filteredReturns, searchTerm);
+  const activePage = { invoices: invoicePage, estimates: estimatePage, returns: returnPage }[activeTab];
+  const activePageLabel = { invoices: "invoices", estimates: "estimates", returns: "purchase returns" }[activeTab];
+
   const handleOpenInvoice = async (id: string) => {
     try {
       const detail = await api.getInvoice(id);
@@ -411,7 +420,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
 
         {/* Action Button depending on tab */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {activeTab === "estimates" && (
             <button
               onClick={() => {
@@ -480,7 +489,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
 
         {/* Search & Filters */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {activeTab === "invoices" && (
             <>
               <AppleSelect
@@ -526,10 +535,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
       </div>
 
+      <ResultsPagination {...activePage.pagination} itemLabel={activePageLabel} />
+
       {/* TAB 1: Invoices Table */}
       {activeTab === "invoices" && (
         <>
-          <div className="hidden md:block apple-card rounded-2xl overflow-hidden shadow-2xs">
+          {showTable && <div className="apple-card rounded-2xl overflow-hidden shadow-2xs">
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b border-black/[0.06] bg-[#FBFBFC] text-[#86868B] font-semibold text-[11px]">
@@ -543,7 +554,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/[0.04]">
-                {filteredInvoices.map((inv) => {
+                {invoicePage.visibleItems.map((inv) => {
                   const isPaid = inv.status === "PAID";
                   const isReturn = inv.status === "RETURNED";
                   const remainingDue = Math.max(0, inv.total_amount - (inv.paid_amount || 0));
@@ -635,11 +646,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 })}
               </tbody>
             </table>
-          </div>
+          </div>}
 
-          {/* Mobile Card List (< md) */}
-          <div className="md:hidden space-y-2.5">
-            {filteredInvoices.map((inv) => {
+          {!showTable && <div className="space-y-2.5">
+            {invoicePage.visibleItems.map((inv) => {
               const remainingDue = Math.max(0, inv.total_amount - (inv.paid_amount || 0));
               const isReturn = inv.status === "RETURNED";
 
@@ -708,13 +718,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 </div>
               );
             })}
-          </div>
+          </div>}
         </>
       )}
 
       {/* TAB 2: Quotations Table */}
       {activeTab === "estimates" && (
-        <div className="apple-card rounded-2xl overflow-hidden shadow-2xs">
+        <div className="apple-card rounded-2xl overflow-x-auto shadow-2xs">
           <table className="w-full text-xs text-left">
             <thead>
               <tr className="border-b border-black/[0.06] bg-[#FBFBFC] text-[#86868B] font-semibold text-[11px]">
@@ -727,7 +737,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-black/[0.04]">
-              {filteredEstimates.map((est) => (
+              {estimatePage.visibleItems.map((est) => (
                 <tr key={est.id} className="hover:bg-[#FBFBFC] transition-colors">
                   <td className="py-3.5 px-4 font-mono font-bold text-xs text-[#1D1D1F]">
                     {est.estimate_number}
@@ -785,7 +795,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
       {/* TAB 3: Purchase Returns Table */}
       {activeTab === "returns" && (
-        <div className="apple-card rounded-2xl overflow-hidden shadow-2xs">
+        <div className="apple-card rounded-2xl overflow-x-auto shadow-2xs">
           <table className="w-full text-xs text-left">
             <thead>
               <tr className="border-b border-black/[0.06] bg-[#FBFBFC] text-[#86868B] font-semibold text-[11px]">
@@ -797,7 +807,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-black/[0.04]">
-              {filteredReturns.map((ret) => (
+              {returnPage.visibleItems.map((ret) => (
                 <tr key={ret.id} className="hover:bg-[#FBFBFC] transition-colors">
                   <td className="py-3.5 px-4 font-mono font-bold text-xs text-[#FF3B30]">
                     {ret.return_number}

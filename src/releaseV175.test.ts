@@ -170,12 +170,18 @@ describe("v1.7.5 Release Hygiene, Option A Contract & Print Pipeline", () => {
     }
   });
 
-  test("uninstall.sh version matches APP_VERSION", () => {
-    const uninstallSh = fs.readFileSync(
-      path.resolve(import.meta.dir, "..", "uninstall.sh"),
-      "utf8"
+  test("Windows-only version bumps skip Linux distribution files", () => {
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/release-cli.ts", "bump", "99.0.0", "--windows-only", "--dry-run"],
+      { cwd: path.resolve(import.meta.dir, ".."), encoding: "utf8" }
     );
-    expect(uninstallSh).toContain(`VERSION="${APP_VERSION}"`);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("install.ps1");
+    expect(result.stdout).toContain("nsis/EULA.txt");
+    for (const file of ["install.sh", "update.sh", "uninstall.sh", "PKGBUILD", "lynterminal.desktop"]) {
+      expect(result.stdout).not.toContain(file);
+    }
   });
 
   test("printAlignmentTestSlip isolates slip under printing-doc and cleans up on afterprint", () => {

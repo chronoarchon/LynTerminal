@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { MobileNavBar } from "./components/MobileNavBar";
@@ -8,7 +8,7 @@ import ErrorBoundary from "./components/common/ErrorBoundary";
 import { CurrencyProvider } from "./context/CurrencyContext";
 import { gstApi } from "./modules/india_gst/gstApi";
 import type { GstSettings } from "./modules/india_gst/gstTypes";
-import type { Settings, Item, Party, Invoice, DashboardSummary, AuthState, LicenseStatus } from "./types";
+import type { Settings, Item, Party, Invoice, DashboardSummary, AuthState, LicenseStatus, BankAccount, Expense } from "./types";
 import { api } from "./services/api";
 import { isWindowsEdition } from "./utils/platform";
 
@@ -93,6 +93,14 @@ export function AppContent() {
   const [parties, setParties] = useState<Party[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [dashboardDetails, setDashboardDetails] = useState<{ bankAccounts: BankAccount[]; expenses: Expense[] }>({
+    bankAccounts: [],
+    expenses: [],
+  });
+  const dashboardRequested = useRef(false);
+  const dashboardRequest = useRef(0);
+  const dataRequest = useRef(0);
+  const isDashboardActive = useRef(false);
   const [authState, setAuthState] = useState<AuthState | null>(null);
   const [isSetupOpen, setIsSetupOpen] = useState(() => {
     if (typeof window !== "undefined") {
@@ -128,13 +136,26 @@ export function AppContent() {
     }
   }, []);
 
-  const handleUnlocked = useCallback(() => {
-    setIsLocked(false);
-    loadAllData();
+  const loadDashboardDetails = useCallback(async () => {
+    const request = ++dashboardRequest.current;
+    const [bankAccounts, expenses] = await Promise.allSettled([
+      api.listBankAccounts(),
+      api.listExpenses(),
+    ]);
+    if (request !== dashboardRequest.current) return;
+    if (bankAccounts.status === "rejected") console.error("Error fetching bank accounts:", bankAccounts.reason);
+    if (expenses.status === "rejected") console.error("Error fetching expenses:", expenses.reason);
+    setDashboardDetails((previous) => ({
+      bankAccounts: bankAccounts.status === "fulfilled" ? bankAccounts.value : previous.bankAccounts,
+      expenses: expenses.status === "fulfilled" ? expenses.value : previous.expenses,
+    }));
+    if (bankAccounts.status === "rejected" || expenses.status === "rejected") dashboardRequested.current = false;
   }, []);
 
-  // Two-phase central data loader: instant metadata unblocks UI, heavy lists stream non-blocking
+  // Let metadata unlock the shell while the larger datasets load.
   const loadAllData = useCallback(async () => {
+    const request = ++dataRequest.current;
+    dashboardRequest.current++;
     try {
       // Phase 1: Essential configuration & security check (sub-10ms)
       const [fetchedSettings, fetchedAuth, fetchedGstSettings, fetchedLicense] = await Promise.all([
@@ -156,6 +177,7 @@ export function AppContent() {
         }),
       ]);
 
+      if (request !== dataRequest.current) return;
       if (fetchedSettings) setSettings(fetchedSettings);
       if (fetchedGstSettings) setGstSettings(fetchedGstSettings);
       if (fetchedLicense) {
@@ -179,24 +201,45 @@ export function AppContent() {
       // Unblock UI skeleton immediately!
       setInitialLoading(false);
 
-      // Phase 2: Asynchronously stream catalog, ledger, and metrics in background
-      Promise.all([
-        api.listItems().then((it) => setItems(it)).catch(console.error),
-        api.listParties().then((pa) => setParties(pa)).catch(console.error),
-        api.listInvoices().then((inv) => setInvoices(inv)).catch(console.error),
-        api.getDashboardSummary().then((sum) => setSummary(sum)).catch(console.error),
-      ]).catch(console.error);
+      const refreshDashboard = isDashboardActive.current;
+      dashboardRequested.current = refreshDashboard;
+      const [itemsResult, partiesResult, invoicesResult, summaryResult] = await Promise.allSettled([
+        api.listItems(),
+        api.listParties(),
+        api.listInvoices(),
+        api.getDashboardSummary(),
+        refreshDashboard ? loadDashboardDetails() : Promise.resolve(),
+      ]);
+
+      if (request !== dataRequest.current) return;
+      if (itemsResult.status === "fulfilled") setItems(itemsResult.value);
+      if (partiesResult.status === "fulfilled") setParties(partiesResult.value);
+      if (invoicesResult.status === "fulfilled") setInvoices(invoicesResult.value);
+      if (summaryResult.status === "fulfilled") setSummary(summaryResult.value);
+      for (const result of [itemsResult, partiesResult, invoicesResult, summaryResult]) {
+        if (result.status === "rejected") console.error(result.reason);
+      }
     } catch (err) {
       console.error("Fatal error loading LynTerminal data:", err);
-      setInitialLoading(false);
+      if (request === dataRequest.current) setInitialLoading(false);
     }
-  }, []);
+  }, [loadDashboardDetails]);
+
+  const handleUnlocked = useCallback(() => {
+    setIsLocked(false);
+    void loadAllData();
+  }, [loadAllData]);
 
   useEffect(() => {
-    // Instantly reveal and focus window when React mounts
-    api.showMainWindow().catch(() => {});
-    loadAllData();
+    void loadAllData();
   }, [loadAllData]);
+
+  useEffect(() => {
+    isDashboardActive.current = activeTab === "dashboard";
+    if (initialLoading || !isDashboardActive.current || dashboardRequested.current) return;
+    dashboardRequested.current = true;
+    void loadDashboardDetails();
+  }, [activeTab, initialLoading, loadDashboardDetails]);
 
   const isGstActive = settings.currency_code === "INR" && (gstSettings?.is_enabled ?? true);
 
@@ -324,6 +367,10 @@ export function AppContent() {
             summary={summary}
             settings={settings}
             parties={parties}
+            items={items}
+            invoices={invoices}
+            bankAccounts={dashboardDetails.bankAccounts}
+            expenses={dashboardDetails.expenses}
             gstSettings={gstSettings}
             onNavigate={setActiveTab}
             onRefresh={loadAllData}

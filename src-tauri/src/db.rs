@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 176;
+pub const CURRENT_SCHEMA_VERSION: i32 = 178;
 
 // Authoritative Ed25519 Public Key for WinterShogun WSACT2 Activation Certificates (32 bytes, non-secret).
 const LICENSE_CERT_PUBLIC_KEY: [u8; 32] = [
@@ -1489,6 +1489,11 @@ impl DatabaseManager {
 
         Self::add_column_if_missing(conn, "invoices", "reference", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "invoices", "bank_account_id", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "invoices", "return_of_invoice_id", "TEXT")?;
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_return_source
+             ON invoices(return_of_invoice_id) WHERE return_of_invoice_id IS NOT NULL;",
+        )?;
         Self::add_column_if_missing(conn, "expenses", "created_at", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "payments", "bank_account_id", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "bank_accounts", "account_type", "TEXT NOT NULL DEFAULT 'Current Account'")?;

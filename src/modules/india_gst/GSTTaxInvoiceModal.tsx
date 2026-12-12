@@ -172,15 +172,15 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
       const pdf = await generatePdfObject();
       if (!pdf) throw new Error("Could not synthesize invoice layout");
 
-      // Persist client bytes through backend storage
+      const number = docFormat === "A4" ? invoice.invoice_number : `${invoice.invoice_number}-${docFormat}`;
       const arrayBuffer = pdf.output("arraybuffer");
       const uint8Array = new Uint8Array(arrayBuffer);
       const savedPath = await api.saveInvoicePdfFile(
-        `GST-${invoice.invoice_number}`,
+        `GST-${number}`,
         uint8Array
       );
 
-      pdf.save(`GST_Tax_Invoice_${invoice.invoice_number}.pdf`);
+      pdf.save(`GST_Tax_Invoice_${number}.pdf`);
 
       toast({
         message: `GST Tax Invoice saved to ${savedPath}`,

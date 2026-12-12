@@ -440,7 +440,7 @@ export const GSTR1ReportView: React.FC = () => {
                   {reportData.b2cl.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-10 text-center text-neutral-400">
-                        Zero interstate consumer invoices exceeding ₹2,50,000 threshold.
+                        No interstate consumer invoices above the applicable threshold.
                       </td>
                     </tr>
                   ) : (

@@ -2970,7 +2970,9 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
     // 1. Total Sales (Gross Sales - Sales Returns)
     let gross_sales: f64 = conn
         .query_row(
-            "SELECT COALESCE(SUM(total_amount), 0.0) FROM invoices WHERE invoice_type = 'SALE' AND status NOT IN ('RETURNED', 'CANCELLED')",
+            "SELECT COALESCE(SUM(total_amount), 0.0) FROM invoices i
+             WHERE invoice_type = 'SALE' AND status != 'CANCELLED'
+               AND (status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))",
             [],
             |r| r.get(0),
         )
@@ -3063,7 +3065,9 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
     // 7. Sales Count & Low Stock Alert
     let sales_count: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM invoices WHERE invoice_type = 'SALE' AND status NOT IN ('RETURNED', 'CANCELLED')",
+            "SELECT COUNT(*) FROM invoices i
+             WHERE invoice_type = 'SALE' AND status != 'CANCELLED'
+               AND (status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))",
             [],
             |r| r.get(0),
         )
@@ -3093,7 +3097,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
              FROM invoice_items ii
              JOIN invoices inv ON ii.invoice_id = inv.id
              LEFT JOIN items it ON ii.item_id = it.id
-             WHERE inv.invoice_type IN ('SALE', 'RETURN') AND inv.status NOT IN ('RETURNED', 'CANCELLED')",
+             WHERE inv.invoice_type IN ('SALE', 'RETURN') AND inv.status != 'CANCELLED'
+               AND (inv.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = inv.id))",
             [],
             |r| r.get(0),
         )
@@ -3264,7 +3269,7 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
     })
 }
 
-pub fn get_daybook_internal(conn: &rusqlite::Connection, date: &str) -> Result<Vec<DaybookEntry>, String> {
+fn read_daybook(conn: &Connection, date: &str) -> Result<(CashShift, Vec<DaybookEntry>), String> {
     let mut timed: Vec<(String, usize, DaybookEntry)> = Vec::new();
     let mut seq: usize = 0;
 
@@ -3763,6 +3768,8 @@ pub fn get_daybook_internal(conn: &rusqlite::Connection, date: &str) -> Result<V
 
     timed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
+    let opening_cash = (running_balance * 100.0).round() / 100.0;
+    running_balance = opening_cash;
     let mut entries = Vec::with_capacity(timed.len());
     for (_, _, mut entry) in timed {
         running_balance = ((running_balance + entry.cash_in - entry.cash_out) * 100.0).round() / 100.0;
@@ -3770,7 +3777,29 @@ pub fn get_daybook_internal(conn: &rusqlite::Connection, date: &str) -> Result<V
         entries.push(entry);
     }
 
-    Ok(entries)
+    let shift = CashShift {
+        opening_cash,
+        net_cash: ((running_balance - opening_cash) * 100.0).round() / 100.0,
+        expected_cash: running_balance,
+    };
+    Ok((shift, entries))
+}
+
+pub fn get_daybook_internal(conn: &Connection, date: &str) -> Result<Vec<DaybookEntry>, String> {
+    read_daybook(conn, date).map(|(_, entries)| entries)
+}
+
+pub fn get_cash_shift_internal(conn: &Connection, date: &str) -> Result<CashShift, String> {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map_err(|_| "Select a valid shift date".to_string())?;
+    read_daybook(conn, date).map(|(shift, _)| shift)
+}
+
+#[tauri::command]
+pub fn get_cash_shift(date: String, state: State<'_, Mutex<AppState>>) -> Result<CashShift, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    get_cash_shift_internal(&conn, &date)
 }
 
 #[tauri::command]
@@ -3832,7 +3861,11 @@ pub fn seed_demo_data(days: i32, state: State<'_, Mutex<AppState>>) -> Result<St
 }
 
 pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, String> {
-    conn.execute_batch("PRAGMA foreign_keys = OFF;").ok();
+    let num_days = if days <= 0 { 30 } else { days };
+    let now_date = Local::now().date_naive();
+    let opening_date = now_date.checked_sub_days(chrono::Days::new(num_days as u64))
+        .ok_or_else(|| "Demo data date range is out of bounds".to_string())?;
+    let opening_date = opening_date.format("%Y-%m-%d").to_string();
     {
         let tx = conn.transaction().map_err(|e| e.to_string())?;
 
@@ -3902,7 +3935,6 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
         ];
 
         let mut item_ids = Vec::new();
-        let now_date = Local::now().date_naive();
 
         for it in &items_data {
             let id = Uuid::new_v4().to_string();
@@ -3915,7 +3947,7 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     id, it.0, it.1, it.2, it.3, it.4, it.5, it.6, it.7, it.8, it.9,
-                    now_date.format("%Y-%m-%d").to_string(),
+                    opening_date,
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -3931,10 +3963,10 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                     it.0,
                     it.7,
                     it.7,
-                    now_date.format("%Y-%m-%d").to_string(),
+                    opening_date,
                 ],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
         }
 
         // 2. Seed Parties with zero opening balance so current_balance reconciles 100% with seeded open invoices
@@ -3962,14 +3994,13 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                 "INSERT INTO parties (id, name, party_type, phone, email, address,
                                      tax_number, opening_balance, current_balance, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![id, p.0, p.1, p.2, p.3, p.4, p.5, p.6, p.7, now_date.format("%Y-%m-%d").to_string()],
+                params![id, p.0, p.1, p.2, p.3, p.4, p.5, p.6, p.7, opening_date],
             )
             .map_err(|e| e.to_string())?;
         }
 
         // 3. Generate realistic sales, purchases, and expenses
         let payment_methods = ["CASH", "CARD", "TRANSFER", "UPI"];
-        let num_days = if days <= 0 { 30 } else { days };
         let mut inv_counter = 1;
 
         for d in (0..num_days).rev() {
@@ -4007,7 +4038,7 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                         format!("{}T09:00:00", date_str),
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
 
                 for (it, qty, cost, line_tot) in [(it1, qty1, cost1, line_tot1), (it2, qty2, cost2, line_tot2)] {
                     tx.execute(
@@ -4015,16 +4046,16 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0.0, 0.0, ?8)",
                         params![Uuid::new_v4().to_string(), pur_id, it.0, it.1, qty, it.4, cost, line_tot],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?;
 
-                    tx.execute("UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2", params![qty, it.0]).ok();
-                    let cur_s: f64 = tx.query_row("SELECT stock_quantity FROM items WHERE id = ?1", params![it.0], |r| r.get(0)).unwrap_or(0.0);
+                    tx.execute("UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2", params![qty, it.0]).map_err(|e| e.to_string())?;
+                    let cur_s: f64 = tx.query_row("SELECT stock_quantity FROM items WHERE id = ?1", params![it.0], |r| r.get(0)).map_err(|e| e.to_string())?;
                     tx.execute(
                         "INSERT INTO stock_movements (id, item_id, item_name, change_quantity, quantity_after, movement_type, reference_id, timestamp, notes)
                          VALUES (?1, ?2, ?3, ?4, ?5, 'PURCHASE', ?6, ?7, 'Restocking order')",
                         params![Uuid::new_v4().to_string(), it.0, it.1, qty, cur_s, pur_num, date_str],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?;
                 }
 
                 if pur_paid > 0.0 {
@@ -4033,13 +4064,13 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                          VALUES (?1, ?2, ?3, ?4, ?5, 'OUT', 'TRANSFER', ?6, ?7, 'Supplier bill settled')",
                         params![Uuid::new_v4().to_string(), pur_id, ven.0, ven.1, pur_paid, date_str, pur_num],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?;
                 } else {
                     tx.execute(
                         "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
                         params![pur_subtotal, ven.0],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?;
                 }
             }
 
@@ -4099,8 +4130,24 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                     )
                     .map_err(|e| e.to_string())?;
 
-                    tx.execute("UPDATE items SET stock_quantity = MAX(0.0, stock_quantity - ?1) WHERE id = ?2", params![li.2, li.0]).ok();
-                    let cur_s: f64 = tx.query_row("SELECT stock_quantity FROM items WHERE id = ?1", params![li.0], |r| r.get(0)).unwrap_or(0.0);
+                    let current: f64 = tx.query_row(
+                        "SELECT stock_quantity FROM items WHERE id = ?1",
+                        [&li.0],
+                        |row| row.get(0),
+                    ).map_err(|e| e.to_string())?;
+                    if current < li.2 {
+                        let replenishment = 25.0;
+                        tx.execute("UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2", params![replenishment, li.0])
+                            .map_err(|e| e.to_string())?;
+                        tx.execute(
+                            "INSERT INTO stock_movements (id, item_id, item_name, change_quantity, quantity_after,
+                                                          movement_type, reference_id, timestamp, notes)
+                             VALUES (?1, ?2, ?3, ?4, ?5, 'ADJUSTMENT', ?6, ?7, 'Demo inventory replenishment')",
+                            params![Uuid::new_v4().to_string(), li.0, li.1, replenishment, current + replenishment, inv_num, date_str],
+                        ).map_err(|e| e.to_string())?;
+                    }
+                    tx.execute("UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2", params![li.2, li.0]).map_err(|e| e.to_string())?;
+                    let cur_s: f64 = tx.query_row("SELECT stock_quantity FROM items WHERE id = ?1", params![li.0], |r| r.get(0)).map_err(|e| e.to_string())?;
                     tx.execute(
                         "INSERT INTO stock_movements (id, item_id, item_name, change_quantity,
                                                       quantity_after, movement_type, reference_id,
@@ -4110,7 +4157,7 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                             Uuid::new_v4().to_string(), li.0, li.1, -li.2, cur_s, inv_num, date_str,
                         ],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?;
                 }
 
                 if paid > 0.0 {
@@ -4132,7 +4179,7 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                         "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
                         params![unpaid, cust.0],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?;
                 }
             }
 
@@ -4153,7 +4200,7 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
                      VALUES (?1, ?2, ?3, ?4, ?5, 'Cash', 'Operating store expenditure')",
                     params![Uuid::new_v4().to_string(), exp.0, exp.1, exp.2, date_str],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         }
 
@@ -4164,20 +4211,16 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
             "DEMO",
             &format!("Generated {} days of commercial business data", num_days),
         )
-        .ok();
+        .map_err(|e| e.to_string())?;
 
+        let (_, bank_balance) = calculate_liquidity_internal(&tx)?;
+        tx.execute(
+            "UPDATE bank_accounts SET current_balance = ?1 WHERE is_primary = 1",
+            [bank_balance],
+        ).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
 
-    let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
-    if let Ok((_, bank_bal)) = calculate_liquidity_internal(conn) {
-        let _ = conn.execute(
-            "UPDATE bank_accounts SET current_balance = ?1 WHERE is_primary = 1",
-            params![bank_bal],
-        );
-    }
-
-    let num_days = if days <= 0 { 30 } else { days };
     Ok(format!("Successfully generated {} days of business records.", num_days))
 }
 
@@ -4767,12 +4810,61 @@ pub fn quick_create_product(
 // INVOICE RETURN & VOID RESTOCK LOGIC
 // ----------------------------------------------------------------------------
 
+fn issue_sales_credit_note(
+    conn: &Connection,
+    source_id: &str,
+    date: &str,
+    timestamp: &str,
+    reason: &str,
+) -> Result<(String, String), String> {
+    let id = Uuid::new_v4().to_string();
+    let sequence = next_sequence_number(conn, "invoices", "invoice_number", "CN-");
+    let number = format!("CN-{sequence:05}");
+    conn.execute(
+        "INSERT INTO invoices (id, invoice_number, invoice_type, party_id, party_name, invoice_date, due_date,
+                               subtotal, discount_amount, tax_amount, total_amount, paid_amount,
+                               status, payment_method, notes, created_at, reference, return_of_invoice_id)
+         SELECT ?1, ?2, 'RETURN', party_id, party_name, ?3, ?3, subtotal, discount_amount, tax_amount,
+                total_amount, 0.0, 'PAID', 'Credit Note', ?4, ?5, invoice_number, id
+         FROM invoices WHERE id = ?6",
+        params![id, number, date, reason, timestamp, source_id],
+    ).map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total)
+         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total
+         FROM invoice_items WHERE invoice_id = ?2 ORDER BY rowid",
+        params![id, source_id],
+    ).map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO gst_invoices (invoice_id, place_of_supply, pos_state_code, pos_state_name, supplier_gstin, customer_gstin,
+                                  is_interstate, is_reverse_charge, cgst_amount, sgst_amount, igst_amount, cess_amount, round_off, bill_reference_type)
+         SELECT ?1, place_of_supply, pos_state_code, pos_state_name, supplier_gstin, customer_gstin,
+                is_interstate, is_reverse_charge, cgst_amount, sgst_amount, igst_amount, cess_amount, round_off, 'Agst Ref'
+         FROM gst_invoices WHERE invoice_id = ?2",
+        params![id, source_id],
+    ).map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO gst_invoice_items (id, invoice_id, item_id, hsn_code, quantity, unit, rate, discount_amount,
+                                        taxable_amount, tax_rate, cgst_rate, cgst_amount, sgst_rate, sgst_amount,
+                                        igst_rate, igst_amount, cess_rate, cess_amount, line_total)
+         SELECT ?1 || ':' || id, ?1, item_id, hsn_code, quantity, unit, rate, discount_amount,
+                taxable_amount, tax_rate, cgst_rate, cgst_amount, sgst_rate, sgst_amount,
+                igst_rate, igst_amount, cess_rate, cess_amount, line_total
+         FROM gst_invoice_items WHERE invoice_id = ?2 ORDER BY rowid",
+        params![id, source_id],
+    ).map_err(|e| e.to_string())?;
+    Ok((id, number))
+}
+
 pub fn void_or_delete_invoice_internal(
     conn: &mut rusqlite::Connection,
     invoice_id: String,
     action: String, // "RETURN" | "CANCEL"
     reason: String,
 ) -> Result<bool, String> {
+    if action != "RETURN" && action != "CANCEL" {
+        return Err("Select a valid invoice action".into());
+    }
     let now = Local::now().to_rfc3339();
     let today = Local::now().format("%Y-%m-%d").to_string();
 
@@ -4887,6 +4979,11 @@ pub fn void_or_delete_invoice_internal(
 
         // 2. Adjust customer/vendor ledger & payments/bank balances
         if action == "RETURN" {
+            let credit_note = if invoice_type == "SALE" {
+                Some(issue_sales_credit_note(&tx, &invoice_id, &today, &now, &reason)?)
+            } else {
+                None
+            };
             let unpaid = total_amount - paid_amount;
             if let Some(p_id) = party_id.as_ref() {
                 if unpaid.abs() > 0.0001 {
@@ -4988,33 +5085,48 @@ pub fn void_or_delete_invoice_internal(
                         ).ok();
                     }
 
-                    // For registered parties OR Walk-in chunks that came from `payments` rows, insert countervailing refund row(s)
-                    // so Step 2 of calculate_liquidity_internal cancels out cleanly.
-                    // (Initial POS Walk-in front tenders are excluded automatically once status = 'RETURNED'.)
-                    if party_id.is_some() || from_payments {
+                    // Persist the original walk-in tender before RETURNED removes it from the
+                    // derived invoice liquidity. The refund then belongs to the credit-note date.
+                    if credit_note.is_some() && party_id.is_none() && !from_payments {
+                        tx.execute(
+                            "INSERT INTO payments (id, invoice_id, party_id, party_name, amount, payment_type,
+                                                   payment_method, payment_date, reference, notes, bank_account_id)
+                             SELECT ?1, id, NULL, party_name, ?2, 'IN', ?3, invoice_date, invoice_number,
+                                    'Original walk-in tender', ?4 FROM invoices WHERE id = ?5",
+                            params![Uuid::new_v4().to_string(), chunk_amt, refund_method,
+                                    refund_bank_id.as_deref().unwrap_or(""), invoice_id],
+                        ).map_err(|e| e.to_string())?;
+                    }
+                    if credit_note.is_some() || party_id.is_some() || from_payments {
                         let refund_type = if invoice_type == "PURCHASE" { "IN" } else { "OUT" };
+                        let (refund_id, refund_number) = credit_note.as_ref()
+                            .map(|(id, number)| (id.as_str(), number.as_str()))
+                            .unwrap_or((&invoice_id, &invoice_number));
                         tx.execute(
                             "INSERT INTO payments (id, invoice_id, party_id, party_name, amount,
                                                   payment_type, payment_method, payment_date, reference, notes, bank_account_id)
                              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'Refund for Return', ?10)",
                             params![
                                 Uuid::new_v4().to_string(),
-                                invoice_id,
+                                refund_id,
                                 party_id.as_deref(),
                                 party_name,
                                 chunk_amt,
                                 refund_type,
                                 refund_method,
                                 today,
-                                invoice_number,
+                                refund_number,
                                 refund_bank_id.as_deref().unwrap_or(""),
                             ],
-                        ).ok();
+                        ).map_err(|e| e.to_string())?;
                     }
                 }
             }
 
-            tx.execute("DELETE FROM bill_settlements WHERE invoice_id = ?1", params![invoice_id]).ok();
+            if credit_note.is_none() {
+                tx.execute("DELETE FROM bill_settlements WHERE invoice_id = ?1", params![invoice_id])
+                    .map_err(|e| e.to_string())?;
+            }
             tx.execute(
                 "UPDATE invoices SET status = 'RETURNED', paid_amount = 0.0, notes = notes || ?1 WHERE id = ?2",
                 params![format!(" [RETURN: {}]", reason), invoice_id],
@@ -5297,17 +5409,31 @@ pub fn list_purchase_orders(
 // Feature 4: Daily Shift Closing (Z-Report)
 #[tauri::command]
 pub fn record_cash_closing(
-    mut closing: CashClosing,
+    closing: CashClosing,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<CashClosing, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    let closing = record_cash_closing_internal(&conn, closing)?;
+    let _ = create_database_backup_internal(&conn);
+    Ok(closing)
+}
+
+pub fn record_cash_closing_internal(conn: &Connection, mut closing: CashClosing) -> Result<CashClosing, String> {
+    if !closing.actual_cash.is_finite() || closing.actual_cash < 0.0 {
+        return Err("Counted cash must be zero or greater".into());
+    }
+    let shift = get_cash_shift_internal(conn, &closing.shift_date)?;
+    closing.opening_cash = shift.opening_cash;
+    closing.sales_cash = shift.net_cash;
+    closing.expected_cash = shift.expected_cash;
 
     if closing.id.is_empty() {
         closing.id = Uuid::new_v4().to_string();
     }
     closing.closed_at = Local::now().to_rfc3339();
-    closing.variance = closing.actual_cash - closing.expected_cash;
+    closing.actual_cash = (closing.actual_cash * 100.0).round() / 100.0;
+    closing.variance = ((closing.actual_cash - closing.expected_cash) * 100.0).round() / 100.0;
 
     conn.execute(
         "INSERT INTO cash_closings (id, shift_date, opening_cash, sales_cash, expected_cash, actual_cash, variance, notes, closed_at)
@@ -5326,14 +5452,12 @@ pub fn record_cash_closing(
     ).map_err(|e| e.to_string())?;
 
     DatabaseManager::log_audit(
-        &conn,
+        conn,
         "CLOSE_SHIFT",
         "CASH_REGISTER",
         &closing.id,
-        &format!("Z-Report shift closed. Variance: ${:.2}", closing.variance),
+        &format!("Z-Report shift closed. Variance: {:.2}", closing.variance),
     ).ok();
-
-    let _ = create_database_backup_internal(&conn);
 
     Ok(closing)
 }
@@ -7316,104 +7440,78 @@ pub fn record_loan_transaction(
     payload: LoanTransactionPayload,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<bool, String> {
-    if payload.amount <= 0.0 || !payload.amount.is_finite() {
-        return Err("Loan transaction amount must be greater than zero".into());
-    }
-
     let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-    let is_bank = !payload.account_type.to_uppercase().contains("CASH");
-    let resolved_bank_id: Option<String> = if is_bank {
-        Some(
-            payload
-                .bank_account_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| ensure_primary_bank_account(&conn)),
-        )
-    } else {
-        payload
-            .bank_account_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
-
-    if payload.transaction_type == "DRAWDOWN" {
-        // Borrowed capital injected into the business
-        conn.execute(
-            "UPDATE business_loans SET current_balance = current_balance + ?1 WHERE id = ?2",
-            params![payload.amount, payload.loan_id],
-        )
-        .map_err(|e| e.to_string())?;
-
-        if is_bank {
-            if let Some(ref bid) = resolved_bank_id {
-                conn.execute(
-                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                    params![payload.amount, bid],
-                )
-                .ok();
-            }
-        }
-
-        DatabaseManager::log_audit(
-            &conn,
-            "DRAWDOWN",
-            "BUSINESS_LOAN",
-            &payload.loan_id,
-            &format!("Injected loan capital of {:.2} into business: {}", payload.amount, payload.notes),
-        )
-        .ok();
-    } else {
-        // Repaying loan / paying monthly installment
-        conn.execute(
-            "UPDATE business_loans SET current_balance = MAX(0.0, current_balance - ?1) WHERE id = ?2",
-            params![payload.amount, payload.loan_id],
-        )
-        .map_err(|e| e.to_string())?;
-
-        let balance: f64 = conn
-            .query_row("SELECT current_balance FROM business_loans WHERE id = ?1", params![payload.loan_id], |r| r.get(0))
-            .unwrap_or(0.0);
-
-        if balance <= 0.005 {
-            conn.execute("UPDATE business_loans SET status = 'PAID_OFF' WHERE id = ?1", params![payload.loan_id]).ok();
-        }
-
-        if is_bank {
-            if let Some(ref bid) = resolved_bank_id {
-                conn.execute(
-                    "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
-                    params![payload.amount, bid],
-                )
-                .ok();
-            }
-        }
-
-        DatabaseManager::log_audit(
-            &conn,
-            "REPAYMENT",
-            "BUSINESS_LOAN",
-            &payload.loan_id,
-            &format!("Repaid {:.2} against loan debt: {}", payload.amount, payload.notes),
-        )
-        .ok();
-    }
-
-    let tx_id = Uuid::new_v4().to_string();
-    let now = Local::now().to_rfc3339();
-    let _ = conn.execute(
-        "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![tx_id, payload.loan_id, payload.transaction_type, payload.account_type, resolved_bank_id, payload.amount, payload.notes, now],
-    );
-
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    record_loan_transaction_internal(&mut conn, payload)?;
     let _ = create_database_backup_internal(&conn);
     Ok(true)
+}
+
+pub fn record_loan_transaction_internal(conn: &mut Connection, payload: LoanTransactionPayload) -> Result<(), String> {
+    let amount_paisa = (payload.amount * 100.0).round();
+    if !amount_paisa.is_finite() || amount_paisa < 1.0 {
+        return Err("Loan transaction amount must be at least 0.01".into());
+    }
+    let direction = match payload.transaction_type.as_str() {
+        "DRAWDOWN" => 1.0,
+        "REPAYMENT" => -1.0,
+        _ => return Err("Select a valid loan transaction type".into()),
+    };
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let (balance, status): (f64, String) = tx.query_row(
+        "SELECT current_balance, status FROM business_loans WHERE id = ?1",
+        [&payload.loan_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ).map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => "Selected loan does not exist".into(),
+        _ => e.to_string(),
+    })?;
+    let balance_after = (balance * 100.0).round() + direction * amount_paisa;
+    if balance_after < 0.0 {
+        return Err("Repayment exceeds the outstanding loan balance".into());
+    }
+    let status = if balance_after == 0.0 {
+        "PAID_OFF"
+    } else if status == "PAID_OFF" {
+        "ACTIVE"
+    } else {
+        status.as_str()
+    };
+    let amount = amount_paisa / 100.0;
+
+    let bank_id = if payload.account_type.to_uppercase().contains("CASH") {
+        None
+    } else {
+        let id = payload.bank_account_id.as_deref().map(str::trim)
+            .filter(|id| !id.is_empty()).map(str::to_string)
+            .unwrap_or_else(|| ensure_primary_bank_account(&tx));
+        let updated = tx.execute(
+            "UPDATE bank_accounts SET current_balance = ROUND(current_balance + ?1, 2) WHERE id = ?2",
+            params![direction * amount, id],
+        ).map_err(|e| e.to_string())?;
+        if updated != 1 {
+            return Err("Selected bank account does not exist".into());
+        }
+        Some(id)
+    };
+
+    tx.execute(
+        "UPDATE business_loans SET current_balance = ?1, status = ?2 WHERE id = ?3",
+        params![balance_after / 100.0, status, payload.loan_id],
+    ).map_err(|e| e.to_string())?;
+
+    tx.execute(
+        "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![Uuid::new_v4().to_string(), payload.loan_id, payload.transaction_type, payload.account_type,
+                bank_id, amount, payload.notes, Local::now().to_rfc3339()],
+    ).map_err(|e| e.to_string())?;
+
+    DatabaseManager::log_audit(
+        &tx, &payload.transaction_type, "BUSINESS_LOAN", &payload.loan_id,
+        &format!("{:.2}: {}", amount, payload.notes),
+    ).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn pay_supplier_bill_internal(
@@ -8220,13 +8318,6 @@ pub fn pay_salary(
     payload: PaySalaryPayload,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<SalaryPayment, String> {
-    if payload.amount <= 0.0 || !payload.amount.is_finite() {
-        return Err("Salary payment amount must be greater than zero.".into());
-    }
-    if !payload.days_present.is_finite() || payload.days_present < 0.0 {
-        return Err("Days present must be zero or a valid non-negative number.".into());
-    }
-
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     pay_salary_internal(&mut conn, payload)
@@ -8241,6 +8332,14 @@ pub fn pay_salary_internal(
     }
     if !payload.days_present.is_finite() || payload.days_present < 0.0 {
         return Err("Days present must be zero or a valid non-negative number.".into());
+    }
+    let month_start = chrono::NaiveDate::parse_from_str(&format!("{}-01", payload.for_month), "%Y-%m-%d")
+        .map_err(|_| "Select a valid payroll month.".to_string())?;
+    let next_month = month_start.checked_add_months(chrono::Months::new(1))
+        .ok_or_else(|| "Select a valid payroll month.".to_string())?;
+    let max_days = (next_month - month_start).num_days();
+    if payload.days_present > max_days as f64 {
+        return Err(format!("Days present cannot exceed {max_days} for the selected payroll month."));
     }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
@@ -9212,7 +9311,7 @@ pub fn reset_password_with_recovery_code_internal(
         return Err(if msg.contains("Too many failed attempts") {
             msg
         } else {
-            "Invalid 18-character recovery key. Please check the code you recorded.".into()
+            "Invalid recovery key. Please check the key you recorded.".into()
         });
     }
 
@@ -9240,7 +9339,7 @@ pub fn reset_password_with_recovery_code_internal(
         "PASSWORD_RESET",
         "AUTH",
         &username,
-        "Master PIN reset successfully via 18-character recovery code",
+        "Master PIN reset successfully via recovery key",
     )
     .ok();
 
@@ -9401,7 +9500,7 @@ pub fn get_recovery_code_internal(conn: &Connection, password: Option<&str>) -> 
         return Ok(existing);
     }
 
-    // Auto-generate and persist an 18-character recovery key if none exists yet
+    // Generate and persist a recovery key when none exists.
     let raw = Uuid::new_v4().simple().to_string().to_uppercase();
     let generated = format!("LYN-{}-{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12], &raw[12..14]);
     conn.execute(

@@ -1,7 +1,7 @@
 [package]
 name = "lynterminal"
-version = "1.7.7"
-description = "LynTerminal v1.7.7 — Offline-First Business Management OS & India INR GST POS (Windows) / Multi-Currency POS (Linux)"
+version = "1.7.8"
+description = "LynTerminal v1.7.8 — Offline-First Business Management OS & India INR GST POS (Windows) / Multi-Currency POS (Linux)"
 authors = ["Wintershogun Tech Studio <support@wintershogun.tech>"]
 homepage = "https://lynterminal.wintershogun.tech"
 edition = "2024"

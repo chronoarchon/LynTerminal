@@ -385,6 +385,13 @@ pub struct CashClosing {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CashShift {
+    pub opening_cash: f64,
+    pub net_cash: f64,
+    pub expected_cash: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PurchaseOrder {
     pub id: String,
     pub po_number: String,

@@ -168,27 +168,26 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
     try {
       setIsExporting(true);
 
-      // 1. Generate & save genuine native vector PDF through Rust backend
+      const fileName = docFormat === "A4" ? invoice.invoice_number : `${invoice.invoice_number}-${docFormat}`;
       let savedPath = "";
-      try {
-        savedPath = await api.exportInvoicePdf(invoice.id);
-      } catch (err) {
-        console.warn("Backend vector PDF export fallback to canvas:", err);
+      if (docFormat === "A4") {
+        try {
+          savedPath = await api.exportInvoicePdf(invoice.id);
+        } catch (err) {
+          console.warn("Backend vector PDF export fallback to canvas:", err);
+        }
       }
 
-      // 2. Client-side canvas export for browser download & verification
       const pdf = await generatePdfObject();
       if (!pdf) throw new Error("Could not synthesize invoice layout");
 
-      // If backend save didn't return a path, persist the client bytes directly
       if (!savedPath) {
         const arrayBuffer = pdf.output("arraybuffer");
         const uint8Array = new Uint8Array(arrayBuffer);
-        savedPath = await api.saveInvoicePdfFile(invoice.invoice_number, uint8Array);
+        savedPath = await api.saveInvoicePdfFile(fileName, uint8Array);
       }
 
-      // Trigger browser download
-      pdf.save(`${invoice.invoice_number}.pdf`);
+      pdf.save(`${fileName}.pdf`);
 
       toast({
         message: `Tax Invoice PDF saved to ${savedPath}`,

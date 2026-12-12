@@ -99,7 +99,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
     setRecoveryError("");
 
     if (!recoveryCode.trim()) {
-      setRecoveryError("Please enter your 18-character recovery key.");
+      setRecoveryError("Please enter your recovery key.");
       return;
     }
     if (!/^\d{4}$/.test(newPassword)) {
@@ -252,7 +252,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-black tracking-tight">Reset Password</h3>
-                  <p className="text-[11px] text-neutral-500">18-Character Recovery Key</p>
+                  <p className="text-[11px] text-neutral-500">Workstation recovery key</p>
                 </div>
               </div>
 

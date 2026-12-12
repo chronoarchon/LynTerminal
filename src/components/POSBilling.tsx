@@ -26,6 +26,7 @@ import { InvoiceDocModal } from "./InvoiceDocModal";
 import { useAppleDialog } from "./common/AppleDialog";
 import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
 import { CurrencyIcon } from "./common/CurrencyIcon";
+import { ResultsPagination, useResultsPage } from "./common/ResultsPagination";
 import {
   useBarcodeScanner,
   findItemByBarcodeOrSku,
@@ -195,6 +196,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       );
     });
   }, [items, searchTerm, selectedCategory]);
+
+  const { visibleItems, pagination } = useResultsPage(filteredItems, JSON.stringify([searchTerm, selectedCategory]));
 
   const processScannedCode = (rawCode: string) => {
     const query = rawCode.trim();
@@ -842,9 +845,11 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           ))}
         </div>
 
+        <ResultsPagination {...pagination} />
+
         {/* Items Grid */}
-        <div className="flex-1 p-3.5 sm:p-4 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 content-start pb-20 lg:pb-6">
-          {filteredItems.map((item) => {
+        <div key={pagination.page} className="flex-1 p-3.5 sm:p-4 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 content-start pb-20 lg:pb-6">
+          {visibleItems.map((item) => {
             const isLowStock = item.stock_quantity <= item.min_stock_alert;
             const inCart = cart.find((ci) => ci.item_id === item.id);
 

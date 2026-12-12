@@ -10,6 +10,7 @@ const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 interface VersionTarget {
   file: string;
   label: string;
+  platform?: "linux" | "legacy";
   readVersion: (content: string) => string;
   updateVersion: (content: string, nextVersion: string) => string;
 }
@@ -65,6 +66,7 @@ const VERSION_TARGETS: VersionTarget[] = [
   {
     file: "install.sh",
     label: "install.sh",
+    platform: "linux",
     readVersion: (c) => c.match(/^VERSION="([^"]+)"/m)?.[1] ?? "",
     updateVersion: (c, v) => c.replace(/^VERSION="[^"]+"/m, `VERSION="${v}"`),
   },
@@ -94,18 +96,21 @@ const VERSION_TARGETS: VersionTarget[] = [
   {
     file: "update.sh",
     label: "update.sh",
+    platform: "linux",
     readVersion: (c) => c.match(/LATEST_TAG="v([^"]+)"/)?.[1] ?? "",
     updateVersion: (c, v) => c.replace(/LATEST_TAG="v[^"]+"/g, `LATEST_TAG="v${v}"`),
   },
   {
     file: "uninstall.sh",
     label: "uninstall.sh",
+    platform: "legacy",
     readVersion: (c) => c.match(/^VERSION="([^"]+)"/m)?.[1] ?? "",
     updateVersion: (c, v) => c.replace(/^VERSION="[^"]+"/m, `VERSION="${v}"`),
   },
   {
     file: "packaging/arch/PKGBUILD",
     label: "packaging/arch/PKGBUILD",
+    platform: "linux",
     readVersion: (c) => c.match(/^pkgver=([^\r\n]+)/m)?.[1]?.trim() ?? "",
     updateVersion: (c, v) =>
       c
@@ -115,6 +120,7 @@ const VERSION_TARGETS: VersionTarget[] = [
   {
     file: "public/lynterminal.desktop",
     label: "public/lynterminal.desktop",
+    platform: "linux",
     readVersion: (c) => c.match(/GenericName=POS & GST Accounting OS v([^\r\n]+)/)?.[1]?.trim() ?? "",
     updateVersion: (c, v) =>
       c
@@ -122,15 +128,11 @@ const VERSION_TARGETS: VersionTarget[] = [
         .replace(/Comment=LynTerminal v\d+\.\d+\.\d+/g, `Comment=LynTerminal v${v}`),
   },
   {
-    file: "README.md",
-    label: "README.md",
-    readVersion: (c) => c.match(/Distribution Packages \(v(\d+\.\d+\.\d+)\)/)?.[1] ?? "",
+    file: "src-tauri/nsis/EULA.txt",
+    label: "src-tauri/nsis/EULA.txt",
+    readVersion: (c) => c.match(/Windows Edition[^\r\n]* Version (\d+\.\d+\.\d+)/)?.[1] ?? "",
     updateVersion: (c, v) =>
-      c
-        .replace(/Distribution Packages \(v\d+\.\d+\.\d+\)/g, `Distribution Packages (v${v})`)
-        .replace(/releases\/download\/v\d+\.\d+\.\d+\//g, `releases/download/v${v}/`)
-        .replace(/lynterminal_\d+\.\d+\.\d+_/g, `lynterminal_${v}_`)
-        .replace(/lynterminal-\d+\.\d+\.\d+-1\./g, `lynterminal-${v}-1.`),
+      c.replace(/(Windows Edition[^\r\n]* Version )\d+\.\d+\.\d+/, (_match, prefix: string) => prefix + v),
   },
 ];
 
@@ -160,26 +162,30 @@ function runCmd(cmd: string, args: string[], cwd = ROOT): void {
 function cmdVersion(): number {
   const results = VERSION_TARGETS.map((target) => {
     const content = readRepoFile(target.file);
-    return { label: target.label, version: target.readVersion(content) };
+    return { ...target, version: target.readVersion(content) };
   });
-  const canonical = results[0]?.version;
+  const applicationVersion = results[0].version;
+  const linuxVersion = results.find((result) => result.file === "install.sh")?.version;
   let mismatch = false;
   for (const r of results) {
-    const ok = r.version === canonical && SEMVER_RE.test(r.version);
+    const expectedVersion = r.platform === "linux" ? linuxVersion
+      : r.platform === "legacy" ? r.version : applicationVersion;
+    const ok = r.version === expectedVersion && SEMVER_RE.test(r.version);
     if (!ok) mismatch = true;
     console.log(`${ok ? "[OK]  " : "[DIFF]"} ${r.label.padEnd(36)} ${r.version || "<MISSING>"}`);
   }
   return mismatch ? 1 : 0;
 }
 
-function cmdBump(nextVersion: string, dryRun: boolean): number {
+function cmdBump(nextVersion: string, dryRun: boolean, windowsOnly: boolean): number {
   if (!SEMVER_RE.test(nextVersion)) {
     console.error(`Error: '${nextVersion}' is not a valid semver (expected X.Y.Z).`);
     return 1;
   }
 
   let changed = 0;
-  for (const target of VERSION_TARGETS) {
+  const targets = windowsOnly ? VERSION_TARGETS.filter((target) => !target.platform) : VERSION_TARGETS;
+  for (const target of targets) {
     const before = readRepoFile(target.file);
     const after = target.updateVersion(before, nextVersion);
     const detectedAfter = target.readVersion(after);
@@ -216,7 +222,7 @@ function cmdCheck(opts: { skipRust: boolean; skipBuild: boolean }): number {
   if (cmdVersion() !== 0) {
     throw new Error("Version drift detected across workspace files. Run `bun run release bump <X.Y.Z>`.");
   }
-  assertGate(true, `Single-source version parity across ${VERSION_TARGETS.length} tracked files`);
+  assertGate(true, "Application and Linux distribution versions match their respective release targets");
 
   // 2. Option A updater disabled & keygen stripped static verification
   const dbRs = readRepoFile("src-tauri/src/db.rs");
@@ -403,11 +409,11 @@ function printHelp(): void {
 
 Usage:
   bun run release version
-  bun run release bump <X.Y.Z> [--dry-run]
+  bun run release bump <X.Y.Z> [--windows-only] [--dry-run]
   bun run release check [--skip-rust] [--skip-build]
   bun run release checksums <assets-dir> [--output <path>]
   bun run release verify-binary <binary-path>
-  bun run release prepare <X.Y.Z> [--dry-run] [--skip-rust] [--skip-build]
+  bun run release prepare <X.Y.Z> [--windows-only] [--dry-run] [--skip-rust] [--skip-build]
 `);
 }
 
@@ -420,6 +426,7 @@ function main(): number {
   }
 
   const dryRun = args.includes("--dry-run");
+  const windowsOnly = args.includes("--windows-only");
   const skipRust = args.includes("--skip-rust");
   const skipBuild = args.includes("--skip-build");
 
@@ -430,10 +437,10 @@ function main(): number {
     case "bump": {
       const ver = args[1];
       if (!ver || ver.startsWith("--")) {
-        console.error("Usage: bun run release bump <X.Y.Z> [--dry-run]");
+        console.error("Usage: bun run release bump <X.Y.Z> [--windows-only] [--dry-run]");
         return 1;
       }
-      return cmdBump(ver, dryRun);
+      return cmdBump(ver, dryRun, windowsOnly);
     }
     case "check":
     case "qa":
@@ -462,7 +469,7 @@ function main(): number {
         console.error("Usage: bun run release prepare <X.Y.Z> [--dry-run]");
         return 1;
       }
-      const bumpRc = cmdBump(ver, dryRun);
+      const bumpRc = cmdBump(ver, dryRun, windowsOnly);
       if (bumpRc !== 0) return bumpRc;
       if (dryRun) {
         console.log("\n[DRY-RUN] Skipping destructive release prepare tag; running QA checks...");

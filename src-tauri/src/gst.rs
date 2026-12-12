@@ -1,5 +1,5 @@
 use chrono::{DateTime, Local, NaiveDate};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Statement};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::State;
@@ -20,12 +20,44 @@ fn parse_flexible_date(raw: &str) -> Option<NaiveDate> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
         return Some(dt.date_naive());
     }
-    if trimmed.len() >= 10 {
-        if let Ok(d) = NaiveDate::parse_from_str(&trimmed[..10], "%Y-%m-%d") {
+    if let Some(date) = trimmed.get(..10) {
+        if let Ok(d) = NaiveDate::parse_from_str(date, "%Y-%m-%d") {
             return Some(d);
         }
     }
     None
+}
+
+fn gstin_state_code(gstin: &str) -> Option<&str> {
+    gstin.trim().get(..2).filter(|code| code.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn party_supply_state<'a>(profile_state: &'a str, gstin: &'a str, store_state: &'a str) -> &'a str {
+    let profile_state = profile_state.trim();
+    if profile_state.is_empty() {
+        gstin_state_code(gstin).unwrap_or(store_state.trim())
+    } else {
+        profile_state
+    }
+}
+
+fn split_core_gst_tax(tax: f64, is_interstate: bool) -> (f64, f64, f64) {
+    let tax_paisa = (tax * 100.0).round() as i64;
+    if is_interstate {
+        (0.0, 0.0, tax_paisa as f64 / 100.0)
+    } else {
+        let cgst_paisa = tax_paisa / 2 + tax_paisa % 2;
+        (cgst_paisa as f64 / 100.0, (tax_paisa - cgst_paisa) as f64 / 100.0, 0.0)
+    }
+}
+
+fn b2cl_threshold(invoice_date: &str) -> f64 {
+    let august_2024 = NaiveDate::from_ymd_opt(2024, 8, 1).unwrap();
+    if parse_flexible_date(invoice_date).is_some_and(|date| date < august_2024) {
+        250_000.0
+    } else {
+        100_000.0
+    }
 }
 
 fn extract_core_item_taxable_and_tax(
@@ -346,6 +378,122 @@ pub struct Gstr1HsnSummary {
     pub cgst_amount: f64,
     pub sgst_amount: f64,
     pub cess_amount: f64,
+}
+
+struct OutwardReportLines<'conn> {
+    gst: Statement<'conn>,
+    core: Statement<'conn>,
+    inclusive: bool,
+}
+
+impl<'conn> OutwardReportLines<'conn> {
+    fn new(conn: &'conn Connection, inclusive: bool) -> rusqlite::Result<Self> {
+        Ok(Self {
+            gst: conn.prepare(
+                "SELECT gi.hsn_code, COALESCE(ii.item_name, 'Goods / Services'),
+                        COALESCE(NULLIF(gi.unit, ''), 'PCS'), gi.tax_rate, gi.quantity,
+                        gi.line_total, gi.taxable_amount, gi.igst_amount, gi.cgst_amount,
+                        gi.sgst_amount, gi.cess_amount
+                 FROM gst_invoice_items gi LEFT JOIN invoice_items ii ON gi.id = ii.id
+                 WHERE gi.invoice_id = ?1 ORDER BY gi.rowid",
+            )?,
+            core: conn.prepare(
+                "SELECT COALESCE(gi.hsn_code, '8471'), ii.item_name,
+                        COALESCE(NULLIF(ii.unit, ''), 'PCS'), ii.tax_rate, ii.quantity,
+                        ii.line_total, ii.unit_price, ii.discount_percent
+                 FROM invoice_items ii LEFT JOIN gst_items gi ON ii.item_id = gi.item_id
+                 WHERE ii.invoice_id = ?1 ORDER BY ii.rowid",
+            )?,
+            inclusive,
+        })
+    }
+
+    fn for_invoice(
+        &mut self,
+        id: &str,
+        subtotal: f64,
+        taxable: f64,
+        tax: (f64, f64, f64, f64),
+    ) -> rusqlite::Result<Vec<Gstr1HsnSummary>> {
+        let rows = self.gst.query_map([id], |r| {
+            Ok(Gstr1HsnSummary {
+                hsn_code: r.get(0)?,
+                description: r.get(1)?,
+                uqc: r.get(2)?,
+                tax_rate: r.get(3)?,
+                total_quantity: r.get(4)?,
+                total_value: r.get(5)?,
+                taxable_value: r.get(6)?,
+                igst_amount: r.get(7)?,
+                cgst_amount: r.get(8)?,
+                sgst_amount: r.get(9)?,
+                cess_amount: r.get(10)?,
+            })
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        if !rows.is_empty() {
+            return Ok(rows);
+        }
+
+        let mut core = self.core.query_map([id], |r| {
+            Ok((
+                Gstr1HsnSummary {
+                    hsn_code: r.get(0)?,
+                    description: r.get(1)?,
+                    uqc: r.get(2)?,
+                    tax_rate: r.get(3)?,
+                    total_quantity: r.get(4)?,
+                    total_value: r.get(5)?,
+                    taxable_value: 0.0,
+                    igst_amount: 0.0,
+                    cgst_amount: 0.0,
+                    sgst_amount: 0.0,
+                    cess_amount: 0.0,
+                },
+                r.get::<_, f64>(6)?,
+                r.get::<_, f64>(7)?,
+            ))
+        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let line_total: f64 = core.iter().map(|(line, _, _)| line.total_value).sum();
+        let inclusive = self.inclusive && subtotal < line_total - 0.005;
+        let mut taxable_weight = 0.0;
+        let mut tax_weight = 0.0;
+        for (line, unit_price, discount) in &mut core {
+            let (base, line_tax, _) = extract_core_item_taxable_and_tax(
+                *unit_price, line.total_quantity, *discount, line.tax_rate, line.total_value, inclusive, 1.0,
+            );
+            taxable_weight += base;
+            tax_weight += line_tax;
+            line.taxable_value = taxable_weight;
+            line.igst_amount = tax_weight;
+        }
+
+        // Allocate from the recorded invoice totals in whole paisa. Rounding cumulative
+        // shares keeps the last allocated share exact across HSN, rate and tax groups.
+        let mut previous = [0_i64; 5];
+        let line_count = core.len();
+        for (index, (line, _, _)) in core.iter_mut().enumerate() {
+            let base_share = if taxable_weight > 0.0 {
+                line.taxable_value / taxable_weight
+            } else {
+                (index + 1) as f64 / line_count as f64
+            };
+            let tax_share = if tax_weight > 0.0 { line.igst_amount / tax_weight } else { base_share };
+            let targets = [taxable * base_share, tax.0 * tax_share, tax.1 * tax_share, tax.2 * tax_share, tax.3 * tax_share];
+            let mut amounts = [0_i64; 5];
+            for (slot, target) in targets.into_iter().enumerate() {
+                let paisa = (target * 100.0).round() as i64;
+                amounts[slot] = paisa - previous[slot];
+                previous[slot] = paisa;
+            }
+            line.total_value = amounts.iter().sum::<i64>() as f64 / 100.0;
+            line.taxable_value = amounts[0] as f64 / 100.0;
+            line.igst_amount = amounts[1] as f64 / 100.0;
+            line.cgst_amount = amounts[2] as f64 / 100.0;
+            line.sgst_amount = amounts[3] as f64 / 100.0;
+            line.cess_amount = amounts[4] as f64 / 100.0;
+        }
+        Ok(core.into_iter().map(|(line, _, _)| line).collect())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -683,13 +831,10 @@ pub fn create_gst_invoice_internal(
         )
         .unwrap_or_else(|_| "27AABCU9603R1ZN".into());
 
-    let status = if payload.paid_amount >= payload.total_amount - 0.01 {
-        "PAID"
-    } else if payload.paid_amount > 0.01 {
-        "PARTIAL"
-    } else {
-        "UNPAID"
-    };
+    let status = invoice_payment_status(
+        (payload.paid_amount * 100.0).round() as i64,
+        (payload.total_amount * 100.0).round() as i64,
+    );
 
     let valid_party_id: Option<String> = match payload.party_id.as_deref().map(str::trim) {
         Some(pid) if !pid.is_empty() => {
@@ -1555,7 +1700,7 @@ pub fn get_sundry_debtors_aging_internal(conn: &Connection) -> Result<Vec<PartyC
             .prepare(
                 "SELECT invoice_date, due_date, total_amount, paid_amount
                  FROM invoices
-                 WHERE party_id = ?1 AND invoice_type = 'SALE' AND status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
+                 WHERE party_id = ?1 AND invoice_type = 'SALE' AND status NOT IN ('RETURNED', 'CANCELLED')
                  ORDER BY invoice_date ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -1612,7 +1757,7 @@ pub fn get_sundry_debtors_aging_internal(conn: &Connection) -> Result<Vec<PartyC
         }
 
         let billed_due = current_30 + days_60 + days_90 + over_90;
-        if current_balance > billed_due + 0.01 {
+        if current_balance > billed_due + 0.005 {
             current_30 += current_balance - billed_due;
         }
 
@@ -1690,7 +1835,7 @@ pub fn get_sundry_creditors_aging_internal(conn: &Connection) -> Result<Vec<Part
             .prepare(
                 "SELECT invoice_date, due_date, total_amount, paid_amount
                  FROM invoices
-                 WHERE party_id = ?1 AND invoice_type = 'PURCHASE' AND status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
+                 WHERE party_id = ?1 AND invoice_type = 'PURCHASE' AND status NOT IN ('RETURNED', 'CANCELLED')
                  ORDER BY invoice_date ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -1747,7 +1892,7 @@ pub fn get_sundry_creditors_aging_internal(conn: &Connection) -> Result<Vec<Part
         }
 
         let billed_due = current_30 + days_60 + days_90 + over_90;
-        if total_payable > billed_due + 0.01 {
+        if total_payable > billed_due + 0.005 {
             current_30 += total_payable - billed_due;
         }
 
@@ -1801,8 +1946,8 @@ pub fn get_party_pending_bills_internal(conn: &Connection, party_id: &str) -> Re
          LEFT JOIN gst_invoices g ON i.id = g.invoice_id
          WHERE i.party_id = ?1
            AND i.invoice_type = ?2
-           AND i.status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
-           AND (i.total_amount - i.paid_amount) > 0.01
+           AND i.status NOT IN ('RETURNED', 'CANCELLED')
+           AND (i.total_amount - i.paid_amount) >= 0.005
          ORDER BY i.invoice_date ASC, i.created_at ASC"
     } else {
         "SELECT i.id, i.invoice_number, i.invoice_type, i.party_id, i.party_name,
@@ -1811,8 +1956,9 @@ pub fn get_party_pending_bills_internal(conn: &Connection, party_id: &str) -> Re
          FROM invoices i
          LEFT JOIN gst_invoices g ON i.id = g.invoice_id
          WHERE i.party_id = ?1
-           AND i.status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
-           AND (i.total_amount - i.paid_amount) > 0.01
+           AND i.invoice_type IN ('SALE', 'PURCHASE')
+           AND i.status NOT IN ('RETURNED', 'CANCELLED')
+           AND (i.total_amount - i.paid_amount) >= 0.005
          ORDER BY i.invoice_date ASC, i.created_at ASC"
     };
 
@@ -1869,250 +2015,152 @@ pub fn get_party_pending_bills_internal(conn: &Connection, party_id: &str) -> Re
     Ok(bills)
 }
 
+fn invoice_payment_status(paid: i64, total: i64) -> &'static str {
+    if paid >= total { "PAID" } else if paid > 0 { "PARTIAL" } else { "UNPAID" }
+}
+
+fn save_bill_allocation(
+    conn: &Connection,
+    payment_id: &str,
+    payload: &BillSettlementPayload,
+    invoice_id: &str,
+    total_paisa: i64,
+    paid_paisa: i64,
+    requested_paisa: i64,
+) -> Result<i64, String> {
+    let applied = requested_paisa.min((total_paisa - paid_paisa).max(0));
+    if applied == 0 {
+        return Ok(0);
+    }
+    let new_paid = paid_paisa + applied;
+    conn.execute(
+        "INSERT INTO bill_settlements (id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![Uuid::new_v4().to_string(), payment_id, invoice_id, payload.party_id, applied as f64 / 100.0,
+                payload.payment_date, format!("Settled against {}", payload.reference)],
+    ).map_err(|e| e.to_string())?;
+    conn.execute(
+        "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
+        params![new_paid as f64 / 100.0, invoice_payment_status(new_paid, total_paisa), invoice_id],
+    ).map_err(|e| e.to_string())?;
+    Ok(applied)
+}
+
 pub fn settle_bill_by_bill_internal(
     conn: &mut Connection,
     payload: BillSettlementPayload,
 ) -> Result<bool, String> {
-    if payload.total_amount <= 0.0 || !payload.total_amount.is_finite() {
-        return Err("Settlement total amount must be strictly greater than 0".into());
+    let to_paisa = |amount: f64| (amount * 100.0).round() as i64;
+    let payment_paisa = to_paisa(payload.total_amount);
+    if !payload.total_amount.is_finite() || payment_paisa <= 0 {
+        return Err("Settlement total amount must be at least ?0.01".into());
+    }
+    let target_type = match payload.payment_type.as_str() {
+        "IN" => "SALE",
+        "OUT" => "PURCHASE",
+        _ => return Err("Select a valid settlement payment type".into()),
+    };
+    let mut allocated_paisa = 0_i64;
+    for allocation in &payload.allocations {
+        if !allocation.amount.is_finite() || allocation.amount < 0.0 {
+            return Err("Bill allocation amounts must be zero or greater".into());
+        }
+        allocated_paisa = allocated_paisa.saturating_add(to_paisa(allocation.amount));
+    }
+    if allocated_paisa > payment_paisa {
+        return Err("Total allocated amount cannot exceed the settlement payment amount".into());
+    }
+    let amount = payment_paisa as f64 / 100.0;
+    let (cash_part, bank_part) = parse_payment_liquidity(&payload.payment_method, amount);
+    if to_paisa(cash_part + bank_part) != payment_paisa {
+        return Err("Settlement tender must cover the payment amount".into());
     }
 
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-
-    // Verify party exists
-    let party_exists: bool = tx
-        .query_row(
-            "SELECT 1 FROM parties WHERE id = ?1",
-            params![payload.party_id],
-            |_| Ok(true),
-        )
-        .unwrap_or(false);
+    let party_exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM parties WHERE id = ?1)",
+        [&payload.party_id], |r| r.get(0),
+    ).map_err(|e| e.to_string())?;
     if !party_exists {
         return Err(format!("Party with ID {} does not exist", payload.party_id));
     }
-
-    // Verify allocations sum does not exceed total settlement amount
-    let alloc_sum: f64 = payload
-        .allocations
-        .iter()
-        .filter(|a| a.amount > 0.0)
-        .map(|a| a.amount)
-        .sum();
-    if alloc_sum > payload.total_amount + 0.01 {
-        return Err(format!(
-            "Total allocated amount (₹{:.2}) cannot exceed settlement payment amount (₹{:.2})",
-            alloc_sum, payload.total_amount
-        ));
-    }
-
-    let (_, bank_part) = parse_payment_liquidity(&payload.payment_method, payload.total_amount);
-    let effective_bank_id: String = if bank_part > 0.0 {
-        payload
-            .bank_account_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| crate::commands::ensure_primary_bank_account(&tx))
+    let bank_id = if bank_part > 0.0 {
+        payload.bank_account_id.as_deref().map(str::trim).filter(|id| !id.is_empty())
+            .map(str::to_string).unwrap_or_else(|| crate::commands::ensure_primary_bank_account(&tx))
     } else {
-        payload
-            .bank_account_id
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or("")
-            .to_string()
+        String::new()
     };
-
     let payment_id = Uuid::new_v4().to_string();
-
     tx.execute(
-        "INSERT INTO payments (
-            id, invoice_id, party_id, party_name, amount, payment_type,
-            payment_method, payment_date, reference, notes, bank_account_id
-        ) VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
-            payment_id,
-            payload.party_id,
-            payload.party_name,
-            payload.total_amount,
-            payload.payment_type,
-            payload.payment_method,
-            payload.payment_date,
-            payload.reference,
-            payload.notes,
-            effective_bank_id,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
+        "INSERT INTO payments (id, invoice_id, party_id, party_name, amount, payment_type,
+            payment_method, payment_date, reference, notes, bank_account_id)
+         VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![payment_id, payload.party_id, payload.party_name, amount, payload.payment_type,
+                payload.payment_method, payload.payment_date, payload.reference, payload.notes, bank_id],
+    ).map_err(|e| e.to_string())?;
 
-    let mut total_settled_across_bills = 0.0;
-    let mut touched_invoices: Vec<String> = Vec::new();
-
-    for alloc in &payload.allocations {
-        if alloc.amount <= 0.0 {
+    let mut remaining_paisa = payment_paisa;
+    for allocation in &payload.allocations {
+        let requested = to_paisa(allocation.amount);
+        if requested == 0 {
             continue;
         }
-
-        // Verify invoice exists and belongs to the party
-        let (inv_party_id, total, current_paid): (Option<String>, f64, f64) = tx
-            .query_row(
-                "SELECT party_id, total_amount, paid_amount FROM invoices WHERE id = ?1",
-                params![alloc.invoice_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .map_err(|_| format!("Invoice {} not found", alloc.invoice_id))?;
-
-        if inv_party_id.as_deref() != Some(&payload.party_id) {
-            return Err(format!(
-                "Invoice {} does not belong to party {}",
-                alloc.invoice_id, payload.party_id
-            ));
-        }
-
-        // Cap allocation at remaining balance due to prevent overpayment of an individual invoice
-        let remaining_due = (total - current_paid).max(0.0);
-        let effective_settled = alloc.amount.min(remaining_due);
-        if effective_settled <= 0.005 {
-            continue;
-        }
-
-        tx.execute(
-            "INSERT INTO bill_settlements (
-                id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                Uuid::new_v4().to_string(),
-                payment_id,
-                alloc.invoice_id,
-                payload.party_id,
-                effective_settled,
-                payload.payment_date,
-                format!("Settled against {}", payload.reference),
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-
-        let new_paid = ((current_paid + effective_settled).min(total) * 100.0).round() / 100.0;
-        let new_status = if new_paid >= total - 0.01 {
-            "PAID"
-        } else if new_paid > 0.01 {
-            "PARTIAL"
-        } else {
-            "UNPAID"
-        };
-
-        tx.execute(
-            "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
-            params![new_paid, new_status, alloc.invoice_id],
-        )
-        .map_err(|e| e.to_string())?;
-
-        total_settled_across_bills += effective_settled;
-        touched_invoices.push(alloc.invoice_id.clone());
+        let (total, paid): (f64, f64) = tx.query_row(
+            "SELECT total_amount, paid_amount FROM invoices
+             WHERE id = ?1 AND party_id = ?2 AND invoice_type = ?3
+               AND status NOT IN ('RETURNED', 'CANCELLED')",
+            params![allocation.invoice_id, payload.party_id, target_type],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => format!("Invoice {} cannot be settled by this payment", allocation.invoice_id),
+            _ => e.to_string(),
+        })?;
+        remaining_paisa -= save_bill_allocation(
+            &tx, &payment_id, &payload, &allocation.invoice_id, to_paisa(total), to_paisa(paid), requested,
+        )?;
     }
-
-    // Reconcile any unallocated/excess payment (e.g. from capped allocations or lump-sum settlement)
-    // across remaining open bills FIFO so invoice statuses stay synced with party balance.
-    let mut excess = payload.total_amount - total_settled_across_bills;
-    if excess > 0.01 {
-        let target_inv_type = if payload.payment_type == "OUT" { "PURCHASE" } else { "SALE" };
-        let open_bills: Vec<(String, f64, f64)> = {
-            let mut stmt = tx
-                .prepare(
-                    "SELECT id, total_amount, paid_amount FROM invoices
-                     WHERE party_id = ?1
-                       AND invoice_type = ?2
-                       AND status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
-                       AND (total_amount - paid_amount) > 0.01
-                     ORDER BY invoice_date ASC, created_at ASC",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![payload.party_id, target_inv_type], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))
-                })
-                .map_err(|e| e.to_string())?
-                .filter_map(Result::ok)
-                .collect();
-            rows
+    if remaining_paisa > 0 {
+        let open_bills = {
+            let mut stmt = tx.prepare(
+                "SELECT id, total_amount, paid_amount FROM invoices
+                 WHERE party_id = ?1 AND invoice_type = ?2
+                   AND status NOT IN ('RETURNED', 'CANCELLED')
+                   AND (total_amount - paid_amount) >= 0.005
+                 ORDER BY invoice_date, created_at, rowid",
+            ).map_err(|e| e.to_string())?;
+            let rows = stmt.query_map(params![payload.party_id, target_type], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))
+            }).map_err(|e| e.to_string())?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(|e| e.to_string())?
         };
-
-        for (bill_id, total, current_paid) in open_bills {
-            if excess <= 0.01 {
+        for (invoice_id, total, paid) in open_bills {
+            if remaining_paisa == 0 {
                 break;
             }
-            if touched_invoices.contains(&bill_id) {
-                continue;
-            }
-            let due = (total - current_paid).max(0.0);
-            if due <= 0.01 {
-                continue;
-            }
-            let alloc_amt = excess.min(due);
-            tx.execute(
-                "INSERT INTO bill_settlements (
-                    id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    Uuid::new_v4().to_string(),
-                    payment_id,
-                    bill_id,
-                    payload.party_id,
-                    alloc_amt,
-                    payload.payment_date,
-                    format!("Auto-allocated from {}", payload.reference),
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-
-            let new_paid = ((current_paid + alloc_amt).min(total) * 100.0).round() / 100.0;
-            let new_status = if new_paid >= total - 0.01 { "PAID" } else { "PARTIAL" };
-            tx.execute(
-                "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
-                params![new_paid, new_status, bill_id],
-            )
-            .map_err(|e| e.to_string())?;
-
-            excess -= alloc_amt;
+            remaining_paisa -= save_bill_allocation(
+                &tx, &payment_id, &payload, &invoice_id, to_paisa(total), to_paisa(paid), remaining_paisa,
+            )?;
         }
     }
 
-    // Update bank_accounts balance if payment goes through bank/UPI/card/transfer channels
+    let direction = if payload.payment_type == "IN" { 1.0 } else { -1.0 };
     if bank_part > 0.0 {
-        let bank_delta = if payload.payment_type == "IN" { bank_part } else { -bank_part };
-        tx.execute(
+        let updated = tx.execute(
             "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-            params![bank_delta, effective_bank_id],
-        )
-        .ok();
+            params![direction * bank_part, bank_id],
+        ).map_err(|e| e.to_string())?;
+        if updated != 1 {
+            return Err("Selected bank account does not exist".into());
+        }
     }
-
-    if payload.payment_type == "IN" {
-        tx.execute(
-            "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
-            params![payload.total_amount, payload.party_id],
-        )
-        .map_err(|e| e.to_string())?;
-    } else {
-        tx.execute(
-            "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
-            params![payload.total_amount, payload.party_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-
+    tx.execute(
+        "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
+        params![direction * amount, payload.party_id],
+    ).map_err(|e| e.to_string())?;
     DatabaseManager::log_audit(
-        &tx,
-        "SETTLE_BILLS",
-        "PARTY",
-        &payload.party_id,
-        &format!(
-            "Settled bills for {} with amount ₹{:.2} ({})",
-            payload.party_name, payload.total_amount, payload.payment_type
-        ),
-    )
-    .ok();
-
+        &tx, "SETTLE_BILLS", "PARTY", &payload.party_id,
+        &format!("Settled bills for {} with amount ?{amount:.2} ({})", payload.party_name, payload.payment_type),
+    ).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -2207,14 +2255,18 @@ pub fn get_gstr1_report_internal(
                     COALESCE(g.cgst_amount, 0.0),
                     COALESCE(g.sgst_amount, 0.0),
                     COALESCE(g.igst_amount, 0.0),
-                    COALESCE(g.cess_amount, 0.0)
+                    COALESCE(g.cess_amount, 0.0),
+                    COALESCE(source.invoice_date, i.invoice_date),
+                    COALESCE(source.total_amount, i.total_amount)
              FROM invoices i
+             LEFT JOIN invoices source ON i.return_of_invoice_id = source.id
              LEFT JOIN gst_invoices g ON i.id = g.invoice_id
              LEFT JOIN parties p ON i.party_id = p.id
              LEFT JOIN gst_parties gp ON i.party_id = gp.party_id
              WHERE i.invoice_type IN ('SALE', 'RETURN')
-               AND i.status NOT IN ('RETURNED', 'CANCELLED')
-               AND i.invoice_date BETWEEN ?1 AND ?2
+               AND i.status != 'CANCELLED'
+               AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
+               AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')
              ORDER BY i.invoice_date ASC, i.invoice_number ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -2237,34 +2289,21 @@ pub fn get_gstr1_report_internal(
                 };
                 (pos, g_interstate, r.get(16)?, r.get(17)?, r.get(18)?, r.get(19)?)
             } else {
-                let mut pos_sc = gp_sc.trim().to_string();
-                if pos_sc.is_empty()
-                    && eff_gstin.len() >= 2
-                    && eff_gstin[..2].chars().all(|c| c.is_ascii_digit())
-                {
-                    pos_sc = eff_gstin[..2].to_string();
-                }
-                if pos_sc.is_empty() {
-                    pos_sc = state_code.trim().to_string();
-                }
+                let pos_sc = party_supply_state(&gp_sc, &eff_gstin, &state_code);
                 let pos_sn = if !gp_sn.trim().is_empty() {
                     gp_sn.trim().to_string()
                 } else if pos_sc == state_code.trim() {
                     state_name.trim().to_string()
                 } else {
-                    state_name_from_gst_code(&pos_sc).to_string()
+                    state_name_from_gst_code(pos_sc).to_string()
                 };
                 let pos = if pos_sn.is_empty() {
-                    if pos_sc.is_empty() { default_pos.clone() } else { pos_sc.clone() }
+                    if pos_sc.is_empty() { default_pos.clone() } else { pos_sc.to_string() }
                 } else {
                     format!("{}-{}", pos_sc, pos_sn)
                 };
                 let inter = !pos_sc.is_empty() && !state_code.trim().is_empty() && pos_sc != state_code.trim();
-                let (c, s, i) = if inter {
-                    (0.0, 0.0, i_tax)
-                } else {
-                    (i_tax / 2.0, i_tax / 2.0, 0.0)
-                };
+                let (c, s, i) = split_core_gst_tax(i_tax, inter);
                 (pos, inter, c, s, i, 0.0)
             };
 
@@ -2285,6 +2324,8 @@ pub fn get_gstr1_report_internal(
                 sgst,
                 igst,
                 cess,
+                r.get::<_, String>(20)?,
+                r.get::<_, f64>(21)?,
             ))
         })
         .map_err(|e| e.to_string())?;
@@ -2304,18 +2345,10 @@ pub fn get_gstr1_report_internal(
     let mut min_inv = String::new();
     let mut max_inv = String::new();
 
-    let mut gst_item_stmt = conn
-        .prepare(
-            "SELECT tax_rate, taxable_amount, igst_amount, cgst_amount, sgst_amount, cess_amount
-             FROM gst_invoice_items WHERE invoice_id = ?1",
-        )
-        .map_err(|e| e.to_string())?;
+    let mut report_lines = OutwardReportLines::new(conn, is_tax_inclusive).map_err(|e| e.to_string())?;
+    let mut hsn = std::collections::BTreeMap::<(String, String, i64), Gstr1HsnSummary>::new();
 
-    let mut core_item_stmt = conn
-        .prepare("SELECT unit_price, quantity, discount_percent, tax_rate, line_total FROM invoice_items WHERE invoice_id = ?1")
-        .map_err(|e| e.to_string())?;
-
-    for row in rows.filter_map(Result::ok) {
+    for row in rows {
         let (
             inv_id,
             inv_number,
@@ -2333,7 +2366,9 @@ pub fn get_gstr1_report_internal(
             sgst,
             igst,
             cess,
-        ) = row;
+            source_date,
+            source_total,
+        ) = row.map_err(|e| e.to_string())?;
 
         let sign = if inv_type == "RETURN" { -1.0 } else { 1.0 };
 
@@ -2351,6 +2386,37 @@ pub fn get_gstr1_report_internal(
         total_cgst += sign * cgst;
         total_sgst += sign * sgst;
         total_cess += sign * cess;
+
+        let lines = report_lines
+            .for_invoice(&inv_id, subtotal, taxable, (igst, cgst, sgst, cess))
+            .map_err(|e| e.to_string())?;
+        for line in &lines {
+            let rate_bps = (line.tax_rate * 100.0).round() as i64;
+            let entry = hsn.entry((line.hsn_code.clone(), line.uqc.clone(), rate_bps))
+                .or_insert_with(|| Gstr1HsnSummary {
+                    hsn_code: line.hsn_code.clone(),
+                    description: line.description.clone(),
+                    uqc: line.uqc.clone(),
+                    tax_rate: line.tax_rate,
+                    total_quantity: 0.0,
+                    total_value: 0.0,
+                    taxable_value: 0.0,
+                    igst_amount: 0.0,
+                    cgst_amount: 0.0,
+                    sgst_amount: 0.0,
+                    cess_amount: 0.0,
+                });
+            if line.description > entry.description {
+                entry.description.clone_from(&line.description);
+            }
+            entry.total_quantity += sign * line.total_quantity;
+            entry.total_value += sign * line.total_value;
+            entry.taxable_value += sign * line.taxable_value;
+            entry.igst_amount += sign * line.igst_amount;
+            entry.cgst_amount += sign * line.cgst_amount;
+            entry.sgst_amount += sign * line.sgst_amount;
+            entry.cess_amount += sign * line.cess_amount;
+        }
 
         let has_valid_gstin = cust_gstin.trim().len() == 15;
 
@@ -2370,7 +2436,7 @@ pub fn get_gstr1_report_internal(
                 sgst_amount: sign * sgst,
                 cess_amount: sign * cess,
             });
-        } else if is_interstate && total_amt > 250000.0 {
+        } else if is_interstate && source_total > b2cl_threshold(&source_date) {
             b2cl.push(Gstr1B2bInvoice {
                 customer_gstin: "".into(),
                 customer_name: party_name,
@@ -2387,79 +2453,24 @@ pub fn get_gstr1_report_internal(
                 cess_amount: sign * cess,
             });
         } else {
-            // Aggregate B2CS at item/rate-slab level to avoid blended invalid rates and preserve fractional slabs
-            let gst_items: Vec<(f64, f64, f64, f64, f64, f64)> = gst_item_stmt
-                .query_map(params![inv_id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
-                })
-                .map_err(|e| e.to_string())?
-                .filter_map(Result::ok)
-                .collect();
-
-            if !gst_items.is_empty() {
-                for (item_rate, item_taxable, item_igst, item_cgst, item_sgst, item_cess) in gst_items {
-                    let rate_bps = (item_rate.max(0.0) * 100.0).round() as i64;
-                    let entry = b2cs_map
-                        .entry((place_of_supply.clone(), rate_bps))
-                        .or_insert((0.0, 0.0, 0.0, 0.0, 0.0));
-                    entry.0 += sign * item_taxable;
-                    entry.1 += sign * item_igst;
-                    entry.2 += sign * item_cgst;
-                    entry.3 += sign * item_sgst;
-                    entry.4 += sign * item_cess;
-                }
+            if lines.is_empty() {
+                let rate = if taxable > 0.0 { (igst + cgst + sgst) * 100.0 / taxable } else { 0.0 };
+                let rate_bps = (rate.max(0.0) * 100.0).round() as i64;
+                let entry = b2cs_map.entry((place_of_supply, rate_bps)).or_default();
+                entry.0 += sign * taxable;
+                entry.1 += sign * igst;
+                entry.2 += sign * cgst;
+                entry.3 += sign * sgst;
+                entry.4 += sign * cess;
             } else {
-                let core_items: Vec<(f64, f64, f64, f64, f64)> = core_item_stmt
-                    .query_map(params![inv_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-                    .map_err(|e| e.to_string())?
-                    .filter_map(Result::ok)
-                    .collect();
-
-                if !core_items.is_empty() {
-                    let disc_factor = if subtotal > 0.0 { taxable / subtotal } else { 1.0 };
-                    let line_sum: f64 = core_items.iter().map(|c| c.4).sum();
-                    let inv_line_inclusive = is_tax_inclusive
-                        && (subtotal < line_sum - 0.05 || total_amt <= subtotal + 0.05);
-                    for (u_price, qty, disc_pct, item_rate, line_tot) in core_items {
-                        let rate = item_rate.max(0.0);
-                        let rate_bps = (rate * 100.0).round() as i64;
-                        let (item_taxable, item_tax, _) = extract_core_item_taxable_and_tax(
-                            u_price,
-                            qty,
-                            disc_pct,
-                            rate,
-                            line_tot,
-                            inv_line_inclusive,
-                            disc_factor,
-                        );
-                        let (i_igst, i_cgst, i_sgst) = if is_interstate {
-                            (item_tax, 0.0, 0.0)
-                        } else {
-                            (0.0, item_tax / 2.0, item_tax / 2.0)
-                        };
-                        let entry = b2cs_map
-                            .entry((place_of_supply.clone(), rate_bps))
-                            .or_insert((0.0, 0.0, 0.0, 0.0, 0.0));
-                        entry.0 += sign * item_taxable;
-                        entry.1 += sign * i_igst;
-                        entry.2 += sign * i_cgst;
-                        entry.3 += sign * i_sgst;
-                    }
-                } else {
-                    let tax_rate = if taxable > 0.0 {
-                        ((igst + cgst + sgst) / taxable) * 100.0
-                    } else {
-                        0.0
-                    };
-                    let rate_bps = (tax_rate.max(0.0) * 100.0).round() as i64;
-                    let entry = b2cs_map
-                        .entry((place_of_supply, rate_bps))
-                        .or_insert((0.0, 0.0, 0.0, 0.0, 0.0));
-                    entry.0 += sign * taxable;
-                    entry.1 += sign * igst;
-                    entry.2 += sign * cgst;
-                    entry.3 += sign * sgst;
-                    entry.4 += sign * cess;
+                for line in lines {
+                    let rate_bps = (line.tax_rate.max(0.0) * 100.0).round() as i64;
+                    let entry = b2cs_map.entry((place_of_supply.clone(), rate_bps)).or_default();
+                    entry.0 += sign * line.taxable_value;
+                    entry.1 += sign * line.igst_amount;
+                    entry.2 += sign * line.cgst_amount;
+                    entry.3 += sign * line.sgst_amount;
+                    entry.4 += sign * line.cess_amount;
                 }
             }
         }
@@ -2483,145 +2494,19 @@ pub fn get_gstr1_report_internal(
             .then_with(|| a.tax_rate.partial_cmp(&b.tax_rate).unwrap_or(std::cmp::Ordering::Equal))
     });
 
-    let mut hsn_stmt = conn
-        .prepare(
-            "SELECT hsn_code, MAX(description), unit, tax_rate,
-                    SUM(total_qty) as total_qty,
-                    SUM(total_val) as total_val,
-                    SUM(taxable_val) as taxable_val,
-                    SUM(igst_amt) as igst_amt,
-                    SUM(cgst_amt) as cgst_amt,
-                    SUM(sgst_amt) as sgst_amt,
-                    SUM(cess_amt) as cess_amt
-             FROM (
-                 SELECT gi.hsn_code as hsn_code,
-                        COALESCE(ii.item_name, 'Goods / Services') as description,
-                        COALESCE(NULLIF(gi.unit, ''), 'PCS') as unit,
-                        gi.tax_rate as tax_rate,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * gi.quantity as total_qty,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * gi.line_total as total_val,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * gi.taxable_amount as taxable_val,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * gi.igst_amount as igst_amt,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * gi.cgst_amount as cgst_amt,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * gi.sgst_amount as sgst_amt,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * gi.cess_amount as cess_amt
-                 FROM gst_invoice_items gi
-                 JOIN invoices i ON gi.invoice_id = i.id
-                 LEFT JOIN invoice_items ii ON gi.id = ii.id
-                 WHERE i.invoice_type IN ('SALE', 'RETURN')
-                   AND i.status NOT IN ('RETURNED', 'CANCELLED')
-                   AND i.invoice_date BETWEEN ?1 AND ?2
-
-                 UNION ALL
-
-                 SELECT COALESCE(git.hsn_code, '8471') as hsn_code,
-                        ii.item_name as description,
-                        COALESCE(NULLIF(ii.unit, ''), 'PCS') as unit,
-                        ii.tax_rate as tax_rate,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * ii.quantity as total_qty,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                            CASE WHEN (
-                                (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
-                                OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
-                            ) THEN
-                                ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)
-                            ELSE
-                                (ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) * (1.0 + ii.tax_rate / 100.0)
-                            END
-                        ) as total_val,
-                        (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                            CASE WHEN (
-                                (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
-                                OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
-                            ) AND ii.tax_rate > 0 THEN
-                                (ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) / (1.0 + ii.tax_rate / 100.0)
-                            ELSE
-                                ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)
-                            END
-                        ) as taxable_val,
-                        CASE WHEN COALESCE(g.is_interstate, 0) = 1 THEN
-                            (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                                CASE WHEN (
-                                    (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
-                                    OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
-                                ) AND ii.tax_rate > 0 THEN
-                                    (ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END))
-                                    - ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) / (1.0 + ii.tax_rate / 100.0))
-                                ELSE
-                                    (ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) * (ii.tax_rate / 100.0)
-                                END
-                            )
-                        ELSE 0.0 END as igst_amt,
-                        CASE WHEN COALESCE(g.is_interstate, 0) = 0 THEN
-                            (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                                CASE WHEN (
-                                    (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
-                                    OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
-                                ) AND ii.tax_rate > 0 THEN
-                                    ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END))
-                                    - ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) / (1.0 + ii.tax_rate / 100.0))) / 2.0
-                                ELSE
-                                    ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) * (ii.tax_rate / 100.0)) / 2.0
-                                END
-                            )
-                        ELSE 0.0 END as cgst_amt,
-                        CASE WHEN COALESCE(g.is_interstate, 0) = 0 THEN
-                            (CASE WHEN i.invoice_type = 'RETURN' THEN -1.0 ELSE 1.0 END) * (
-                                CASE WHEN (
-                                    (?3 = 1 AND (i.subtotal < (SELECT COALESCE(SUM(li2.line_total), 0.0) FROM invoice_items li2 WHERE li2.invoice_id = i.id) - 0.05 OR i.total_amount <= i.subtotal + 0.05))
-                                    OR (ii.tax_rate > 0 AND ii.line_total > (ii.unit_price * ii.quantity * (1.0 - ii.discount_percent / 100.0)) + 0.05)
-                                ) AND ii.tax_rate > 0 THEN
-                                    ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END))
-                                    - ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) / (1.0 + ii.tax_rate / 100.0))) / 2.0
-                                ELSE
-                                    ((ii.line_total * (CASE WHEN i.subtotal > 0 THEN MAX(0.0, i.subtotal - i.discount_amount) / i.subtotal ELSE 1.0 END)) * (ii.tax_rate / 100.0)) / 2.0
-                                END
-                            )
-                        ELSE 0.0 END as sgst_amt,
-                        0.0 as cess_amt
-                 FROM invoice_items ii
-                 JOIN invoices i ON ii.invoice_id = i.id
-                 LEFT JOIN gst_invoices g ON i.id = g.invoice_id
-                 LEFT JOIN gst_items git ON ii.item_id = git.item_id
-                 WHERE i.invoice_type IN ('SALE', 'RETURN')
-                   AND i.status NOT IN ('RETURNED', 'CANCELLED')
-                   AND i.invoice_date BETWEEN ?1 AND ?2
-                   AND i.id NOT IN (SELECT invoice_id FROM gst_invoice_items)
-             )
-             GROUP BY hsn_code, unit, tax_rate
-             ORDER BY hsn_code ASC, tax_rate ASC",
-        )
-        .map_err(|e| e.to_string())?;
-
-    let inclusive_flag: i32 = if is_tax_inclusive { 1 } else { 0 };
-    let hsn_summary = hsn_stmt
-        .query_map(params![start_date, end_date, inclusive_flag], |r| {
-            Ok(Gstr1HsnSummary {
-                hsn_code: r.get(0)?,
-                description: r.get(1)?,
-                uqc: r.get(2)?,
-                tax_rate: r.get(3)?,
-                total_quantity: r.get(4)?,
-                total_value: r.get(5)?,
-                taxable_value: r.get(6)?,
-                igst_amount: r.get(7)?,
-                cgst_amount: r.get(8)?,
-                sgst_amount: r.get(9)?,
-                cess_amount: r.get(10)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .filter_map(Result::ok)
-        .collect();
+    let mut hsn_summary: Vec<_> = hsn.into_values().collect();
+    hsn_summary.sort_by(|a, b| a.hsn_code.cmp(&b.hsn_code).then_with(|| a.tax_rate.total_cmp(&b.tax_rate)));
 
     let (total_doc_count, cancelled_doc_count, true_min_inv, true_max_inv): (usize, usize, String, String) = conn
         .query_row(
             "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN status IN ('CANCELLED', 'RETURNED') THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN status = 'CANCELLED' OR (status = 'RETURNED' AND NOT EXISTS (
+                        SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id
+                    )) THEN 1 ELSE 0 END), 0),
                     COALESCE(MIN(invoice_number), ''),
                     COALESCE(MAX(invoice_number), '')
-             FROM invoices
-             WHERE invoice_type = 'SALE' AND invoice_date BETWEEN ?1 AND ?2",
+             FROM invoices i
+             WHERE invoice_type = 'SALE' AND invoice_date >= ?1 AND invoice_date < date(?2, '+1 day')",
             params![start_date, end_date],
             |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize, r.get(2)?, r.get(3)?)),
         )
@@ -2643,7 +2528,7 @@ pub fn get_gstr1_report_internal(
                     COALESCE(MIN(invoice_number), ''),
                     COALESCE(MAX(invoice_number), '')
              FROM invoices
-             WHERE invoice_type = 'RETURN' AND invoice_date BETWEEN ?1 AND ?2",
+             WHERE invoice_type = 'RETURN' AND invoice_date >= ?1 AND invoice_date < date(?2, '+1 day')",
             params![start_date, end_date],
             |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize, r.get(2)?, r.get(3)?)),
         )
@@ -2716,60 +2601,65 @@ pub fn get_gstr3b_report_internal(
         let mut out_stmt = conn
             .prepare(
                 "SELECT i.id, i.invoice_type, i.subtotal, i.discount_amount,
-                        COALESCE(g.is_interstate, 0),
+                        g.is_interstate,
                         COALESCE(g.is_reverse_charge, 0),
                         COALESCE(g.pos_state_code, ''),
                         COALESCE(gp.gst_type, ''),
                         COALESCE(g.igst_amount, 0.0),
-                        COALESCE(g.cgst_amount, CASE WHEN g.invoice_id IS NOT NULL THEN g.cgst_amount ELSE i.tax_amount / 2.0 END),
-                        COALESCE(g.sgst_amount, CASE WHEN g.invoice_id IS NOT NULL THEN g.sgst_amount ELSE i.tax_amount / 2.0 END),
-                        COALESCE(g.cess_amount, 0.0)
+                        COALESCE(g.cgst_amount, 0.0),
+                        COALESCE(g.sgst_amount, 0.0),
+                        COALESCE(g.cess_amount, 0.0),
+                        COALESCE(gp.state_code, ''),
+                        COALESCE(NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), ''),
+                        i.tax_amount
                  FROM invoices i
                  LEFT JOIN gst_invoices g ON i.id = g.invoice_id
                  LEFT JOIN gst_parties gp ON i.party_id = gp.party_id
+                 LEFT JOIN parties p ON i.party_id = p.id
                  WHERE i.invoice_type IN ('SALE', 'RETURN')
-                   AND i.status NOT IN ('RETURNED', 'CANCELLED')
-                   AND i.invoice_date BETWEEN ?1 AND ?2",
+                   AND i.status != 'CANCELLED'
+                   AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
+                   AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
             )
             .map_err(|e| e.to_string())?;
 
-        let mut gst_item_stmt = conn
-            .prepare(
-                "SELECT tax_rate, taxable_amount, igst_amount, cgst_amount, sgst_amount, cess_amount
-                 FROM gst_invoice_items WHERE invoice_id = ?1",
-            )
-            .map_err(|e| e.to_string())?;
-
-        let mut core_item_stmt = conn
-            .prepare("SELECT unit_price, quantity, discount_percent, tax_rate, line_total FROM invoice_items WHERE invoice_id = ?1")
-            .map_err(|e| e.to_string())?;
+        let mut report_lines = OutwardReportLines::new(conn, is_tax_inclusive).map_err(|e| e.to_string())?;
 
         let rows = out_stmt
             .query_map(params![start_date, end_date], |r| {
+                let mut pos_code: String = r.get(6)?;
+                let (igst, cgst, sgst) = if r.get::<_, Option<i32>>(4)?.is_some() {
+                    (r.get(8)?, r.get(9)?, r.get(10)?)
+                } else {
+                    let profile_state: String = r.get(12)?;
+                    let gstin: String = r.get(13)?;
+                    pos_code = party_supply_state(&profile_state, &gstin, &my_state_code).to_string();
+                    let interstate = !my_state_code.trim().is_empty() && pos_code != my_state_code.trim();
+                    let (cgst, sgst, igst) = split_core_gst_tax(r.get(14)?, interstate);
+                    (igst, cgst, sgst)
+                };
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, f64>(2)?,
                     r.get::<_, f64>(3)?,
-                    r.get::<_, i32>(4)? == 1,
                     r.get::<_, i32>(5)? == 1,
-                    r.get::<_, String>(6)?,
+                    pos_code,
                     r.get::<_, String>(7)?,
-                    r.get::<_, f64>(8)?,
-                    r.get::<_, f64>(9)?,
-                    r.get::<_, f64>(10)?,
+                    igst,
+                    cgst,
+                    sgst,
                     r.get::<_, f64>(11)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
 
-        for row in rows.filter_map(Result::ok) {
+        for row in rows {
             let (
                 inv_id,
                 inv_type,
                 subtotal,
                 discount,
-                is_interstate,
                 is_rcm,
                 pos_code,
                 party_gst_type,
@@ -2777,7 +2667,7 @@ pub fn get_gstr3b_report_internal(
                 inv_cgst,
                 inv_sgst,
                 inv_cess,
-            ) = row;
+            ) = row.map_err(|e| e.to_string())?;
 
             if is_rcm {
                 // Outward RCM supplies are paid by recipient, not supplier's Table 3.1(a) tax liability
@@ -2799,62 +2689,11 @@ pub fn get_gstr3b_report_internal(
                 continue;
             }
 
-            let gst_items: Vec<(f64, f64, f64, f64, f64, f64)> = gst_item_stmt
-                .query_map(params![inv_id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
-                })
-                .map_err(|e| e.to_string())?
-                .filter_map(Result::ok)
-                .collect();
-
-            if !gst_items.is_empty() {
-                for (rate, item_taxable, i_igst, i_cgst, i_sgst, i_cess) in gst_items {
-                    if rate <= 0.001 && i_cess <= 0.001 {
-                        nil_exempt_taxable += sign * item_taxable;
-                    } else {
-                        outward_taxable += sign * item_taxable;
-                        outward_igst += sign * i_igst;
-                        outward_cgst += sign * i_cgst;
-                        outward_sgst += sign * i_sgst;
-                        outward_cess += sign * i_cess;
-                    }
-                }
-            } else {
-                let core_items: Vec<(f64, f64, f64, f64, f64)> = core_item_stmt
-                    .query_map(params![inv_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-                    .map_err(|e| e.to_string())?
-                    .filter_map(Result::ok)
-                    .collect();
-
-                if !core_items.is_empty() {
-                    let disc_factor = if subtotal > 0.0 { taxable / subtotal } else { 1.0 };
-                    let line_sum: f64 = core_items.iter().map(|c| c.4).sum();
-                    let inv_tax_sum = inv_igst + inv_cgst + inv_sgst + inv_cess;
-                    let inv_line_inclusive = is_tax_inclusive
-                        && (subtotal < line_sum - 0.05 || inv_tax_sum <= 0.05);
-                    for (u_price, qty, disc_pct, rate, line_tot) in core_items {
-                        let (item_taxable, item_tax, _) = extract_core_item_taxable_and_tax(
-                            u_price,
-                            qty,
-                            disc_pct,
-                            rate,
-                            line_tot,
-                            inv_line_inclusive,
-                            disc_factor,
-                        );
-                        if rate <= 0.001 {
-                            nil_exempt_taxable += sign * item_taxable;
-                        } else {
-                            outward_taxable += sign * item_taxable;
-                            if is_interstate {
-                                outward_igst += sign * item_tax;
-                            } else {
-                                outward_cgst += sign * (item_tax / 2.0);
-                                outward_sgst += sign * (item_tax / 2.0);
-                            }
-                        }
-                    }
-                } else if inv_igst + inv_cgst + inv_sgst + inv_cess <= 0.001 {
+            let lines = report_lines
+                .for_invoice(&inv_id, subtotal, taxable, (inv_igst, inv_cgst, inv_sgst, inv_cess))
+                .map_err(|e| e.to_string())?;
+            if lines.is_empty() {
+                if inv_igst + inv_cgst + inv_sgst + inv_cess <= 0.001 {
                     nil_exempt_taxable += sign * taxable;
                 } else {
                     outward_taxable += sign * taxable;
@@ -2862,6 +2701,19 @@ pub fn get_gstr3b_report_internal(
                     outward_cgst += sign * inv_cgst;
                     outward_sgst += sign * inv_sgst;
                     outward_cess += sign * inv_cess;
+                }
+            } else {
+                for line in lines {
+                    let line_tax = line.igst_amount + line.cgst_amount + line.sgst_amount + line.cess_amount;
+                    if line.tax_rate <= 0.001 && line_tax <= 0.001 {
+                        nil_exempt_taxable += sign * line.taxable_value;
+                    } else {
+                        outward_taxable += sign * line.taxable_value;
+                        outward_igst += sign * line.igst_amount;
+                        outward_cgst += sign * line.cgst_amount;
+                        outward_sgst += sign * line.sgst_amount;
+                        outward_cess += sign * line.cess_amount;
+                    }
                 }
             }
         }
@@ -2880,7 +2732,7 @@ pub fn get_gstr3b_report_internal(
              WHERE i.invoice_type = 'PURCHASE'
                AND i.status NOT IN ('RETURNED', 'CANCELLED')
                AND g.is_reverse_charge = 1
-               AND i.invoice_date BETWEEN ?1 AND ?2",
+               AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
             params![start_date, end_date],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
@@ -2905,7 +2757,7 @@ pub fn get_gstr3b_report_internal(
                  LEFT JOIN gst_parties gp ON i.party_id = gp.party_id
                  WHERE i.invoice_type = 'PURCHASE'
                    AND i.status NOT IN ('RETURNED', 'CANCELLED')
-                   AND i.invoice_date BETWEEN ?1 AND ?2",
+                   AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
             )
             .map_err(|e| e.to_string())?;
 
@@ -2967,7 +2819,7 @@ pub fn get_gstr3b_report_internal(
                      LEFT JOIN items it ON pri.item_id = it.id
                      LEFT JOIN parties p ON pr.party_id = p.id
                      LEFT JOIN gst_parties gp ON pr.party_id = gp.party_id
-                     WHERE pr.return_date BETWEEN ?1 AND ?2",
+                     WHERE pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
                 )
                 .map_err(|e| e.to_string())?;
 

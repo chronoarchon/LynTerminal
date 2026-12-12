@@ -781,6 +781,8 @@ export function initBrowserMock() {
             { id: "db-1", entry_type: "SALE", reference: "INV-2026-0045", description: "Counter sale - Alexander Wright", cash_in: 0, bank_in: 63.74, cash_out: 0, bank_out: 0, balance: 63.74, timestamp: "2026-11-17 14:32:00" },
             { id: "db-2", entry_type: "SALE", reference: "INV-2026-0043", description: "Counter sale - Marcus Vance", cash_in: 29.0, bank_in: 0, cash_out: 0, bank_out: 0, balance: 92.74, timestamp: "2026-11-16 16:45:00" },
           ];
+        case "get_cash_shift":
+          return { opening_cash: 620, net_cash: 29, expected_cash: 649 };
         case "listCashClosings":
         case "list_cash_closings":
           return [

@@ -17,7 +17,9 @@ import { api } from "../services/api";
 import { printSection } from "../utils/printSection";
 import { useAppleDialog } from "./common/AppleDialog";
 import { AppleSelect } from "./common/AppleSelect";
+import { ResultsPagination, useResultsPage } from "./common/ResultsPagination";
 import { useCurrency } from "../context/CurrencyContext";
+import { useDesktopTable } from "../hooks/useDesktopTable";
 import {
   useBarcodeScanner,
   findItemByBarcodeOrSku,
@@ -41,6 +43,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedGodown, setSelectedGodown] = useState("All");
+  const showTable = useDesktopTable();
 
   // Modals
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -125,6 +128,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       );
     });
   }, [items, searchTerm, selectedCategory, selectedGodown]);
+
+  const { visibleItems, pagination } = useResultsPage(
+    filteredItems,
+    JSON.stringify([searchTerm, selectedCategory, selectedGodown]),
+  );
 
   const openCreateModal = () => {
     setActiveItem(null);
@@ -389,8 +397,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
       </div>
 
-      {/* Desktop Table View */}
-      <div className="hidden md:block apple-card rounded-2xl overflow-hidden shadow-2xs">
+      <ResultsPagination {...pagination} />
+
+      {showTable && <div className="apple-card rounded-2xl overflow-hidden shadow-2xs">
         <table className="w-full text-xs text-left">
           <thead>
             <tr className="border-b border-black/[0.06] bg-[#FBFBFC] text-[#86868B] font-semibold text-[11px]">
@@ -405,7 +414,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-black/[0.04]">
-            {filteredItems.map((item) => {
+            {visibleItems.map((item) => {
               const isLow = item.stock_quantity <= item.min_stock_alert;
 
               return (
@@ -486,11 +495,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
 
-      {/* Mobile Card List View (< md) */}
-      <div className="md:hidden space-y-2.5">
-        {filteredItems.map((item) => {
+      {!showTable && <div className="space-y-2.5">
+        {visibleItems.map((item) => {
           const isLow = item.stock_quantity <= item.min_stock_alert;
 
           return (
@@ -568,7 +576,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </div>
           );
         })}
-      </div>
+      </div>}
 
       {filteredItems.length === 0 && (
         <div className="py-16 text-center text-[#86868B]">

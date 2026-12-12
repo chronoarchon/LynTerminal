@@ -7,18 +7,17 @@ import { isWindowsEdition } from "./utils/platform";
 const ROOT = path.resolve(import.meta.dir, "..");
 
 describe("v1.7.7 Windows India-Only Lock, Linux Freedom & Hardened Legal Compliance", () => {
-  test("Version 1.7.7 is synced across package.json, version.ts, Cargo.toml, and tauri.conf.json", () => {
+  test("Windows application version matches the package, Cargo manifest, and Tauri config", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { version: string };
     const tauriConf = JSON.parse(
       fs.readFileSync(path.join(ROOT, "src-tauri", "tauri.conf.json"), "utf8")
     ) as { version: string; bundle: { licenseFile?: string } };
     const cargoToml = fs.readFileSync(path.join(ROOT, "src-tauri", "Cargo.toml"), "utf8");
 
-    expect(APP_VERSION).toBe("1.7.7");
-    expect(APP_VERSION_TAG).toBe("v1.7.7");
-    expect(pkg.version).toBe("1.7.7");
-    expect(tauriConf.version).toBe("1.7.7");
-    expect(cargoToml).toContain('version = "1.7.7"');
+    expect(APP_VERSION_TAG).toBe("v" + APP_VERSION);
+    expect(pkg.version).toBe(APP_VERSION);
+    expect(tauriConf.version).toBe(APP_VERSION);
+    expect(cargoToml.match(/^version = "([^"]+)"/m)?.[1]).toBe(APP_VERSION);
     expect(tauriConf.bundle.licenseFile).toBe("nsis/EULA.txt");
   });
 

@@ -127,9 +127,11 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
       return true;
     };
 
+    const creditedInvoices = new Set(invoices.filter((inv) => inv.invoice_type === "RETURN").map((inv) => inv.reference));
     const isActiveInvoice = (inv: Invoice, type: Invoice["invoice_type"]) => {
       const status = String(inv.status || "").toUpperCase();
-      return inv.invoice_type === type && status !== "RETURNED" && status !== "CANCELLED";
+      const legacyReturn = status === "RETURNED" && !creditedInvoices.has(inv.invoice_number);
+      return inv.invoice_type === type && !legacyReturn && status !== "CANCELLED";
     };
     const isActiveSale = (inv: Invoice) => isActiveInvoice(inv, "SALE");
     const isActivePurchase = (inv: Invoice) => isActiveInvoice(inv, "PURCHASE");

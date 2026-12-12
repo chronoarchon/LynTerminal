@@ -4,7 +4,7 @@ import {
   ClipboardCheck,
   X,
 } from "lucide-react";
-import type { DaybookEntry, DashboardSummary, Item, Settings, CashClosing } from "../types";
+import type { DaybookEntry, DashboardSummary, Item, Settings, CashClosing, CashShift } from "../types";
 import { api } from "../services/api";
 import { getLocalDateString } from "../utils/date";
 import { printSection } from "../utils/printSection";
@@ -15,7 +15,7 @@ interface ReportsViewProps {
   summary: DashboardSummary | null;
 }
 
-export const ReportsView: React.FC<ReportsViewProps> = ({ settings, summary }) => {
+export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
   const { currencySymbol, currencyCode, formatCurrency } = useCurrency();
   const dec = getDefaultCurrencyDecimals(currencyCode);
   const [activeTab, setActiveTab] = useState<"daybook" | "pnl" | "stock" | "closings">("daybook");
@@ -32,27 +32,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ settings, summary }) =
   const [loadingClosings, setLoadingClosings] = useState(false);
   const [isClosingModalOpen, setIsClosingModalOpen] = useState(false);
   const [closingDate, setClosingDate] = useState(getLocalDateString());
-  const [openingFloat, setOpeningFloat] = useState(() =>
-    (settings?.opening_cash ?? 0).toFixed(dec)
-  );
-  const [salesCash, setSalesCash] = useState(() => (0).toFixed(dec));
-  const [actualCash, setActualCash] = useState(() =>
-    (settings?.opening_cash ?? 0).toFixed(dec)
-  );
+  const [closingShift, setClosingShift] = useState<CashShift | null>(null);
+  const [closingError, setClosingError] = useState("");
+  const [actualCash, setActualCash] = useState("");
   const [closingNotes, setClosingNotes] = useState("Standard evening register reconciliation");
   const [isSubmittingClosing, setIsSubmittingClosing] = useState(false);
-
-  const loadDaybook = async (date: string) => {
-    try {
-      setLoadingDaybook(true);
-      const data = await api.getDaybook(date);
-      setDaybookEntries(data);
-    } catch (err) {
-      console.error("Failed to load daybook:", err);
-    } finally {
-      setLoadingDaybook(false);
-    }
-  };
 
   const loadStockReport = async () => {
     try {
@@ -79,14 +63,40 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ settings, summary }) =
   };
 
   useEffect(() => {
-    if (activeTab === "daybook") {
-      loadDaybook(selectedDate);
-    } else if (activeTab === "stock") {
+    if (activeTab === "stock") {
       loadStockReport();
     } else if (activeTab === "closings") {
       loadClosings();
     }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== "daybook" || !selectedDate) return;
+    let active = true;
+    setDaybookEntries([]);
+    setLoadingDaybook(true);
+    api.getDaybook(selectedDate).then((entries) => {
+      if (active) setDaybookEntries(entries);
+    }).catch((error: unknown) => {
+      if (active) console.error("Failed to load daybook:", error);
+    }).finally(() => {
+      if (active) setLoadingDaybook(false);
+    });
+    return () => { active = false; };
   }, [activeTab, selectedDate]);
+
+  useEffect(() => {
+    if (!isClosingModalOpen || !closingDate) return;
+    let active = true;
+    api.getCashShift(closingDate).then((shift) => {
+      if (!active) return;
+      setClosingShift(shift);
+      setActualCash(Math.max(0, shift.expected_cash).toFixed(dec));
+    }).catch((error: unknown) => {
+      if (active) setClosingError(String(error));
+    });
+    return () => { active = false; };
+  }, [isClosingModalOpen, closingDate, dec]);
 
   const totalInflow = useMemo(() => {
     return daybookEntries.reduce((sum, e) => sum + e.cash_in, 0);
@@ -106,46 +116,29 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ settings, summary }) =
 
   const netDayCash = totalInflow - totalOutflow;
 
-  const handleOpenClosingModal = async () => {
-    const targetDate = selectedDate || getLocalDateString();
-    setClosingDate(targetDate);
-    const priorClosing = cashClosings.find((c) => c.shift_date < targetDate);
-    const openVal = priorClosing ? priorClosing.actual_cash : (settings?.opening_cash ?? 0);
-    let netCash = totalInflow - totalOutflow;
-    if (targetDate !== selectedDate) {
-      try {
-        const entries = await api.getDaybook(targetDate);
-        const cIn = entries.reduce((s, e) => s + (e.cash_in || 0), 0);
-        const cOut = entries.reduce((s, e) => s + (e.cash_out || 0), 0);
-        netCash = cIn - cOut;
-      } catch {
-        // fallback to current daybook netCash
-      }
-    }
-    setOpeningFloat(openVal.toFixed(dec));
-    setSalesCash(netCash.toFixed(dec));
-    setActualCash((openVal + netCash).toFixed(dec));
+  const handleOpenClosingModal = () => {
+    setClosingDate(selectedDate || getLocalDateString());
+    setClosingShift(null);
+    setClosingError("");
+    setActualCash("");
     setIsClosingModalOpen(true);
   };
 
   const handleSaveClosing = async (e: React.FormEvent) => {
     e.preventDefault();
-    const openVal = parseFloat(openingFloat) || 0;
-    const sCash = parseFloat(salesCash) || 0;
-    const actVal = parseFloat(actualCash) || 0;
-    const expVal = openVal + sCash;
-    const variance = actVal - expVal;
+    const counted = Number(actualCash);
+    if (!closingShift || !actualCash.trim() || !Number.isFinite(counted) || counted < 0) return;
 
     try {
       setIsSubmittingClosing(true);
       await api.recordCashClosing({
         id: "",
         shift_date: closingDate,
-        opening_cash: openVal,
-        sales_cash: sCash,
-        expected_cash: expVal,
-        actual_cash: actVal,
-        variance,
+        opening_cash: closingShift.opening_cash,
+        sales_cash: closingShift.net_cash,
+        expected_cash: closingShift.expected_cash,
+        actual_cash: counted,
+        variance: counted - closingShift.expected_cash,
         notes: closingNotes,
         closed_at: "",
       });
@@ -584,22 +577,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ settings, summary }) =
                   type="date"
                   required
                   value={closingDate}
-                  onChange={async (e) => {
-                    const d = e.target.value;
-                    setClosingDate(d);
-                    const prior = cashClosings.find((c) => c.shift_date < d);
-                    const openV = prior ? prior.actual_cash : (settings?.opening_cash ?? 0);
-                    setOpeningFloat(openV.toFixed(dec));
-                    try {
-                      const entries = await api.getDaybook(d);
-                      const cIn = entries.reduce((s, row) => s + (row.cash_in || 0), 0);
-                      const cOut = entries.reduce((s, row) => s + (row.cash_out || 0), 0);
-                      const netC = cIn - cOut;
-                      setSalesCash(netC.toFixed(dec));
-                      setActualCash((openV + netC).toFixed(dec));
-                    } catch {
-                      // keep existing
-                    }
+                  onChange={(e) => {
+                    setClosingDate(e.target.value);
+                    setClosingShift(null);
+                    setClosingError("");
+                    setActualCash("");
                   }}
                   className="w-full px-3.5 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
                 />
@@ -613,24 +595,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ settings, summary }) =
                   <input
                     type="number"
                     step="0.01"
-                    value={openingFloat}
-                    onChange={(e) => setOpeningFloat(e.target.value)}
+                    value={closingShift?.opening_cash.toFixed(dec) ?? ""}
+                    readOnly
                     className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.08] bg-white text-xs font-mono font-bold text-black focus:outline-none focus:border-black"
                   />
                 </div>
                 <div>
                   <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                    Sales Cash ({currencySymbol})
+                    Net Cash Movement ({currencySymbol})
                   </label>
                   <input
                     type="number"
                     step="0.01"
-                    value={salesCash}
-                    onChange={(e) => setSalesCash(e.target.value)}
+                    value={closingShift?.net_cash.toFixed(dec) ?? ""}
+                    readOnly
                     className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.08] bg-white text-xs font-mono font-bold text-black focus:outline-none focus:border-black"
                   />
                 </div>
               </div>
+              {closingError && <p role="alert" className="text-xs text-red-700">{closingError}</p>}
 
               <div>
                 <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
@@ -638,8 +621,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ settings, summary }) =
                 </label>
                 <input
                   type="number"
-                  step="0.01"
+                  min="0"
+                  step={10 ** -dec}
                   required
+                  disabled={!closingShift}
                   value={actualCash}
                   onChange={(e) => setActualCash(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.08] bg-white text-xs font-mono font-bold text-black focus:outline-none focus:border-black placeholder:text-neutral-400"
@@ -668,7 +653,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ settings, summary }) =
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingClosing}
+                  disabled={isSubmittingClosing || !closingShift}
                   className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
                   {isSubmittingClosing ? "Closing..." : "Close Shift"}

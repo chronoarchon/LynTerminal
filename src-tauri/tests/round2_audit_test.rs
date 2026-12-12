@@ -1010,7 +1010,7 @@ fn test_auth_pin_lockout_does_not_poison_recovery_key_attempts() {
     let rec_typo = reset_password_with_recovery_code_internal(&conn, "LYN-0000-0000-0000-00", "2468");
     let rec_typo_err = rec_typo.expect_err("wrong recovery key should fail cleanly");
     assert!(
-        rec_typo_err.contains("Invalid 18-character recovery key"),
+        rec_typo_err.contains("Invalid recovery key"),
         "expected standard invalid key error on first recovery typo, got: {}",
         rec_typo_err
     );

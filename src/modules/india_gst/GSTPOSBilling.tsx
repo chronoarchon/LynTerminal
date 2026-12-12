@@ -37,6 +37,7 @@ import {
 } from "./gstUtils";
 import { GSTTaxInvoiceModal } from "./GSTTaxInvoiceModal";
 import { useAppleDialog } from "../../components/common/AppleDialog";
+import { ResultsPagination, useResultsPage } from "../../components/common/ResultsPagination";
 import {
   calculateCounterSplit,
   createInitialSplit,
@@ -197,6 +198,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       );
     });
   }, [items, searchTerm, selectedCategory]);
+
+  const { visibleItems, pagination } = useResultsPage(filteredItems, JSON.stringify([searchTerm, selectedCategory]));
 
   const handleScanCode = (rawCode: string) => {
     const query = rawCode.trim();
@@ -709,9 +712,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           </div>
         </div>
 
+        <ResultsPagination {...pagination} />
+
         {/* Product Cards Grid */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-4 grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-4 gap-3 content-start auto-rows-max">
-          {filteredItems.map((item) => (
+        <div key={pagination.page} className="flex-1 overflow-y-auto p-3 sm:p-4 grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-4 gap-3 content-start auto-rows-max">
+          {visibleItems.map((item) => (
             <div
               key={item.id}
               onClick={() => addToCart(item)}

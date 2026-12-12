@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api } from "../services/api";
 import { openExternalUrl } from "../utils/openExternal";
+import { isWindowsEdition } from "../utils/platform";
 import type { LicenseStatus } from "../types";
 
 interface TrialActivationModalProps {
@@ -294,7 +295,7 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
                     COMMERCIAL LICENSE
                   </span>
                   <h3 className="text-sm font-bold text-black">
-                    Buy License (₹1,999 / $49)
+                    Buy License ({isWindowsEdition(licenseStatus?.platform) ? "₹1,999" : "₹1,999 / $49"})
                   </h3>
                   <p className="text-[11px] text-neutral-500 mt-0.5">
                     One-time payment. Linked permanently to your WinterShogun account.

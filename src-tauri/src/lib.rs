@@ -139,6 +139,7 @@ pub fn run() {
             commands::delete_expense,
             commands::get_dashboard_summary,
             commands::get_daybook,
+            commands::get_cash_shift,
             commands::get_audit_logs,
             commands::seed_demo_data,
             commands::list_recurring_bills,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import React, { useState, useMemo } from "react";
 import {
   AlertTriangle,
   Receipt,
@@ -38,16 +38,24 @@ import { ExecutiveProDashboard } from "./ExecutiveProDashboard";
 interface DashboardViewProps {
   summary: DashboardSummary | null;
   settings: Settings;
-  parties?: Party[];
+  parties: Party[];
+  invoices: Invoice[];
+  items: Item[];
+  expenses: Expense[];
+  bankAccounts: BankAccount[];
   gstSettings?: GstSettings | null;
   onNavigate: (tab: string) => void;
-  onRefresh?: () => void;
+  onRefresh: () => Promise<void>;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   summary,
   settings,
-  parties = [],
+  parties,
+  invoices,
+  items,
+  expenses,
+  bankAccounts,
   gstSettings,
   onNavigate,
   onRefresh,
@@ -74,10 +82,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [items, setItems] = useState<Item[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [isPaySupplierOpen, setIsPaySupplierOpen] = useState(false);
   const [isManageMoneyOpen, setIsManageMoneyOpen] = useState(false);
   const [manageMoneyTab, setManageMoneyTab] = useState<"deposit" | "transfer" | "manage">("deposit");
@@ -127,7 +131,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         message: `Indian GST & Statutory Accounting Engine ${enable ? "Enabled" : "Disabled"}.`,
         type: "success",
       });
-      if (onRefresh) onRefresh();
+      await onRefresh();
     } catch (err) {
       alert({ title: "GST Settings Error", message: String(err), type: "error" });
     } finally {
@@ -142,16 +146,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [dashboardPayMethod, setDashboardPayMethod] = useState<string>("CASH");
   const [dashboardPayBankId, setDashboardPayBankId] = useState<string>("");
   const [isSubmittingDashboardPay, setIsSubmittingDashboardPay] = useState<boolean>(false);
+  const defaultBank = bankAccounts.find((account) => account.is_primary) ?? bankAccounts[0];
+  const dashboardPayBank = bankAccounts.find((account) => account.id === dashboardPayBankId) ?? defaultBank;
 
   // Debtor customer accounts (ranked by credit amount: largest to smallest, 1 to endless)
   const debtorCustomers = useMemo(() => {
+    if (dashboardStyle !== "classic") return [];
     return parties
       .filter((p) => p.party_type === "CUSTOMER" && p.current_balance > 0.009)
       .sort((a, b) => b.current_balance - a.current_balance);
-  }, [parties]);
+  }, [parties, dashboardStyle]);
 
   // Unsettled credit sale records (ranked by age: oldest to newest)
   const creditInvoicesByAge = useMemo(() => {
+    if (dashboardStyle !== "classic") return [];
     return invoices
       .filter((inv) => {
         const remaining = inv.total_amount - (inv.paid_amount || 0);
@@ -168,7 +176,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         if (createdDiff !== 0) return createdDiff;
         return a.invoice_number.localeCompare(b.invoice_number);
       });
-  }, [invoices]);
+  }, [invoices, dashboardStyle]);
 
   const totalOutstandingCustomerCredit = debtorCustomers.reduce(
     (sum, c) => sum + c.current_balance,
@@ -224,15 +232,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         amount: amt,
         payment_type: "IN",
         payment_method: dashboardPayMethod,
-        bank_account_id: dashboardPayMethod === "BANK" && dashboardPayBankId ? dashboardPayBankId : null,
+        bank_account_id: dashboardPayMethod === "BANK" ? dashboardPayBank?.id ?? null : null,
         payment_date: getLocalDateString(),
         reference: dashboardPayTarget.id ? `Credit Settlement #${dashboardPayTarget.invoice_number}` : `Account Settlement - ${dashboardPayTarget.party_name}`,
         notes: dashboardPayTarget.id ? `Credit settlement for Invoice #${dashboardPayTarget.invoice_number}` : `Customer account settlement`,
       });
       setDashboardPayTarget(null);
       toast({ message: `Successfully settled payment of ${formatCurrency(amt)}`, type: "success" });
-      if (onRefresh) await onRefresh();
-      else await loadData();
+      await onRefresh();
     } catch (err) {
       alert({ title: "Payment Failed", message: String(err), type: "error" });
     } finally {
@@ -245,51 +252,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [supplierAmount, setSupplierAmount] = useState("");
   const [supplierMethod, setSupplierMethod] = useState<"CASH" | "BANK">("CASH");
   const [supplierBankId, setSupplierBankId] = useState("");
+  const supplierBank = bankAccounts.find((account) => account.id === supplierBankId) ?? defaultBank;
   const [supplierRef, setSupplierRef] = useState("");
   const [supplierNotes, setSupplierNotes] = useState("Settlement of vendor balance");
   const [isSubmittingPay, setIsSubmittingPay] = useState(false);
-
-  const loadInFlightRef = useRef(false);
-  const pendingReloadRef = useRef(false);
-
-  const loadData = useCallback(async () => {
-    if (loadInFlightRef.current) {
-      pendingReloadRef.current = true;
-      return;
-    }
-    loadInFlightRef.current = true;
-    try {
-      const [invList, itemList, banks, expList] = await Promise.all([
-        api.listInvoices().catch(() => []),
-        api.listItems().catch(() => []),
-        api.listBankAccounts().catch(() => []),
-        api.listExpenses().catch(() => []),
-      ]);
-      setInvoices(invList);
-      setItems(itemList);
-      setBankAccounts(banks);
-      setExpenses(expList);
-      if (banks.length > 0) {
-        const primary = banks.find((b) => b.is_primary) || banks[0];
-        setSupplierBankId((prev) => prev || primary.id);
-        setDashboardPayBankId((prev) => prev || primary.id);
-      }
-    } catch (e) {
-      console.error("Failed to load dashboard data:", e);
-    } finally {
-      loadInFlightRef.current = false;
-      if (pendingReloadRef.current) {
-        pendingReloadRef.current = false;
-        void loadData();
-      }
-    }
-  }, []);
-
-  const summarySyncKey = `${summary?.total_sales ?? 0}|${summary?.sales_count ?? 0}|${summary?.low_stock_count ?? 0}|${summary?.total_receivables ?? 0}|${summary?.cash_in_hand ?? 0}|${summary?.cash_in_bank ?? 0}|${parties.length}`;
-
-  useEffect(() => {
-    void loadData();
-  }, [summarySyncKey, loadData]);
 
   const vendors = parties.filter((p) => p.party_type === "VENDOR");
 
@@ -325,14 +291,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         party_name: v ? v.name : "Supplier",
         amount: amt,
         payment_method: supplierMethod,
-        bank_account_id: supplierMethod === "BANK" ? supplierBankId : null,
+        bank_account_id: supplierMethod === "BANK" ? supplierBank?.id ?? null : null,
         reference: supplierRef,
         notes: supplierNotes,
       });
       setIsPaySupplierOpen(false);
       toast({ message: `Successfully settled ${formatCurrency(amt)} to ${v?.name || "Supplier"}`, type: "success" });
-      if (onRefresh) await onRefresh();
-      else await loadData();
+      await onRefresh();
     } catch (err) {
       alert({ title: "Payment Failed", message: String(err), type: "error" });
     } finally {
@@ -342,34 +307,52 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // 7-day revenue trend
   const todayStr = getLocalDateString();
-  const last7Days = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (6 - i));
-    const dateStr = getLocalDateString(d);
-    const dayName = d.toLocaleDateString("en-US", { weekday: "short" });
-    const dayGross = invoices
-      .filter((inv) => inv.invoice_type === "SALE" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && inv.invoice_date === dateStr)
-      .reduce((sum, inv) => sum + inv.total_amount, 0);
-    const dayRet = invoices
-      .filter((inv) => inv.invoice_type === "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && inv.invoice_date === dateStr)
-      .reduce((sum, inv) => sum + inv.total_amount, 0);
-    const daySales = Math.max(0, dayGross - dayRet);
-    const dayCount = invoices.filter(
-      (inv) => inv.invoice_type === "SALE" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && inv.invoice_date === dateStr
-    ).length;
-    return { dateStr, dayName, daySales, dayCount };
-  });
+  const last7Days = useMemo(() => {
+    if (dashboardStyle !== "classic") return [];
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const date = parseLocalDate(todayStr);
+      date.setDate(date.getDate() - (6 - i));
+      return {
+        dateStr: getLocalDateString(date),
+        dayName: date.toLocaleDateString("en-US", { weekday: "short" }),
+        gross: 0,
+        returns: 0,
+        dayCount: 0,
+      };
+    });
+    const daysByDate = new Map(days.map((day) => [day.dateStr, day]));
+    const creditedInvoices = new Set(invoices.filter((inv) => inv.invoice_type === "RETURN").map((inv) => inv.reference));
+    for (const invoice of invoices) {
+      const day = daysByDate.get(invoice.invoice_date.slice(0, 10));
+      const legacyReturn = invoice.status === "RETURNED" && !creditedInvoices.has(invoice.invoice_number);
+      if (!day || legacyReturn || invoice.status === "CANCELLED") continue;
+      if (invoice.invoice_type === "SALE") {
+        day.gross += invoice.total_amount;
+        day.dayCount++;
+      } else if (invoice.invoice_type === "RETURN") {
+        day.returns += invoice.total_amount;
+      }
+    }
+    return days.map((day) => ({ ...day, daySales: Math.max(0, day.gross - day.returns) }));
+  }, [dashboardStyle, invoices, todayStr]);
 
   const maxDaySales = Math.max(...last7Days.map((d) => d.daySales), 1);
   const total7DaySales = last7Days.reduce((sum, d) => sum + d.daySales, 0);
   const avgDailySales = total7DaySales / 7;
 
   // Category distribution
-  const categories = Array.from(new Set(items.map((it) => it.category || "General")));
-  const categoryStats = categories.map((cat, idx) => {
-    const catItems = items.filter((it) => (it.category || "General") === cat);
-    const totalValue = catItems.reduce((sum, it) => sum + Math.max(0, it.stock_quantity) * it.purchase_price, 0);
-    const totalStock = catItems.reduce((sum, it) => sum + Math.max(0, it.stock_quantity), 0);
+  const categoryStats = useMemo(() => {
+    if (dashboardStyle !== "classic") return [];
+    const stats = new Map<string, { category: string; itemCount: number; totalStock: number; totalValue: number }>();
+    for (const item of items) {
+      const category = item.category || "General";
+      const entry = stats.get(category) ?? { category, itemCount: 0, totalStock: 0, totalValue: 0 };
+      const stock = Math.max(0, item.stock_quantity);
+      entry.itemCount++;
+      entry.totalStock += stock;
+      entry.totalValue += stock * item.purchase_price;
+      stats.set(category, entry);
+    }
     const colors = [
       { bg: "bg-[#0071E3]", text: "text-[#0071E3]", light: "bg-[#0071E3]/10", border: "border-[#0071E3]/20" },
       { bg: "bg-[#34C759]", text: "text-[#34C759]", light: "bg-[#34C759]/10", border: "border-[#34C759]/20" },
@@ -378,20 +361,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       { bg: "bg-[#00C7BE]", text: "text-[#00C7BE]", light: "bg-[#00C7BE]/10", border: "border-[#00C7BE]/20" },
       { bg: "bg-[#FF2D55]", text: "text-[#FF2D55]", light: "bg-[#FF2D55]/10", border: "border-[#FF2D55]/20" },
     ];
-    const color = colors[idx % colors.length];
-    return { category: cat, itemCount: catItems.length, totalStock, totalValue, color };
-  });
+    return [...stats.values()].map((entry, index) => ({ ...entry, color: colors[index % colors.length] }));
+  }, [dashboardStyle, items]);
   const totalCategoryValuation = categoryStats.reduce((sum, c) => sum + c.totalValue, 0) || 1;
 
   // Top products
-  const topProducts = [...items]
-    .sort((a, b) => (Math.max(0, b.stock_quantity) * b.purchase_price) - (Math.max(0, a.stock_quantity) * a.purchase_price))
-    .slice(0, 5);
+  const topProducts = useMemo(() => {
+    if (dashboardStyle !== "classic") return [];
+    return [...items]
+      .sort((a, b) => (Math.max(0, b.stock_quantity) * b.purchase_price) - (Math.max(0, a.stock_quantity) * a.purchase_price))
+      .slice(0, 5);
+  }, [dashboardStyle, items]);
 
   // Recent sales invoices
-  const recentSales = invoices
-    .filter((inv) => inv.invoice_type === "SALE" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && inv.invoice_date.slice(0, 10) <= todayStr)
-    .slice(0, 6);
+  const recentSales = useMemo(() => {
+    if (dashboardStyle !== "classic") return [];
+    return invoices
+      .filter((inv) => inv.invoice_type === "SALE" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && inv.invoice_date.slice(0, 10) <= todayStr)
+      .slice(0, 6);
+  }, [dashboardStyle, invoices, todayStr]);
 
   const totalAssets = summary?.total_assets ?? (
     (summary?.cash_in_hand || 0) +
@@ -424,10 +412,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           onOpenCreditPay={handleOpenDashboardCreditPay}
           onOpenCustomerPay={handleOpenCustomerCreditPay}
           onNavigate={onNavigate}
-          onRefresh={async () => {
-            if (onRefresh) await onRefresh();
-            else await loadData();
-          }}
+          onRefresh={onRefresh}
           onSwitchToClassic={() => handleSetStyle("classic")}
         />
       ) : (
@@ -1465,7 +1450,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Debit Bank
                   </label>
                   <AppleSelect
-                    value={supplierBankId}
+                    value={supplierBank?.id ?? ""}
                     onChange={setSupplierBankId}
                     options={bankAccounts.map((b) => ({
                       value: b.id,
@@ -1674,7 +1659,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {dashboardPayMethod === "BANK" && bankAccounts.length > 0 && (
                   <div className="mt-2">
                     <AppleSelect
-                      value={dashboardPayBankId}
+                      value={dashboardPayBank?.id ?? ""}
                       onChange={setDashboardPayBankId}
                       options={bankAccounts.map((b) => ({
                         value: b.id,
@@ -1717,8 +1702,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         settings={settings}
         summary={summary}
         onSuccess={() => {
-          if (onRefresh) onRefresh();
-          else void loadData();
+          void onRefresh();
         }}
       />
     </div>

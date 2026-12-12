@@ -32,6 +32,12 @@ interface StaffViewProps {
   onRefreshAll?: () => void;
 }
 
+function daysInPayrollMonth(month: string): number {
+  const lastDay = new Date(`${month}-01T00:00:00Z`);
+  lastDay.setUTCMonth(lastDay.getUTCMonth() + 1, 0);
+  return lastDay.getUTCDate() || 31;
+}
+
 export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) => {
   const { currencySymbol, formatCurrency } = useCurrency();
   const { confirm: appleConfirm } = useAppleDialog();
@@ -72,7 +78,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     payment_source: "CASH",
     payment_date: formatLocalDate(),
     for_month: formatLocalDate().slice(0, 7),
-    days_present: 30,
+    days_present: 0,
     bonus: 0,
     deductions: 0,
     reference: "",
@@ -242,14 +248,16 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     if (!target) return;
 
     const primaryBank = bankAccounts.find((b) => b.is_primary) || bankAccounts[0];
+    const today = formatLocalDate();
+    const month = today.slice(0, 7);
     setPayForm({
       employee_id: target.id,
       amount: target.monthly_salary,
       payment_source: "CASH",
       bank_account_id: primaryBank?.id || null,
-      payment_date: formatLocalDate(),
-      for_month: formatLocalDate().slice(0, 7),
-      days_present: 30,
+      payment_date: today,
+      for_month: month,
+      days_present: Math.min(30, daysInPayrollMonth(month)),
       bonus: 0,
       deductions: 0,
       reference: "",
@@ -333,7 +341,9 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
 
           <button
             onClick={() => handleOpenPaySalary()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-xs transition apple-press"
+            disabled={employees.length === 0}
+            title={employees.length === 0 ? "Add an employee before recording salary" : undefined}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-xs transition apple-press disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Wallet className="w-3.5 h-3.5" />
             <span>Pay Salary</span>
@@ -882,6 +892,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                   </label>
                   <input
                     type="month"
+                    required
                     value={payForm.for_month}
                     onChange={(e) => setPayForm({ ...payForm, for_month: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
@@ -910,6 +921,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                   <input
                     type="number"
                     min="0"
+                    max={daysInPayrollMonth(payForm.for_month)}
                     step="0.5"
                     value={payForm.days_present}
                     onChange={(e) => setPayForm({ ...payForm, days_present: parseFloat(e.target.value) || 0 })}

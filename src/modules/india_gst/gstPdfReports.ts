@@ -472,7 +472,7 @@ export function buildGstr1AuditPdf(report: Gstr1ReportData): jsPDF {
   );
 
   // Table 5: B2CL Large
-  y = drawSectionHeading(doc, y, `Table 5 — B2CL Interstate Large (> Rs. 2.5L) (${report.b2cl.length} Invoices)`);
+  y = drawSectionHeading(doc, y, `Table 5 — B2CL Interstate Large (${report.b2cl.length} Invoices)`);
   y = drawDataTable(
     doc,
     y,
@@ -494,7 +494,7 @@ export function buildGstr1AuditPdf(report: Gstr1ReportData): jsPDF {
       fmtNum(inv.taxable_value),
       fmtNum(inv.igst_amount),
     ]),
-    "Nil — Zero interstate B2C invoices exceeding Rs. 2,50,000 threshold."
+    "No interstate consumer invoices above the applicable threshold."
   );
 
   // Table 12: HSN Summary
