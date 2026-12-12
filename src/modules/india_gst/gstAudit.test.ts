@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   amountToIndianWords,
   calculateGstBreakdown,
+  calculateGstPosLine,
   generateGstr1PortalJson,
   validateGSTIN,
 } from "./gstUtils";
@@ -39,6 +40,19 @@ describe("Indian GST Frontend Math & Portal JSON", () => {
     const frac = calculateGstBreakdown(10000, 0.25, "27", "29");
     expect(frac.igstAmount).toBe(25);
     expect(frac.lineTotal).toBe(10025);
+  });
+
+  test("GST POS applies inclusive ₹10 discount before splitting GST, for both supply types", () => {
+    const intra = calculateGstPosLine({ grossAmount: 60, itemDiscount: 0, billDiscountFactor: 50 / 60, taxRate: 18, cessRate: 0, taxInclusive: true, supplierStateCode: "29", placeOfSupplyStateCode: "29" });
+    expect(intra.taxableAmount).toBe(42.37);
+    expect(intra.cgstAmount).toBe(3.82);
+    expect(intra.sgstAmount).toBe(3.81);
+    expect(intra.cgstAmount + intra.sgstAmount).toBe(intra.totalTax);
+    expect(intra.totalTax).toBe(7.63);
+    expect(intra.lineTotal).toBe(50);
+    const inter = calculateGstPosLine({ grossAmount: 60, itemDiscount: 0, billDiscountFactor: 50 / 60, taxRate: 18, cessRate: 0, taxInclusive: true, supplierStateCode: "29", placeOfSupplyStateCode: "27" });
+    expect(inter.igstAmount).toBe(7.63);
+    expect(inter.lineTotal).toBe(50);
   });
 
   test("generateGstr1PortalJson preserves fractional tax rates and 0% slabs", () => {

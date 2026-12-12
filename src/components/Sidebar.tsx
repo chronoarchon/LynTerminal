@@ -17,6 +17,7 @@ import {
   ReceiptText,
   Key,
   AlertTriangle,
+  Landmark,
 } from "lucide-react";
 import { Logo } from "./Logo";
 import type { LicenseStatus } from "../types";
@@ -51,6 +52,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: "parties", label: "Customers & Vendors", icon: Users, key: "4" },
     { id: "invoices", label: "Sales & Invoices", icon: Receipt, key: "5" },
     { id: "expenses", label: "Expenses", icon: Wallet, key: "6" },
+    { id: "loans", label: "Business Loans", icon: Landmark, key: "L" },
     { id: "staff", label: "Staff & Payroll", icon: UserCheck, key: "7" },
     { id: "reports", label: "Financial Reports", icon: BarChart3, key: "8" },
     { id: "audit", label: "System & Audit", icon: ShieldCheck, key: "9" },

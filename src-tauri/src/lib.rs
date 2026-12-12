@@ -129,6 +129,7 @@ pub fn run() {
             commands::delete_bank_account,
             commands::transfer_cash_bank,
             commands::list_business_loans,
+            commands::list_business_loan_transactions,
             commands::save_business_loan,
             commands::record_loan_transaction,
             commands::pay_supplier_bill,

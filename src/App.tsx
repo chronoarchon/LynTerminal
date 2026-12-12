@@ -37,6 +37,9 @@ const GSTR1ReportView = lazy(() =>
 const GSTR3BReportView = lazy(() =>
   import("./modules/india_gst/GSTR3BReportView").then((m) => ({ default: m.GSTR3BReportView }))
 );
+const BusinessLoansView = lazy(() =>
+  import("./components/BusinessLoansView").then((m) => ({ default: m.BusinessLoansView }))
+);
 import { TrialActivationModal } from "./components/TrialActivationModal";
 import { ImagePasteModal } from "./components/common/ImagePasteModal";
 
@@ -422,6 +425,8 @@ export function AppContent() {
             onRefreshSummary={loadAllData}
           />
         );
+      case "loans":
+        return <BusinessLoansView settings={settings} onRefresh={loadAllData} />;
       case "staff":
         return (
           <StaffView

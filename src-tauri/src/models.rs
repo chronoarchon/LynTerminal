@@ -575,6 +575,8 @@ pub struct LoanTransactionPayload {
     pub loan_id: String,
     pub transaction_type: String, // "DRAWDOWN" (capital in) | "REPAYMENT" (pay debt)
     pub amount: f64,
+    #[serde(default)]
+    pub interest_amount: f64,
     pub account_type: String,     // "BANK" | "CASH"
     pub bank_account_id: Option<String>,
     pub notes: String,

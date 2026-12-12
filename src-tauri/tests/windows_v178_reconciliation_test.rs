@@ -77,10 +77,22 @@ fn ninety_seeded_days_match_sql_invoices_stock_liquidity_and_gst() {
         ("DRAWDOWN", 57.03, "CASH"), ("REPAYMENT", 17.99, "CASH"),
     ] {
         record_loan_transaction_internal(&mut conn, LoanTransactionPayload {
-            loan_id: "LOAN".into(), transaction_type: kind.into(), amount, account_type: account.into(),
+            loan_id: "LOAN".into(), transaction_type: kind.into(), amount, interest_amount: 0.0, account_type: account.into(),
             bank_account_id: Some("SECONDARY".into()), notes: String::new(),
         }).unwrap();
     }
+    let bank_before_interest: f64 = conn.query_row("SELECT current_balance FROM bank_accounts WHERE id = 'SECONDARY'", [], |r| r.get(0)).unwrap();
+    let loan_before_interest: f64 = conn.query_row("SELECT current_balance FROM business_loans WHERE id = 'LOAN'", [], |r| r.get(0)).unwrap();
+    record_loan_transaction_internal(&mut conn, LoanTransactionPayload {
+        loan_id: "LOAN".into(), transaction_type: "REPAYMENT".into(), amount: 10.0,
+        interest_amount: 2.0, account_type: "BANK".into(), bank_account_id: Some("SECONDARY".into()),
+        notes: "Principal plus interest audit".into(),
+    }).unwrap();
+    let bank_after_interest: f64 = conn.query_row("SELECT current_balance FROM bank_accounts WHERE id = 'SECONDARY'", [], |r| r.get(0)).unwrap();
+    let loan_after_interest: f64 = conn.query_row("SELECT current_balance FROM business_loans WHERE id = 'LOAN'", [], |r| r.get(0)).unwrap();
+    assert_eq!(paisa(bank_before_interest - bank_after_interest), 1200);
+    assert_eq!(paisa(loan_before_interest - loan_after_interest), 1000);
+    assert_eq!(count(&conn, "SELECT count(*) FROM loan_transactions WHERE principal_amount = 10 AND interest_amount = 2 AND amount = 12"), 1);
     for (source, amount) in [("CASH", 12.37), ("BANK", 25.79)] {
         pay_salary_internal(&mut conn, PaySalaryPayload {
             employee_id: "STAFF".into(), amount, payment_source: source.into(),

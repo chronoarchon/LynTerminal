@@ -40,6 +40,7 @@ import {
   validateSplitTender,
 } from "../utils/splitTender";
 import { openExternalUrl } from "../utils/openExternal";
+import { calculateInclusivePosSummary } from "../utils/posMath";
 
 interface POSBillingProps {
   settings: Settings;
@@ -316,6 +317,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
   // Tax calculations (per-item tax_rate aware, purchase-safe, no double-discount)
   const isTaxInclusive = settings.tax_mode === "INCLUSIVE";
+  const isInclusiveSale = isTaxInclusive && billMode !== "PURCHASE";
   const rawSubtotal = cart.reduce((sum, item) => {
     return sum + item.unit_price * item.quantity * (1 - item.discount_percent / 100);
   }, 0);
@@ -326,35 +328,29 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   let taxAmount = 0;
   let totalAmount = 0;
   let displaySubtotal = 0;
-  let effectiveDiscount = discountAmount;
+  let effectiveDiscount = Math.min(discountAmount, rawSubtotal);
 
   if (billMode === "PURCHASE") {
-    displaySubtotal = rawSubtotal;
+    displaySubtotal = roundCurrency(rawSubtotal, decimals);
     taxAmount = 0;
-    totalAmount = taxableAmount;
+    effectiveDiscount = roundCurrency(Math.min(discountAmount, rawSubtotal), decimals);
+    totalAmount = roundCurrency(Math.max(0, displaySubtotal - effectiveDiscount), decimals);
   } else if (isTaxInclusive) {
-    totalAmount = taxableAmount;
-    taxAmount = cart.reduce((sum, item) => {
-      const lineNet = item.unit_price * item.quantity * (1 - item.discount_percent / 100) * discFactor;
-      const rate = item.tax_rate ?? settings.default_tax_rate;
-      return sum + (rate > 0 ? (lineNet * rate) / (100 + rate) : 0);
-    }, 0);
-    const netExTax = totalAmount - taxAmount;
-    const rawExTax = cart.reduce((sum, item) => {
-      const lineGross = item.unit_price * item.quantity * (1 - item.discount_percent / 100);
-      const rate = item.tax_rate ?? settings.default_tax_rate;
-      return sum + (rate > 0 ? lineGross / (1 + rate / 100) : lineGross);
-    }, 0);
-    displaySubtotal = rawExTax;
-    effectiveDiscount = Math.max(0, rawExTax - netExTax);
+    const summary = calculateInclusivePosSummary(cart, discountAmount, settings.default_tax_rate, decimals);
+    displaySubtotal = summary.subtotal;
+    effectiveDiscount = summary.discount;
+    taxAmount = summary.tax;
+    totalAmount = summary.total;
   } else {
-    displaySubtotal = rawSubtotal;
-    taxAmount = cart.reduce((sum, item) => {
+    displaySubtotal = roundCurrency(rawSubtotal, decimals);
+    const calculatedTax = cart.reduce((sum, item) => {
       const lineNet = item.unit_price * item.quantity * (1 - item.discount_percent / 100) * discFactor;
       const rate = item.tax_rate ?? settings.default_tax_rate;
       return sum + (lineNet * rate) / 100;
     }, 0);
-    totalAmount = taxableAmount + taxAmount;
+    effectiveDiscount = roundCurrency(Math.min(discountAmount, rawSubtotal), decimals);
+    totalAmount = roundCurrency(Math.max(0, rawSubtotal - discountAmount + calculatedTax), decimals);
+    taxAmount = roundCurrency(totalAmount - (displaySubtotal - effectiveDiscount), decimals);
   }
 
   const tenderedNum = tenderedAmount.trim() === "" ? totalAmount : Number(tenderedAmount);
@@ -1184,7 +1180,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           {/* Numbers breakdown */}
           <div className="space-y-1 text-xs">
             <div className="flex justify-between text-[#6E6E73]">
-              <span>Subtotal</span>
+              <span>{isInclusiveSale ? "Taxable subtotal" : "Subtotal"}</span>
               <span className="font-mono">
                 {formatCurrency(displaySubtotal)}
               </span>
@@ -1192,7 +1188,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
             <div className="flex justify-between text-[#6E6E73]">
               <span>
-                {settings.tax_name} ({settings.default_tax_rate}% {isTaxInclusive ? "Incl." : ""})
+                {settings.tax_name} ({settings.default_tax_rate}% {isInclusiveSale ? "included" : ""})
               </span>
               <span className="font-mono">
                 {isTaxInclusive ? "" : "+"}{formatCurrency(taxAmount)}
@@ -1201,9 +1197,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
             {discountAmount > 0 && (
               <div className="flex justify-between text-[#34C759] font-medium">
-                <span>Discount</span>
+                <span>{isInclusiveSale ? "Discount (taxable)" : "Discount"}</span>
                 <span className="font-mono">
-                  -{formatCurrency(discountAmount)}
+                  -{formatCurrency(effectiveDiscount)}
                 </span>
               </div>
             )}

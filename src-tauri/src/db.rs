@@ -1483,6 +1483,10 @@ impl DatabaseManager {
             "
         )?;
 
+        Self::add_column_if_missing(conn, "loan_transactions", "principal_amount", "REAL NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "loan_transactions", "interest_amount", "REAL NOT NULL DEFAULT 0")?;
+        conn.execute("UPDATE loan_transactions SET principal_amount = MAX(0, amount - interest_amount) WHERE principal_amount = 0", [])?;
+
         Self::add_column_if_missing(conn, "items", "size", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "items", "brand", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "items", "tax_rate", "REAL DEFAULT NULL")?;

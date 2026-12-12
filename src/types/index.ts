@@ -442,9 +442,23 @@ export interface LoanTransactionPayload {
   loan_id: string;
   transaction_type: "DRAWDOWN" | "REPAYMENT";
   amount: number;
+  interest_amount: number;
   account_type: "BANK" | "CASH";
   bank_account_id?: string | null;
   notes: string;
+}
+
+export interface BusinessLoanTransaction {
+  id: string;
+  loan_id: string;
+  transaction_type: "DRAWDOWN" | "REPAYMENT";
+  account_type: string;
+  bank_account_id: string | null;
+  amount: number;
+  principal_amount: number;
+  interest_amount: number;
+  notes: string;
+  timestamp: string;
 }
 
 export interface SupplierPaymentPayload {

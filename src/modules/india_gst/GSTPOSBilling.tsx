@@ -32,10 +32,12 @@ import { openExternalUrl } from "../../utils/openExternal";
 import { getLocalDateString, getLocalDateOffset } from "../../utils/date";
 import {
   INDIAN_STATES,
-  calculateGstBreakdown,
+  calculateGstPosLine,
   amountToIndianWords,
+  validateGSTIN,
 } from "./gstUtils";
 import { GSTTaxInvoiceModal } from "./GSTTaxInvoiceModal";
+import { isDemoGstin } from "./gstDefaults";
 import { useAppleDialog } from "../../components/common/AppleDialog";
 import { ResultsPagination, useResultsPage } from "../../components/common/ResultsPagination";
 import {
@@ -236,7 +238,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         {
           item_id: item.id,
           item_name: item.name,
-          hsn_code: "8471",
+          hsn_code: "",
           quantity: 1,
           unit: item.unit || "PCS",
           rate: item.sale_price,
@@ -328,20 +330,20 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
   const lineCalculations = useMemo(() => {
     return cart.map((item) => {
-      const gross = item.rate * item.quantity;
-      const netLine = Math.max(0, gross - item.discount_amount) * discFactor;
-      const combinedRate = item.tax_rate + (item.cess_rate || 0);
-      const taxable = isTaxInclusive && combinedRate > 0
-        ? Math.round((netLine / (1 + combinedRate / 100)) * 100) / 100
-        : Math.round(netLine * 100) / 100;
-      const breakdown = calculateGstBreakdown(taxable, item.tax_rate, supplierCode, posCode);
-      const cessAmount = Math.round((taxable * ((item.cess_rate || 0) / 100)) * 100) / 100;
+      const calculation = calculateGstPosLine({
+        grossAmount: item.rate * item.quantity,
+        itemDiscount: item.discount_amount,
+        billDiscountFactor: discFactor,
+        taxRate: item.tax_rate,
+        cessRate: item.cess_rate || 0,
+        taxInclusive: isTaxInclusive,
+        supplierStateCode: supplierCode,
+        placeOfSupplyStateCode: posCode,
+      });
       return {
         ...item,
-        taxable_amount: taxable,
-        cessAmount,
-        ...breakdown,
-        lineTotal: Math.round((taxable + breakdown.totalTax + cessAmount) * 100) / 100,
+        ...calculation,
+        taxable_amount: calculation.taxableAmount,
       };
     });
   }, [cart, supplierCode, posCode, isTaxInclusive, discFactor]);
@@ -471,6 +473,25 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       return;
     }
 
+    const supplierGstin = validateGSTIN(gstSettings.gstin);
+    if (!gstSettings.is_enabled || gstSettings.gst_composition || !supplierGstin.isValid || isDemoGstin(gstSettings.gstin)) {
+      alert({ title: "GST Registration Required", message: "Set a valid, non-demo GSTIN in Settings. Composition taxpayers should issue a bill of supply rather than a GST tax invoice.", type: "warning" });
+      return;
+    }
+    if (supplierGstin.stateCode !== gstSettings.state_code) {
+      alert({ title: "GST State Mismatch", message: "The supplier state code must match the first two digits of the registered GSTIN.", type: "warning" });
+      return;
+    }
+    const missingHsn = cart.find((item) => !item.hsn_code.trim());
+    if (missingHsn) {
+      alert({ title: "HSN/SAC Required", message: `Enter the correct HSN/SAC for “${missingHsn.item_name}” before issuing a GST invoice.`, type: "warning" });
+      return;
+    }
+    if (customerGstin.trim() && !validateGSTIN(customerGstin).isValid) {
+      alert({ title: "Invalid Customer GSTIN", message: "Enter a valid customer GSTIN, or leave it blank for a consumer invoice.", type: "warning" });
+      return;
+    }
+
     try {
       setIsSubmitting(true);
       const todayStr = getLocalDateString();
@@ -487,7 +508,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       const itemsPayload: CreateGstItemPayload[] = lineCalculations.map((l) => ({
         item_id: l.item_id || null,
         item_name: l.item_name,
-        hsn_code: l.hsn_code || "8471",
+        hsn_code: l.hsn_code,
         quantity: l.quantity,
         unit: l.unit,
         rate: l.rate,
@@ -1240,6 +1261,13 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               <span className="font-sans">Taxable Subtotal:</span>
               <span>₹{subtotalTaxable.toFixed(2)}</span>
             </div>
+
+            {taxableBillDiscount > 0 && (
+              <div className="flex justify-between text-emerald-600 text-[11px] font-medium">
+                <span className="font-sans">Discount (taxable):</span>
+                <span>-₹{taxableBillDiscount.toFixed(2)}</span>
+              </div>
+            )}
 
             {!isInterstate ? (
               <>

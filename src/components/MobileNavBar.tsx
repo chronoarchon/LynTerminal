@@ -15,6 +15,7 @@ import {
   Building2,
   FileSpreadsheet,
   Scale,
+  Landmark,
 } from "lucide-react";
 
 interface MobileNavBarProps {
@@ -56,6 +57,12 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
       label: "Expenses",
       description: "Store operating expenses & recurring bills",
       icon: Wallet,
+    },
+    {
+      id: "loans",
+      label: "Business Loans",
+      description: "Loan balances, drawdowns & repayments",
+      icon: Landmark,
     },
     {
       id: "staff",
@@ -120,6 +127,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
   const isMoreActive = [
     "dashboard",
     "expenses",
+    "loans",
     "staff",
     "reports",
     "audit",

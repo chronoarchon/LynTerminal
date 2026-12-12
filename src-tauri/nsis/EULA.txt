@@ -1,6 +1,6 @@
 ===============================================================================
 LYNTERMINAL END USER LICENSE AGREEMENT (EULA) & LEGAL TERMS
-Windows Edition (India INR & GST) — Version 1.7.11
+Windows Edition (India INR & GST) — Version 1.7.12
 Publisher: WinterShogun Tech (MSME Udyam Reg: UDYAM-KR-12-0076758)
 Maintainer: chronoarchon | Support: support@wintershogun.tech
 Website: https://wintershogun.tech | https://lynterminal.wintershogun.tech

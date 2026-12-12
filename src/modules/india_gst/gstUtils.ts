@@ -302,9 +302,9 @@ export function calculateGstBreakdown(
     // Intra-State: 50% CGST + 50% SGST
     const cgstRate = taxRate / 2;
     const sgstRate = taxRate / 2;
-    const cgstAmount = Math.round(taxableAmount * (cgstRate / 100) * 100) / 100;
-    const sgstAmount = Math.round(taxableAmount * (sgstRate / 100) * 100) / 100;
-    const totalTax = Math.round((cgstAmount + sgstAmount) * 100) / 100;
+    const totalTax = Math.round(taxableAmount * (taxRate / 100) * 100) / 100;
+    const cgstAmount = Math.round((totalTax / 2) * 100) / 100;
+    const sgstAmount = Math.round((totalTax - cgstAmount) * 100) / 100;
     const lineTotal = Math.round((taxableAmount + totalTax) * 100) / 100;
 
     return {
@@ -321,6 +321,27 @@ export function calculateGstBreakdown(
       lineTotal,
     };
   }
+}
+
+export function calculateGstPosLine(input: {
+  grossAmount: number;
+  itemDiscount: number;
+  billDiscountFactor: number;
+  taxRate: number;
+  cessRate: number;
+  taxInclusive: boolean;
+  supplierStateCode: string;
+  placeOfSupplyStateCode: string;
+}) {
+  const netLine = Math.max(0, input.grossAmount - input.itemDiscount) * input.billDiscountFactor;
+  const combinedRate = input.taxRate + input.cessRate;
+  const taxableAmount = input.taxInclusive && combinedRate > 0
+    ? Math.round((netLine / (1 + combinedRate / 100)) * 100) / 100
+    : Math.round(netLine * 100) / 100;
+  const { taxableAmount: _breakdownTaxableAmount, ...tax } = calculateGstBreakdown(taxableAmount, input.taxRate, input.supplierStateCode, input.placeOfSupplyStateCode);
+  const cessAmount = Math.round((taxableAmount * (input.cessRate / 100)) * 100) / 100;
+  const lineTotal = Math.round((taxableAmount + tax.totalTax + cessAmount) * 100) / 100;
+  return { taxableAmount, cessAmount, ...tax, lineTotal };
 }
 
 // ============================================================================

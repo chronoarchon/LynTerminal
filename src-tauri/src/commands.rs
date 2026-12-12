@@ -2,6 +2,7 @@ use crate::db::DatabaseManager;
 use crate::models::*;
 use chrono::Local;
 use rusqlite::{params, Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use tauri::State;
@@ -3031,10 +3032,11 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
         (v * 100.0).round() / 100.0
     };
 
-    // 5. Total Expenses (Operating Expenses excluding mirrored EXP-SAL-% + Staff Salary Payments)
+    // 5. Total Expenses (operating, staff salary, and separately tracked loan interest)
     let operating_expenses: f64 = conn
         .query_row(
-            "SELECT COALESCE(SUM(amount), 0.0) FROM expenses WHERE id NOT LIKE 'EXP-SAL-%'",
+            "SELECT COALESCE((SELECT SUM(amount) FROM expenses WHERE id NOT LIKE 'EXP-SAL-%'), 0.0)
+                  + COALESCE((SELECT SUM(interest_amount) FROM loan_transactions), 0.0)",
             [],
             |r| r.get(0),
         )
@@ -7396,6 +7398,38 @@ pub fn list_business_loans(
     Ok(list)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BusinessLoanTransaction {
+    pub id: String,
+    pub loan_id: String,
+    pub transaction_type: String,
+    pub account_type: String,
+    pub bank_account_id: Option<String>,
+    pub amount: f64,
+    pub principal_amount: f64,
+    pub interest_amount: f64,
+    pub notes: String,
+    pub timestamp: String,
+}
+
+#[tauri::command]
+pub fn list_business_loan_transactions(
+    loan_id: String,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<Vec<BusinessLoanTransaction>, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(
+        "SELECT id, loan_id, transaction_type, account_type, bank_account_id, amount, principal_amount, interest_amount, notes, timestamp
+         FROM loan_transactions WHERE loan_id = ?1 ORDER BY timestamp DESC, rowid DESC",
+    ).map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([loan_id], |r| Ok(BusinessLoanTransaction {
+        id: r.get(0)?, loan_id: r.get(1)?, transaction_type: r.get(2)?, account_type: r.get(3)?,
+        bank_account_id: r.get(4)?, amount: r.get(5)?, principal_amount: r.get(6)?, interest_amount: r.get(7)?, notes: r.get(8)?, timestamp: r.get(9)?,
+    })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn save_business_loan(
     mut loan: BusinessLoan,
@@ -7407,9 +7441,6 @@ pub fn save_business_loan(
     if loan.id.is_empty() {
         loan.id = format!("LOAN-{}", Uuid::new_v4().to_string()[..8].to_uppercase());
         loan.created_at = Local::now().to_rfc3339();
-        if loan.current_balance == 0.0 {
-            loan.current_balance = loan.principal_amount;
-        }
     }
 
     conn.execute(
@@ -7449,7 +7480,7 @@ pub fn save_business_loan(
         "SAVE",
         "BUSINESS_LOAN",
         &loan.id,
-        &format!("Saved loan '{}' from {} (${:.2})", loan.loan_name, loan.lender_name, loan.principal_amount),
+        &format!("Saved loan '{}' from {} ({:.2})", loan.loan_name, loan.lender_name, loan.principal_amount),
     )
     .ok();
 
@@ -7471,7 +7502,14 @@ pub fn record_loan_transaction(
 pub fn record_loan_transaction_internal(conn: &mut Connection, payload: LoanTransactionPayload) -> Result<(), String> {
     let amount_paisa = (payload.amount * 100.0).round();
     if !amount_paisa.is_finite() || amount_paisa < 1.0 {
-        return Err("Loan transaction amount must be at least 0.01".into());
+        return Err("Loan principal amount must be at least 0.01".into());
+    }
+    let interest_paisa = (payload.interest_amount * 100.0).round();
+    if !interest_paisa.is_finite() || interest_paisa < 0.0 {
+        return Err("Loan interest amount cannot be negative".into());
+    }
+    if payload.transaction_type != "REPAYMENT" && interest_paisa != 0.0 {
+        return Err("Interest can only be recorded with a repayment".into());
     }
     let direction = match payload.transaction_type.as_str() {
         "DRAWDOWN" => 1.0,
@@ -7500,6 +7538,7 @@ pub fn record_loan_transaction_internal(conn: &mut Connection, payload: LoanTran
     };
     let amount = amount_paisa / 100.0;
 
+    let cash_movement = (amount_paisa + interest_paisa) / 100.0;
     let bank_id = if payload.account_type.to_uppercase().contains("CASH") {
         None
     } else {
@@ -7508,7 +7547,7 @@ pub fn record_loan_transaction_internal(conn: &mut Connection, payload: LoanTran
             .unwrap_or_else(|| ensure_primary_bank_account(&tx));
         let updated = tx.execute(
             "UPDATE bank_accounts SET current_balance = ROUND(current_balance + ?1, 2) WHERE id = ?2",
-            params![direction * amount, id],
+            params![direction * cash_movement, id],
         ).map_err(|e| e.to_string())?;
         if updated != 1 {
             return Err("Selected bank account does not exist".into());
@@ -7522,15 +7561,15 @@ pub fn record_loan_transaction_internal(conn: &mut Connection, payload: LoanTran
     ).map_err(|e| e.to_string())?;
 
     tx.execute(
-        "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp, principal_amount, interest_amount)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![Uuid::new_v4().to_string(), payload.loan_id, payload.transaction_type, payload.account_type,
-                bank_id, amount, payload.notes, Local::now().to_rfc3339()],
+                bank_id, cash_movement, payload.notes, Local::now().to_rfc3339(), amount, interest_paisa / 100.0],
     ).map_err(|e| e.to_string())?;
 
     DatabaseManager::log_audit(
         &tx, &payload.transaction_type, "BUSINESS_LOAN", &payload.loan_id,
-        &format!("{:.2}: {}", amount, payload.notes),
+        &format!("Principal {:.2}, interest {:.2}: {}", amount, interest_paisa / 100.0, payload.notes),
     ).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }
