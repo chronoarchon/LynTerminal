@@ -1197,7 +1197,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
             {discountAmount > 0 && (
               <div className="flex justify-between text-[#34C759] font-medium">
-                <span>{isInclusiveSale ? "Discount (taxable)" : "Discount"}</span>
+                <span>Discount</span>
                 <span className="font-mono">
                   -{formatCurrency(effectiveDiscount)}
                 </span>

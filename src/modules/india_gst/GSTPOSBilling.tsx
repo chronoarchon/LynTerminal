@@ -1264,7 +1264,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
             {taxableBillDiscount > 0 && (
               <div className="flex justify-between text-emerald-600 text-[11px] font-medium">
-                <span className="font-sans">Discount (taxable):</span>
+                <span className="font-sans">Discount:</span>
                 <span>-₹{taxableBillDiscount.toFixed(2)}</span>
               </div>
             )}

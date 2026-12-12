@@ -485,7 +485,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                 </div>
                 {invoice.discount_amount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-medium">
-                    <span>{isInclusiveSale ? "Discount (taxable):" : "Discount:"}</span>
+                    <span>Discount:</span>
                     <span className="font-mono">
                       -{formatCurrency(invoice.discount_amount)}
                     </span>
@@ -670,7 +670,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   </div>
                   {invoice.discount_amount > 0 && (
                     <div className="flex justify-between text-emerald-600 font-medium">
-                      <span>{isInclusiveSale ? "Discount (taxable)" : "Discount"}</span>
+                      <span>Discount</span>
                       <span className="font-mono">
                         -{formatCurrency(invoice.discount_amount)}
                       </span>
