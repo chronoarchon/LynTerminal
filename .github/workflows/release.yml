@@ -7,6 +7,7 @@ on:
       - '!v1.7.8' # Windows-only release from locally verified installers.
       - '!v1.7.9' # Windows-only patch release; preserve Linux v1.7.6 artifacts.
       - '!v1.7.10' # Windows-only UI/legal-notice release; preserve Linux v1.7.6 artifacts.
+      - '!v1.7.11' # Windows-only invoice display release; preserve Linux v1.7.6 artifacts.
   workflow_dispatch:
 
 permissions:

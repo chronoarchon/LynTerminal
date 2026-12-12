@@ -483,7 +483,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   </span>
                 </div>
                 {invoice.discount_amount > 0 && (
-                  <div className="flex justify-between text-neutral-600">
+                  <div className="flex justify-between text-emerald-600 font-medium">
                     <span>Discount:</span>
                     <span className="font-mono">
                       -{formatCurrency(invoice.discount_amount)}
