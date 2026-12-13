@@ -699,7 +699,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               unit_price: deliveryChargeAmount,
               discount_percent: 0,
               tax_rate: settings.delivery_charge_tax_rate ?? 0,
-              line_total: deliveryCharge.gross,
+              line_total: isTaxInclusive ? deliveryCharge.gross : deliveryCharge.base,
             }] : []),
             ...(settings.enable_custom_charge && customChargeAmount > 0 ? [{
               item_id: null,
@@ -709,7 +709,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               unit_price: customChargeAmount,
               discount_percent: 0,
               tax_rate: settings.custom_charge_tax_rate ?? 0,
-              line_total: customCharge.gross,
+              line_total: isTaxInclusive ? customCharge.gross : customCharge.base,
             }] : []),
           ]),
         ],
