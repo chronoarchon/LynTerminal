@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    if: github.ref != 'refs/tags/v1.7.8' && github.ref != 'refs/tags/v1.7.9' && github.ref != 'refs/tags/v1.7.10' && github.ref != 'refs/tags/v1.7.11' && github.ref != 'refs/tags/v1.7.12' && github.ref != 'refs/tags/v1.7.13' && github.ref != 'refs/tags/v1.7.14' && github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18' && github.ref != 'refs/tags/v1.7.19' && github.ref != 'refs/tags/v1.7.20'
+    if: github.ref != 'refs/tags/v1.7.8' && github.ref != 'refs/tags/v1.7.9' && github.ref != 'refs/tags/v1.7.10' && github.ref != 'refs/tags/v1.7.11' && github.ref != 'refs/tags/v1.7.12' && github.ref != 'refs/tags/v1.7.13' && github.ref != 'refs/tags/v1.7.14'
     name: Build & Test (${{ matrix.platform }})
     permissions:
       contents: write
