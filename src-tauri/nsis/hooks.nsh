@@ -33,5 +33,16 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Tauri's built-in "Delete the application data" checkbox only removes folders
+  ; named after the bundle identifier. LynTerminal's SQLite database and backups
+  ; live in %APPDATA%\lynterminal, so include them in the same explicit purge.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    SetShellVarContext current
+    RMDir /r "$APPDATA\lynterminal"
+    ; Remove the legacy source too, otherwise the next launch can migrate it back.
+    RMDir /r "$APPDATA\lyndesk"
+  ${EndIf}
+
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend

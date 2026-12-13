@@ -56,7 +56,7 @@ jobs:
           workspaces: './src-tauri -> target'
 
       - name: Install Linux Dependencies
-        if: matrix.platform == 'ubuntu-22.04' && github.ref != 'refs/tags/v1.7.17'
+        if: matrix.platform == 'ubuntu-22.04' && github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -78,13 +78,13 @@ jobs:
           bun run release check --skip-rust --skip-build
 
       - name: Run Full Rust Backend & Upgrade Safety Test Suite
-        if: matrix.platform != 'ubuntu-22.04' || github.ref != 'refs/tags/v1.7.17'
+        if: matrix.platform != 'ubuntu-22.04' || (github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18')
         env:
           RUST_BACKTRACE: 1
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
 
       - name: Build Tauri Release Bundles
-        if: matrix.platform != 'ubuntu-22.04' || github.ref != 'refs/tags/v1.7.17'
+        if: matrix.platform != 'ubuntu-22.04' || (github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18')
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -95,7 +95,7 @@ jobs:
           args: ${{ matrix.args }}
 
       - name: Verify Release Binary (Keygen Stripped) & Stage OS Packages (Linux)
-        if: matrix.platform == 'ubuntu-22.04' && github.ref != 'refs/tags/v1.7.17'
+        if: matrix.platform == 'ubuntu-22.04' && github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18'
         run: |
           set -euo pipefail
           bun run release verify-binary src-tauri/target/release/lynterminal
@@ -121,7 +121,7 @@ jobs:
           Get-ChildItem staging/ | Format-Table Name, Length -AutoSize
 
       - name: Upload Platform Packages Artifact
-        if: matrix.platform != 'ubuntu-22.04' || github.ref != 'refs/tags/v1.7.17'
+        if: matrix.platform != 'ubuntu-22.04' || (github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18')
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
@@ -165,11 +165,11 @@ jobs:
           set -euo pipefail
           VERSION_NUM="${TAG_NAME#v}"
           NOTES_FILE="$(mktemp)"
-          if [ "$VERSION_NUM" = "1.7.17" ]; then
+          if [ "$VERSION_NUM" = "1.7.17" ] || [ "$VERSION_NUM" = "1.7.18" ]; then
             cat > "$NOTES_FILE" << EOF
           ## LynTerminal v${VERSION_NUM} - Windows release
 
-          Adds GST registration setup choices and applies the selected tax profile to Standard POS bills, saved invoices and receipts. GST POS can be enabled later in Settings.
+          Adds GST registration setup choices and applies the selected tax profile to Standard POS bills, saved invoices and receipts. GST POS can be enabled later in Settings. The uninstaller's data purge checkbox also removes the actual database and legacy migration files.
 
           Windows (x64): NSIS .exe and MSI installers.
           Linux v1.7.6 remains unchanged and is not included in this release.
