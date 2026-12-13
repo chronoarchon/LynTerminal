@@ -123,6 +123,8 @@ export interface CreateGstInvoicePayload {
   due_date: string;
   subtotal: number;
   discount_amount: number;
+  gross_discount_amount?: number;
+  discount_percent?: number;
   total_tax: number;
   cgst_amount: number;
   sgst_amount: number;

@@ -155,6 +155,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     custom_payment_1_enabled: false,
     custom_payment_2_name: "Bank Transfer",
     custom_payment_2_enabled: false,
+    enable_delivery_charge: true,
+    delivery_charge_label: "Delivery Charge",
+    delivery_charge_tax_rate: isWindows ? 18 : 5,
+    delivery_charge_sac: "",
+    enable_custom_charge: true,
+    custom_charge_label: "Service Charge",
+    custom_charge_tax_rate: isWindows ? 18 : 5,
+    custom_charge_sac: "",
     printer_type: "BROWSER_DIALOG",
     printer_target: "",
     paper_width: "80mm",
@@ -469,6 +477,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         custom_payment_1_enabled: settings.custom_payment_1_enabled || false,
         custom_payment_2_name: settings.custom_payment_2_name || "Bank Transfer",
         custom_payment_2_enabled: settings.custom_payment_2_enabled || false,
+        enable_delivery_charge: settings.enable_delivery_charge ?? true,
+        delivery_charge_label: settings.delivery_charge_label || "Delivery Charge",
+        delivery_charge_tax_rate: settings.delivery_charge_tax_rate ?? (isWindows ? 18 : 5),
+        delivery_charge_sac: settings.delivery_charge_sac || "",
+        enable_custom_charge: settings.enable_custom_charge ?? true,
+        custom_charge_label: settings.custom_charge_label || "Service Charge",
+        custom_charge_tax_rate: settings.custom_charge_tax_rate ?? (isWindows ? 18 : 5),
+        custom_charge_sac: settings.custom_charge_sac || "",
         printer_type: settings.printer_type || "BROWSER_DIALOG",
         printer_target: settings.printer_target || "",
         paper_width: settings.paper_width || "80mm",
@@ -476,7 +492,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         open_cash_drawer: settings.open_cash_drawer ?? false,
       });
     }
-  }, [settings]);
+  }, [settings, isWindows]);
 
   const loadBackups = async () => {
     try {
@@ -514,6 +530,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         capital_bank: Number(formData.capital_bank) || 0,
         capital_mode: formData.capital_mode || "CASH",
         default_tax_rate: Number(formData.default_tax_rate) || 0,
+        delivery_charge_label: (formData.delivery_charge_label || "").trim().slice(0, 32) || "Delivery Charge",
+        delivery_charge_tax_rate: Math.min(28, Math.max(0, Number(formData.delivery_charge_tax_rate) || 0)),
+        delivery_charge_sac: (formData.delivery_charge_sac || "").replace(/\D/g, "").slice(0, 6),
+        custom_charge_label: (formData.custom_charge_label || "").trim().slice(0, 32) || "Service Charge",
+        custom_charge_tax_rate: Math.min(28, Math.max(0, Number(formData.custom_charge_tax_rate) || 0)),
+        custom_charge_sac: (formData.custom_charge_sac || "").replace(/\D/g, "").slice(0, 6),
         printer_type: formData.printer_type || "BROWSER_DIALOG",
         printer_target: (formData.printer_target || "").trim(),
         paper_width: formData.paper_width || "80mm",
@@ -865,6 +887,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </label>
         </div>
+      </div>
+
+      {/* SECTION 1.5: POS Additional Charges */}
+      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4">
+        <div className="flex items-center gap-2 border-b border-black/[0.06] pb-3">
+          <Receipt className="w-4 h-4 text-black" />
+          <div>
+            <h2 className="text-sm font-semibold text-[#1D1D1F]">POS Additional Charges</h2>
+            <p className="text-[10px] text-[#86868B]">Optional delivery and service lines appear in Standard POS and GST POS.</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3">
+            <label className="flex items-center justify-between gap-3">
+              <span className="text-xs font-semibold">Show delivery charge</span>
+              <input type="checkbox" checked={formData.enable_delivery_charge ?? true} onChange={(e) => setFormData({ ...formData, enable_delivery_charge: e.target.checked })} className="w-4 h-4 accent-[#0071E3]" />
+            </label>
+            <label className="block text-[11px] font-medium">Button and invoice label
+              <input value={formData.delivery_charge_label || ""} onChange={(e) => setFormData({ ...formData, delivery_charge_label: e.target.value })} maxLength={32} className="mt-1 w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs" />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-[11px] font-medium">GST rate (%)
+                <input type="number" min="0" max="28" step="0.01" value={formData.delivery_charge_tax_rate ?? 0} onChange={(e) => setFormData({ ...formData, delivery_charge_tax_rate: Number(e.target.value) || 0 })} className="mt-1 w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs" />
+              </label>
+              <label className="block text-[11px] font-medium">SAC code
+                <input value={formData.delivery_charge_sac || ""} onChange={(e) => setFormData({ ...formData, delivery_charge_sac: e.target.value.replace(/\D/g, "").slice(0, 6) })} inputMode="numeric" placeholder="6 digits" className="mt-1 w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs" />
+              </label>
+            </div>
+          </div>
+          <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3">
+            <label className="flex items-center justify-between gap-3">
+              <span className="text-xs font-semibold">Show custom service charge</span>
+              <input type="checkbox" checked={formData.enable_custom_charge ?? true} onChange={(e) => setFormData({ ...formData, enable_custom_charge: e.target.checked })} className="w-4 h-4 accent-[#0071E3]" />
+            </label>
+            <label className="block text-[11px] font-medium">Button and invoice label
+              <input value={formData.custom_charge_label || ""} onChange={(e) => setFormData({ ...formData, custom_charge_label: e.target.value })} maxLength={32} className="mt-1 w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs" />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-[11px] font-medium">GST rate (%)
+                <input type="number" min="0" max="28" step="0.01" value={formData.custom_charge_tax_rate ?? 0} onChange={(e) => setFormData({ ...formData, custom_charge_tax_rate: Number(e.target.value) || 0 })} className="mt-1 w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs" />
+              </label>
+              <label className="block text-[11px] font-medium">SAC code
+                <input value={formData.custom_charge_sac || ""} onChange={(e) => setFormData({ ...formData, custom_charge_sac: e.target.value.replace(/\D/g, "").slice(0, 6) })} inputMode="numeric" placeholder="6 digits" className="mt-1 w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs" />
+              </label>
+            </div>
+          </div>
+        </div>
+        <p className="text-[10px] text-amber-700">Set the correct GST rate and SAC for each service with your tax adviser. A taxable charge needs a valid six-digit SAC before GST POS can save it.</p>
       </div>
 
       {/* SECTION 2: Currency & International Tax Presets */}

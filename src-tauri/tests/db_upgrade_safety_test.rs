@@ -556,6 +556,8 @@ fn test_generate_and_save_invoice_pdf_sanitizes_slash_prefix() {
             due_date: "2026-12-08".into(),
             subtotal: 100.0,
             discount_amount: 0.0,
+            gross_discount_amount: 0.0,
+            discount_percent: 0.0,
             tax_amount: 18.0,
             total_amount: 118.0,
             paid_amount: 118.0,

@@ -40,6 +40,8 @@ import { GSTTaxInvoiceModal } from "./GSTTaxInvoiceModal";
 import { isDemoGstin } from "./gstDefaults";
 import { useAppleDialog } from "../../components/common/AppleDialog";
 import { ResultsPagination, useResultsPage } from "../../components/common/ResultsPagination";
+import { resolveBillDiscount, type BillDiscountMode } from "../../utils/billDiscount";
+import { calculateChargeAmounts } from "../../utils/chargeMath";
 import {
   calculateCounterSplit,
   createInitialSplit,
@@ -104,6 +106,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const [paidAmountStr, setPaidAmountStr] = useState<string>("");
   const [creditPaidMethod, setCreditPaidMethod] = useState<"CASH" | "BANK" | "UPI">("CASH");
   const [billDiscount, setBillDiscount] = useState<number>(0);
+  const [billDiscountMode, setBillDiscountMode] = useState<BillDiscountMode>("AMOUNT");
+  const [deliveryChargeAmount, setDeliveryChargeAmount] = useState(0);
+  const [customChargeAmount, setCustomChargeAmount] = useState(0);
+  const [showDeliveryChargeInput, setShowDeliveryChargeInput] = useState(false);
+  const [showCustomChargeInput, setShowCustomChargeInput] = useState(false);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [selectedBankId, setSelectedBankId] = useState<string>("");
   const [refNumber, setRefNumber] = useState<string>("");
@@ -309,6 +316,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
     setCustomCustomerName("");
     setCustomerGstin("");
     setBillDiscount(0);
+    setDeliveryChargeAmount(0);
+    setCustomChargeAmount(0);
+    setShowDeliveryChargeInput(false);
+    setShowCustomChargeInput(false);
     setPaidAmountStr("");
     setRefNumber("");
     setNotes("");
@@ -324,12 +335,41 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const isInterstate = supplierCode !== posCode;
   const isTaxInclusive = (settings.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
 
-  const grossCartTotal = cart.reduce((sum, item) => sum + Math.max(0, item.rate * item.quantity - item.discount_amount), 0);
-  const effectiveBillDiscount = Math.min(grossCartTotal, Math.max(0, billDiscount));
+  const chargeCartItems = useMemo<GSTCartItem[]>(() => {
+    const charges: GSTCartItem[] = [];
+    if (settings.enable_delivery_charge && deliveryChargeAmount > 0) {
+      charges.push({ item_name: settings.delivery_charge_label || "Delivery Charge", hsn_code: settings.delivery_charge_sac || "", quantity: 1, unit: "Job", rate: deliveryChargeAmount, discount_amount: 0, tax_rate: settings.delivery_charge_tax_rate ?? 0, cess_rate: 0, is_service: true });
+    }
+    if (settings.enable_custom_charge && customChargeAmount > 0) {
+      charges.push({ item_name: settings.custom_charge_label || "Service Charge", hsn_code: settings.custom_charge_sac || "", quantity: 1, unit: "Job", rate: customChargeAmount, discount_amount: 0, tax_rate: settings.custom_charge_tax_rate ?? 0, cess_rate: 0, is_service: true });
+    }
+    return charges;
+  }, [settings, deliveryChargeAmount, customChargeAmount]);
+  const billCart = useMemo(() => [...cart, ...chargeCartItems], [cart, chargeCartItems]);
+  const undiscountedLines = useMemo(() => billCart.map((item) => calculateGstPosLine({
+    grossAmount: item.rate * item.quantity,
+    itemDiscount: item.discount_amount,
+    billDiscountFactor: 1,
+    taxRate: item.tax_rate,
+    cessRate: item.cess_rate || 0,
+    taxInclusive: isTaxInclusive,
+    supplierStateCode: supplierCode,
+    placeOfSupplyStateCode: posCode,
+  })), [billCart, supplierCode, posCode, isTaxInclusive]);
+  const grossCartTotal = undiscountedLines.reduce((sum, line) => sum + line.lineTotal, 0);
+  const merchandiseGrossBeforeDiscount = undiscountedLines.slice(0, cart.length).reduce((sum, line) => sum + line.lineTotal, 0);
+  const deliveryCharge = settings.enable_delivery_charge
+    ? calculateChargeAmounts(deliveryChargeAmount, settings.delivery_charge_tax_rate ?? 0, isTaxInclusive)
+    : { base: 0, tax: 0, gross: 0 };
+  const customCharge = settings.enable_custom_charge
+    ? calculateChargeAmounts(customChargeAmount, settings.custom_charge_tax_rate ?? 0, isTaxInclusive)
+    : { base: 0, tax: 0, gross: 0 };
+  const resolvedBillDiscount = resolveBillDiscount(grossCartTotal, billDiscount, billDiscountMode, 2);
+  const effectiveBillDiscount = resolvedBillDiscount.amount;
   const discFactor = grossCartTotal > 0 ? Math.max(0, grossCartTotal - effectiveBillDiscount) / grossCartTotal : 1;
 
   const lineCalculations = useMemo(() => {
-    return cart.map((item) => {
+    return billCart.map((item) => {
       const calculation = calculateGstPosLine({
         grossAmount: item.rate * item.quantity,
         itemDiscount: item.discount_amount,
@@ -346,19 +386,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         taxable_amount: calculation.taxableAmount,
       };
     });
-  }, [cart, supplierCode, posCode, isTaxInclusive, discFactor]);
+  }, [billCart, supplierCode, posCode, isTaxInclusive, discFactor]);
 
-  const grossSubtotalTaxable = useMemo(() => {
-    return cart.reduce((sum, item) => {
-      const gross = item.rate * item.quantity;
-      const netLine = Math.max(0, gross - item.discount_amount);
-      const combinedRate = item.tax_rate + (item.cess_rate || 0);
-      const taxable = isTaxInclusive && combinedRate > 0
-        ? Math.round((netLine / (1 + combinedRate / 100)) * 100) / 100
-        : Math.round(netLine * 100) / 100;
-      return sum + taxable;
-    }, 0);
-  }, [cart, isTaxInclusive]);
+  const grossSubtotalTaxable = undiscountedLines.reduce((sum, line) => sum + line.taxableAmount, 0);
 
   const subtotalTaxable = lineCalculations.reduce((sum, l) => sum + l.taxable_amount, 0);
   const taxableBillDiscount = Math.max(0, Math.round((grossSubtotalTaxable - subtotalTaxable) * 100) / 100);
@@ -369,8 +399,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const totalTax = totalCgst + totalSgst + totalIgst + totalCess;
   const rawTotal = subtotalTaxable + totalTax;
 
-  // Indian Round-Off to nearest rupee
-  const roundedGrandTotal = Math.round(rawTotal);
+  // Keep the entered whole-bill discount exact; use paise correction only for line tax rounding.
+  const roundedGrandTotal = Math.round((grossCartTotal - effectiveBillDiscount) * 100) / 100;
   const roundOff = Math.round((roundedGrandTotal - rawTotal) * 100) / 100;
 
   // Default paid amount based on payment type
@@ -482,6 +512,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       alert({ title: "GST State Mismatch", message: "The supplier state code must match the first two digits of the registered GSTIN.", type: "warning" });
       return;
     }
+    const invalidCharge = chargeCartItems.find((item) => !/^\d{6}$/.test(item.hsn_code) || !Number.isFinite(item.tax_rate) || item.tax_rate < 0 || item.tax_rate > 28);
+    if (invalidCharge) {
+      alert({ title: "Charge GST Setup Required", message: `Set a valid six-digit SAC and GST rate for “${invalidCharge.item_name}” in Settings before issuing this GST invoice.`, type: "warning" });
+      return;
+    }
     const missingHsn = cart.find((item) => !item.hsn_code.trim());
     if (missingHsn) {
       alert({ title: "HSN/SAC Required", message: `Enter the correct HSN/SAC for “${missingHsn.item_name}” before issuing a GST invoice.`, type: "warning" });
@@ -534,6 +569,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         due_date: dueDateStr,
         subtotal: Math.round(grossSubtotalTaxable * 100) / 100,
         discount_amount: taxableBillDiscount,
+        gross_discount_amount: effectiveBillDiscount,
+        discount_percent: resolvedBillDiscount.percent,
         total_tax: totalTax,
         cgst_amount: totalCgst,
         sgst_amount: totalSgst,
@@ -1219,16 +1256,25 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           {/* Totals Breakdown & Discount/Notes */}
           <div className="grid grid-cols-2 gap-1.5 pt-1">
             <div className="relative">
-              <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-neutral-400">Disc ₹</span>
+              <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-neutral-400">{billDiscountMode === "PERCENT" ? "Disc %" : "Disc ₹"}</span>
               <input
                 type="number"
                 min="0"
+                max={billDiscountMode === "PERCENT" ? "100" : undefined}
                 step="0.01"
                 value={billDiscount === 0 ? "" : billDiscount}
                 onChange={(e) => setBillDiscount(Math.max(0, parseFloat(e.target.value) || 0))}
                 placeholder="0"
-                className="w-full pl-11 pr-2 py-1 rounded-lg bg-white border border-black/[0.08] text-[11px] font-mono text-right focus:outline-hidden"
+                aria-label={billDiscountMode === "PERCENT" ? "Bill discount percentage" : "Bill discount amount"}
+                className="w-full pl-11 pr-12 py-1 rounded-lg bg-white border border-black/[0.08] text-[11px] font-mono text-right focus:outline-hidden"
               />
+              <div className="absolute right-1 top-1/2 -translate-y-1/2 flex rounded-md border border-black/[0.08] overflow-hidden text-[9px] bg-white">
+                {(["AMOUNT", "PERCENT"] as const).map((mode) => (
+                  <button key={mode} type="button" aria-pressed={billDiscountMode === mode} onClick={() => setBillDiscountMode(mode)} className={`px-1.5 py-0.5 font-semibold ${billDiscountMode === mode ? "bg-[#0071E3] text-white" : "text-neutral-500"}`}>
+                    {mode === "AMOUNT" ? "₹" : "%"}
+                  </button>
+                ))}
+              </div>
             </div>
             <input
               type="text"
@@ -1238,6 +1284,30 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               className="w-full px-2 py-1 rounded-lg bg-white border border-black/[0.08] text-[11px] focus:outline-hidden"
             />
           </div>
+          {(settings.enable_delivery_charge || settings.enable_custom_charge) && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {settings.enable_delivery_charge && (
+                showDeliveryChargeInput ? (
+                  <div className="flex items-center gap-1">
+                    <label className="min-w-0 flex-1 text-[10px] text-neutral-500">{settings.delivery_charge_label || "Delivery Charge"}
+                      <input type="number" min="0" step="0.01" value={deliveryChargeAmount || ""} onChange={(e) => setDeliveryChargeAmount(Math.max(0, Number(e.target.value) || 0))} aria-label="Delivery charge amount" className="w-full px-2 py-1 rounded-lg border border-black/[0.08] text-xs font-mono" />
+                    </label>
+                    <button type="button" aria-label="Remove delivery charge" onClick={() => { setDeliveryChargeAmount(0); setShowDeliveryChargeInput(false); }} className="text-neutral-500 text-xs px-1">×</button>
+                  </div>
+                ) : <button type="button" onClick={() => setShowDeliveryChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#0071E3]">+ {settings.delivery_charge_label || "Delivery Charge"}</button>
+              )}
+              {settings.enable_custom_charge && (
+                showCustomChargeInput ? (
+                  <div className="flex items-center gap-1">
+                    <label className="min-w-0 flex-1 text-[10px] text-neutral-500">{settings.custom_charge_label || "Service Charge"}
+                      <input type="number" min="0" step="0.01" value={customChargeAmount || ""} onChange={(e) => setCustomChargeAmount(Math.max(0, Number(e.target.value) || 0))} aria-label="Custom service charge amount" className="w-full px-2 py-1 rounded-lg border border-black/[0.08] text-xs font-mono" />
+                    </label>
+                    <button type="button" aria-label="Remove custom charge" onClick={() => { setCustomChargeAmount(0); setShowCustomChargeInput(false); }} className="text-neutral-500 text-xs px-1">×</button>
+                  </div>
+                ) : <button type="button" onClick={() => setShowCustomChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#0071E3]">+ {settings.custom_charge_label || "Service Charge"}</button>
+              )}
+            </div>
+          )}
           {bankAccounts.length > 0 &&
             (paymentType === "UPI" ||
               paymentType === "CARD" ||
@@ -1258,16 +1328,23 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             )}
           <div className="space-y-1 font-mono text-xs pt-1 border-t border-black/[0.06]">
             <div className="flex justify-between text-neutral-500 text-[11px]">
-              <span className="font-sans">Taxable Subtotal:</span>
-              <span>₹{subtotalTaxable.toFixed(2)}</span>
+              <span className="font-sans">Items total (incl. GST):</span>
+              <span>₹{merchandiseGrossBeforeDiscount.toFixed(2)}</span>
             </div>
+            {deliveryCharge.gross > 0 && <div className="flex justify-between text-neutral-500 text-[11px]"><span className="font-sans">{settings.delivery_charge_label || "Delivery Charge"}:</span><span>+₹{deliveryCharge.gross.toFixed(2)}</span></div>}
+            {customCharge.gross > 0 && <div className="flex justify-between text-neutral-500 text-[11px]"><span className="font-sans">{settings.custom_charge_label || "Service Charge"}:</span><span>+₹{customCharge.gross.toFixed(2)}</span></div>}
 
-            {taxableBillDiscount > 0 && (
+            {effectiveBillDiscount > 0 && (
               <div className="flex justify-between text-emerald-600 text-[11px] font-medium">
-                <span className="font-sans">Discount:</span>
-                <span>-₹{taxableBillDiscount.toFixed(2)}</span>
+                <span className="font-sans">Discount ({resolvedBillDiscount.percent.toFixed(2)}%):</span>
+                <span>-₹{effectiveBillDiscount.toFixed(2)}</span>
               </div>
             )}
+
+            <div className="flex justify-between text-neutral-500 text-[10px]">
+              <span className="font-sans">Taxable value after discount:</span>
+              <span>₹{subtotalTaxable.toFixed(2)}</span>
+            </div>
 
             {!isInterstate ? (
               <>

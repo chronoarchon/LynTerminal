@@ -26,7 +26,9 @@ pub fn get_settings_internal(conn: &rusqlite::Connection) -> Result<Settings, St
                 capital_cash, capital_bank, capital_mode,
                 custom_payment_1_name, custom_payment_1_enabled,
                 custom_payment_2_name, custom_payment_2_enabled,
-                printer_type, printer_target, paper_width, auto_cut, open_cash_drawer
+                printer_type, printer_target, paper_width, auto_cut, open_cash_drawer,
+                enable_delivery_charge, delivery_charge_label, delivery_charge_tax_rate, delivery_charge_sac,
+                enable_custom_charge, custom_charge_label, custom_charge_tax_rate, custom_charge_sac
          FROM settings WHERE id = 1",
         [],
         |row| {
@@ -64,6 +66,14 @@ pub fn get_settings_internal(conn: &rusqlite::Connection) -> Result<Settings, St
                 paper_width: row.get::<_, Option<String>>(30)?.unwrap_or_else(|| "80mm".into()),
                 auto_cut: row.get::<_, Option<i32>>(31)?.unwrap_or(1) == 1,
                 open_cash_drawer: row.get::<_, Option<i32>>(32)?.unwrap_or(0) == 1,
+                enable_delivery_charge: row.get::<_, Option<i32>>(33)?.unwrap_or(1) == 1,
+                delivery_charge_label: row.get::<_, Option<String>>(34)?.unwrap_or_else(|| "Delivery Charge".into()),
+                delivery_charge_tax_rate: row.get::<_, Option<f64>>(35)?.unwrap_or(18.0),
+                delivery_charge_sac: row.get::<_, Option<String>>(36)?.unwrap_or_default(),
+                enable_custom_charge: row.get::<_, Option<i32>>(37)?.unwrap_or(1) == 1,
+                custom_charge_label: row.get::<_, Option<String>>(38)?.unwrap_or_else(|| "Service Charge".into()),
+                custom_charge_tax_rate: row.get::<_, Option<f64>>(39)?.unwrap_or(18.0),
+                custom_charge_sac: row.get::<_, Option<String>>(40)?.unwrap_or_default(),
             })
         },
     )
@@ -140,7 +150,15 @@ pub fn save_settings_internal(
             printer_target = ?29,
             paper_width = ?30,
             auto_cut = ?31,
-            open_cash_drawer = ?32
+            open_cash_drawer = ?32,
+            enable_delivery_charge = ?33,
+            delivery_charge_label = ?34,
+            delivery_charge_tax_rate = ?35,
+            delivery_charge_sac = ?36,
+            enable_custom_charge = ?37,
+            custom_charge_label = ?38,
+            custom_charge_tax_rate = ?39,
+            custom_charge_sac = ?40
          WHERE id = 1",
         params![
             settings.business_name,
@@ -175,6 +193,14 @@ pub fn save_settings_internal(
             settings.paper_width,
             if settings.auto_cut { 1 } else { 0 },
             if settings.open_cash_drawer { 1 } else { 0 },
+            if settings.enable_delivery_charge { 1 } else { 0 },
+            settings.delivery_charge_label,
+            settings.delivery_charge_tax_rate,
+            settings.delivery_charge_sac,
+            if settings.enable_custom_charge { 1 } else { 0 },
+            settings.custom_charge_label,
+            settings.custom_charge_tax_rate,
+            settings.custom_charge_sac,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -960,8 +986,9 @@ pub fn create_invoice_internal(
         "INSERT INTO invoices (id, invoice_number, invoice_type, party_id,
                               party_name, invoice_date, due_date, subtotal,
                               discount_amount, tax_amount, total_amount, paid_amount,
-                              status, payment_method, notes, created_at, reference, bank_account_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                              status, payment_method, notes, created_at, reference, bank_account_id,
+                              gross_discount_amount, discount_percent)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             invoice_id,
             invoice_number,
@@ -981,6 +1008,8 @@ pub fn create_invoice_internal(
             now,
             payload.reference.as_deref().unwrap_or(""),
             effective_bank_id,
+            payload.gross_discount_amount,
+            payload.discount_percent,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -1242,6 +1271,8 @@ pub fn create_invoice_internal(
             due_date: payload.due_date,
             subtotal: payload.subtotal,
             discount_amount: payload.discount_amount,
+            gross_discount_amount: payload.gross_discount_amount,
+            discount_percent: payload.discount_percent,
             tax_amount: payload.tax_amount,
             total_amount: payload.total_amount,
             paid_amount: payload.paid_amount,
@@ -1304,7 +1335,8 @@ pub fn list_invoices(
     let mut query = "SELECT id, invoice_number, invoice_type, party_id, party_name,
                             invoice_date, due_date, subtotal, discount_amount,
                             tax_amount, total_amount, paid_amount, status,
-                            payment_method, notes, created_at, reference
+                            payment_method, notes, created_at, reference,
+                            gross_discount_amount, discount_percent
                      FROM invoices WHERE 1=1".to_string();
 
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -1357,6 +1389,8 @@ pub fn list_invoices(
                 notes: row.get(14)?,
                 created_at: row.get(15)?,
                 reference: row.get::<_, Option<String>>(16).unwrap_or(None),
+                gross_discount_amount: row.get(17)?,
+                discount_percent: row.get(18)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -1378,7 +1412,8 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
             "SELECT id, invoice_number, invoice_type, party_id, party_name,
                     invoice_date, due_date, subtotal, discount_amount,
                     tax_amount, total_amount, paid_amount, status,
-                    payment_method, notes, created_at, reference
+                    payment_method, notes, created_at, reference,
+                    gross_discount_amount, discount_percent
              FROM invoices WHERE id = ?1",
             params![id],
             |row| {
@@ -1400,6 +1435,8 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
                     notes: row.get(14)?,
                     created_at: row.get(15)?,
                     reference: row.get::<_, Option<String>>(16).unwrap_or(None),
+                    gross_discount_amount: row.get(17)?,
+                    discount_percent: row.get(18)?,
                 })
             },
         )
@@ -1646,31 +1683,47 @@ pub fn generate_native_invoice_pdf(
         y - 16.0, y - 28.0
     ));
 
-    let subtotal_str = format!("{:.*}", dec, detail.invoice.subtotal);
+    let has_gross_discount = detail.invoice.gross_discount_amount >= 0.005;
+    let subtotal_shown = if has_gross_discount {
+        detail.invoice.total_amount + detail.invoice.gross_discount_amount
+    } else {
+        detail.invoice.subtotal
+    };
+    let subtotal_str = format!("{:.*}", dec, subtotal_shown);
+    let discount_shown = if has_gross_discount { detail.invoice.gross_discount_amount } else { detail.invoice.discount_amount };
+    let discount_str = format!("{:.*}", dec, discount_shown);
     let tax_str = format!("{:.*}", dec, detail.invoice.tax_amount);
     let total_str = format!("{:.*}", dec, detail.invoice.total_amount);
     let paid_str = format!("{:.*}", dec, detail.invoice.paid_amount);
 
     current.push_str(&format!(
-        "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {:.1} Td (Subtotal:) Tj ET\nBT /F1 9 Tf 480 {:.1} Td ({}{}) Tj ET\n",
-        y - 14.0, y - 14.0, escape_pdf_str(currency_sym), subtotal_str
+        "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {:.1} Td ({}{}) Tj ET\n",
+        y - 14.0, if has_gross_discount { "Before Discount" } else { "Subtotal" },
+        y - 14.0, escape_pdf_str(currency_sym), subtotal_str
     ));
+    if discount_shown >= 0.005 {
+        let discount_label = if has_gross_discount { format!("Discount ({:.2}%):", detail.invoice.discount_percent) } else { "Discount:".into() };
+        current.push_str(&format!(
+            "BT /F1 9 Tf 360 {:.1} Td ({}) Tj ET\nBT /F1 9 Tf 480 {:.1} Td (-{}{}) Tj ET\n",
+            y - 28.0, discount_label, y - 28.0, escape_pdf_str(currency_sym), discount_str
+        ));
+    }
     current.push_str(&format!(
-        "BT /F1 9 Tf 360 {:.1} Td ({} ({:.1}%):) Tj ET\nBT /F1 9 Tf 480 {:.1} Td (+{}{}) Tj ET\n",
-        y - 28.0, escape_pdf_str(&settings.tax_name), settings.default_tax_rate,
-        y - 28.0, escape_pdf_str(currency_sym), tax_str
+        "BT /F1 9 Tf 360 {:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {:.1} Td ({}{}) Tj ET\n",
+        y - 42.0, if has_gross_discount { format!("{} included", escape_pdf_str(&settings.tax_name)) } else { escape_pdf_str(&settings.tax_name) },
+        y - 42.0, escape_pdf_str(currency_sym), tax_str
     ));
     current.push_str(&format!(
         "0.88 0.88 0.89 RG 0.5 w\n360 {:.1} m 555 {:.1} l S\n",
-        y - 34.0, y - 34.0
+        y - 48.0, y - 48.0
     ));
     current.push_str(&format!(
         "0 0 0 rg\nBT /F2 12 Tf 360 {:.1} Td (Grand Total:) Tj ET\n0 0.44 0.89 rg\nBT /F2 14 Tf 475 {:.1} Td ({}{}) Tj ET\n",
-        y - 48.0, y - 48.0, escape_pdf_str(currency_sym), total_str
+        y - 62.0, y - 62.0, escape_pdf_str(currency_sym), total_str
     ));
     current.push_str(&format!(
         "0.4 0.4 0.4 rg\nBT /F1 9 Tf 360 {:.1} Td (Amount Paid:) Tj ET\nBT /F1 9 Tf 480 {:.1} Td ({}{}) Tj ET\n",
-        y - 62.0, y - 62.0, escape_pdf_str(currency_sym), paid_str
+        y - 76.0, y - 76.0, escape_pdf_str(currency_sym), paid_str
     ));
     current.push_str(&format!(
         "0.8 0.8 0.8 RG 0.75 w\n440 {:.1} m 555 {:.1} l S\n0.4 0.4 0.4 rg\nBT /F2 8 Tf 445 {:.1} Td (AUTHORIZED SIGNATORY) Tj ET\n",
@@ -1910,7 +1963,8 @@ pub fn export_invoice_pdf(
             "SELECT id, invoice_number, invoice_type, party_id, party_name,
                     invoice_date, due_date, subtotal, discount_amount,
                     tax_amount, total_amount, paid_amount, status,
-                    payment_method, notes, created_at, reference
+                    payment_method, notes, created_at, reference,
+                    gross_discount_amount, discount_percent
              FROM invoices WHERE id = ?1",
             params![invoice_id],
             |row| {
@@ -1932,6 +1986,8 @@ pub fn export_invoice_pdf(
                     notes: row.get(14)?,
                     created_at: row.get(15)?,
                     reference: row.get::<_, Option<String>>(16).unwrap_or(None),
+                    gross_discount_amount: row.get(17)?,
+                    discount_percent: row.get(18)?,
                 })
             },
         )
@@ -3166,7 +3222,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
             "SELECT id, invoice_number, invoice_type, party_id, party_name,
                     invoice_date, due_date, subtotal, discount_amount,
                     tax_amount, total_amount, paid_amount, status,
-                    payment_method, notes, created_at, reference
+                    payment_method, notes, created_at, reference,
+                    gross_discount_amount, discount_percent
              FROM invoices ORDER BY created_at DESC LIMIT 6",
         )
         .map_err(|e| e.to_string())?;
@@ -3191,6 +3248,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
                 notes: row.get(14)?,
                 created_at: row.get(15)?,
                 reference: row.get::<_, Option<String>>(16).unwrap_or(None),
+                gross_discount_amount: row.get(17)?,
+                discount_percent: row.get(18)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -6089,6 +6148,8 @@ pub fn convert_estimate_to_invoice_internal(
             due_date: today.clone(),
             subtotal,
             discount_amount: 0.0,
+            gross_discount_amount: 0.0,
+            discount_percent: 0.0,
             tax_amount,
             total_amount,
             paid_amount,

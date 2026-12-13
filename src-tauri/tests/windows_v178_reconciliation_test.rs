@@ -302,6 +302,8 @@ fn sales_return_preserves_original_tax_period_and_issues_one_credit_note() {
         invoice_type: "SALE".into(), party_id: None, party_name: "Walk-in".into(),
         invoice_date: sale_date.into(), due_date: sale_date.into(), subtotal: 100.05,
         discount_amount: 0.0, tax_amount: 18.01, total_amount: 118.06, paid_amount: 118.06,
+        gross_discount_amount: 0.0,
+        discount_percent: 0.0,
         payment_method: "Cash".into(), notes: String::new(), reference: None, bank_account_id: None,
         items: vec![InvoiceItemPayload {
             item_id: None, item_name: "Paper".into(), quantity: 1.0, unit: "PCS".into(),

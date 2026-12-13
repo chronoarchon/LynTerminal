@@ -35,6 +35,9 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
   onClose,
 }) => {
   const { invoice, gst_info, gst_items } = completeInvoice;
+  const hasGrossDiscount = (invoice.gross_discount_amount || 0) > 0;
+  const displayedDiscount = hasGrossDiscount ? invoice.gross_discount_amount! : invoice.discount_amount;
+  const totalBeforeDiscount = invoice.total_amount + (invoice.gross_discount_amount || 0);
   const [docFormat, setDocFormat] = useState<"58mm" | "80mm" | "A4">(() => {
     if (settings.paper_width === "58mm" || settings.paper_width === "80mm" || settings.paper_width === "A4") {
       return settings.paper_width;
@@ -359,6 +362,8 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                         payment_method: invoice.payment_method,
                         subtotal: invoice.subtotal,
                         discount_amount: invoice.discount_amount,
+                        gross_discount_amount: invoice.gross_discount_amount || 0,
+                        discount_percent: invoice.discount_percent || 0,
                         tax_amount: invoice.tax_amount,
                         round_off: gst_info.round_off || 0,
                         total_amount: invoice.total_amount,
@@ -764,16 +769,16 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 <div className="space-y-1 text-xs font-mono print-avoid-break">
                   <div className="flex justify-between py-1 text-neutral-600 border-b border-black/[0.06]">
                     <span className="font-sans">
-                      {invoice.discount_amount > 0 ? "Gross Subtotal" : "Taxable Value"}
+                      {hasGrossDiscount ? "Total before discount (incl. GST)" : invoice.discount_amount > 0 ? "Taxable subtotal before discount" : "Taxable Value"}
                     </span>
-                    <span>₹{invoice.subtotal.toFixed(2)}</span>
+                    <span>₹{(hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal).toFixed(2)}</span>
                   </div>
 
-                  {invoice.discount_amount > 0 && (
+                  {displayedDiscount > 0 && (
                     <>
                       <div className="flex justify-between py-1 text-emerald-600 border-b border-black/[0.06]">
-                        <span className="font-sans">Discount</span>
-                        <span>-₹{invoice.discount_amount.toFixed(2)}</span>
+                        <span className="font-sans">Discount{hasGrossDiscount ? ` (${(invoice.discount_percent || 0).toFixed(2)}%)` : ""}</span>
+                        <span>-₹{displayedDiscount.toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between py-1 text-neutral-700 font-semibold border-b border-black/[0.06]">
                         <span className="font-sans">Net Taxable Value</span>
@@ -969,14 +974,14 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
               {/* Totals */}
               <div className="space-y-1 pt-2 border-t border-solid border-black/20 text-[11px]">
                 <div className="flex justify-between text-neutral-600">
-                  <span>{invoice.discount_amount > 0 ? "Gross Subtotal:" : "Taxable Subtotal:"}</span>
-                  <span>₹{invoice.subtotal.toFixed(2)}</span>
+                  <span>{hasGrossDiscount ? "Total before discount (incl. GST):" : invoice.discount_amount > 0 ? "Taxable subtotal before discount:" : "Taxable Subtotal:"}</span>
+                  <span>₹{(hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal).toFixed(2)}</span>
                 </div>
-                {invoice.discount_amount > 0 && (
+                {displayedDiscount > 0 && (
                   <>
                     <div className="flex justify-between text-emerald-700">
-                      <span>Discount:</span>
-                      <span>-₹{invoice.discount_amount.toFixed(2)}</span>
+                      <span>Discount{hasGrossDiscount ? ` (${(invoice.discount_percent || 0).toFixed(2)}%)` : ""}:</span>
+                      <span>-₹{displayedDiscount.toFixed(2)}</span>
                     </div>
                     <div className="flex justify-between text-neutral-700 font-semibold">
                       <span>Taxable Value:</span>

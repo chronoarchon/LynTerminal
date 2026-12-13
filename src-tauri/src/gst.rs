@@ -246,6 +246,10 @@ pub struct CreateGstInvoicePayload {
     pub due_date: String,
     pub subtotal: f64,
     pub discount_amount: f64,
+    #[serde(default)]
+    pub gross_discount_amount: f64,
+    #[serde(default)]
+    pub discount_percent: f64,
     pub total_tax: f64,
     pub cgst_amount: f64,
     pub sgst_amount: f64,
@@ -872,8 +876,8 @@ pub fn create_gst_invoice_internal(
             id, invoice_number, invoice_type, party_id, party_name,
             invoice_date, due_date, subtotal, discount_amount, tax_amount,
             total_amount, paid_amount, status, payment_method, notes,
-            created_at, reference, bank_account_id
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            created_at, reference, bank_account_id, gross_discount_amount, discount_percent
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             invoice_id,
             invoice_number,
@@ -893,6 +897,8 @@ pub fn create_gst_invoice_internal(
             now,
             payload.reference.as_deref().unwrap_or(""),
             effective_bank_id,
+            payload.gross_discount_amount,
+            payload.discount_percent,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -1316,6 +1322,8 @@ pub fn create_gst_invoice_internal(
         due_date: payload.due_date,
         subtotal: payload.subtotal,
         discount_amount: payload.discount_amount,
+        gross_discount_amount: payload.gross_discount_amount,
+        discount_percent: payload.discount_percent,
         tax_amount: payload.total_tax,
         total_amount: payload.total_amount,
         paid_amount: payload.paid_amount,
@@ -1339,7 +1347,8 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
         "SELECT id, invoice_number, invoice_type, party_id, party_name,
                 invoice_date, due_date, subtotal, discount_amount,
                 tax_amount, total_amount, paid_amount, status,
-                payment_method, notes, created_at, reference
+                payment_method, notes, created_at, reference,
+                gross_discount_amount, discount_percent
          FROM invoices WHERE id = ?1",
         params![invoice_id],
         |row| {
@@ -1361,6 +1370,8 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
                 notes: row.get(14)?,
                 created_at: row.get(15)?,
                 reference: row.get(16)?,
+                gross_discount_amount: row.get(17)?,
+                discount_percent: row.get(18)?,
             })
         },
     )

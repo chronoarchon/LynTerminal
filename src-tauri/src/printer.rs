@@ -225,18 +225,26 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf.push(b'\n');
 
     // Totals
+    let has_gross_discount = payload.gross_discount_amount >= 0.005;
+    let subtotal_shown = if has_gross_discount {
+        payload.total_amount + payload.gross_discount_amount - payload.round_off
+    } else {
+        payload.subtotal
+    };
     buf.extend_from_slice(
-        pad_two_col("Subtotal:", &format!("{}{:.prec$}", cur, payload.subtotal, prec = dec), cols).as_bytes(),
+        pad_two_col(if has_gross_discount { "Before Discount:" } else { "Subtotal:" }, &format!("{}{:.prec$}", cur, subtotal_shown, prec = dec), cols).as_bytes(),
     );
     buf.push(b'\n');
-    if payload.discount_amount.abs() >= 0.005 {
+    if payload.discount_amount.abs() >= 0.005 || has_gross_discount {
+        let discount_shown = if has_gross_discount { payload.gross_discount_amount } else { payload.discount_amount };
+        let discount_label = if has_gross_discount { format!("Discount ({:.2}%):", payload.discount_percent) } else { "Discount:".into() };
         buf.extend_from_slice(
-            pad_two_col("Discount:", &format!("-{}{:.prec$}", cur, payload.discount_amount, prec = dec), cols).as_bytes(),
+            pad_two_col(&discount_label, &format!("-{}{:.prec$}", cur, discount_shown, prec = dec), cols).as_bytes(),
         );
         buf.push(b'\n');
     }
     if payload.tax_amount.abs() >= 0.005 {
-        let tax_lbl = format!("{}:", sanitize_escpos_text(&settings.tax_name));
+        let tax_lbl = if has_gross_discount { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
         buf.extend_from_slice(
             pad_two_col(&tax_lbl, &format!("{}{:.prec$}", cur, payload.tax_amount, prec = dec), cols).as_bytes(),
         );
@@ -823,6 +831,8 @@ pub fn test_print_receipt(
         payment_method: "Cash".into(),
         subtotal: 100.0,
         discount_amount: 0.0,
+        gross_discount_amount: 0.0,
+        discount_percent: 0.0,
         tax_amount: 18.0,
         round_off: 0.0,
         total_amount: 118.0,

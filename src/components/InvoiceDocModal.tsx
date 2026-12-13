@@ -33,6 +33,9 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
   const { invoice, items } = invoiceDetail;
   const { formatCurrency } = useCurrency();
   const isInclusiveSale = settings.tax_mode === "INCLUSIVE" && invoice.invoice_type === "SALE";
+  const hasGrossDiscount = (invoice.gross_discount_amount || 0) > 0;
+  const displayedDiscount = hasGrossDiscount ? invoice.gross_discount_amount! : invoice.discount_amount;
+  const totalBeforeDiscount = invoice.total_amount + (invoice.gross_discount_amount || 0);
   const [docFormat, setDocFormat] = useState<"58mm" | "80mm" | "A4">(() => {
     if (settings.paper_width === "58mm" || settings.paper_width === "80mm" || settings.paper_width === "A4") {
       return settings.paper_width;
@@ -303,6 +306,8 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                         payment_method: invoice.payment_method,
                         subtotal: invoice.subtotal,
                         discount_amount: invoice.discount_amount,
+                        gross_discount_amount: invoice.gross_discount_amount || 0,
+                        discount_percent: invoice.discount_percent || 0,
                         tax_amount: invoice.tax_amount,
                         round_off: 0,
                         total_amount: invoice.total_amount,
@@ -478,23 +483,23 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
               {/* Totals Breakdown */}
               <div className="space-y-1.5 pt-3 border-t border-solid border-black/15 text-xs">
                 <div className="flex justify-between text-neutral-600">
-                  <span>{isInclusiveSale ? "Taxable subtotal:" : "Subtotal:"}</span>
+                  <span>{hasGrossDiscount ? "Total before discount:" : isInclusiveSale ? "Taxable subtotal:" : "Subtotal:"}</span>
                   <span className="font-mono">
-                    {formatCurrency(invoice.subtotal)}
+                    {formatCurrency(hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}
                   </span>
                 </div>
-                {invoice.discount_amount > 0 && (
+                {displayedDiscount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-medium">
-                    <span>Discount:</span>
+                    <span>Discount{hasGrossDiscount ? ` (${(invoice.discount_percent || 0).toFixed(2)}%)` : ""}:</span>
                     <span className="font-mono">
-                      -{formatCurrency(invoice.discount_amount)}
+                      -{formatCurrency(displayedDiscount)}
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between text-neutral-600">
-                  <span>{isInclusiveSale ? `${settings.tax_name || "GST"} included:` : `${settings.tax_name || "Sales Tax"}:`}</span>
+                  <span>{hasGrossDiscount ? `${settings.tax_name || "GST"} in final total:` : isInclusiveSale ? `${settings.tax_name || "GST"} included:` : `${settings.tax_name || "Sales Tax"}:`}</span>
                   <span className="font-mono">
-                    +{formatCurrency(invoice.tax_amount)}
+                    {hasGrossDiscount ? "" : "+"}{formatCurrency(invoice.tax_amount)}
                   </span>
                 </div>
                 <div className="flex justify-between font-bold text-sm text-black pt-1 border-t border-solid border-black/20">
@@ -663,23 +668,23 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
 
                 <div className="w-56 space-y-2 text-xs shrink-0">
                   <div className="flex justify-between text-[#6E6E73]">
-                    <span>{isInclusiveSale ? "Taxable subtotal" : "Subtotal"}</span>
+                    <span>{hasGrossDiscount ? "Total before discount" : isInclusiveSale ? "Taxable subtotal" : "Subtotal"}</span>
                     <span className="font-mono">
-                      {formatCurrency(invoice.subtotal)}
+                      {formatCurrency(hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}
                     </span>
                   </div>
-                  {invoice.discount_amount > 0 && (
+                  {displayedDiscount > 0 && (
                     <div className="flex justify-between text-emerald-600 font-medium">
-                      <span>Discount</span>
+                      <span>Discount{hasGrossDiscount ? ` (${(invoice.discount_percent || 0).toFixed(2)}%)` : ""}</span>
                       <span className="font-mono">
-                        -{formatCurrency(invoice.discount_amount)}
+                        -{formatCurrency(displayedDiscount)}
                       </span>
                     </div>
                   )}
                   <div className="flex justify-between text-[#6E6E73]">
-                    <span>{isInclusiveSale ? `${settings.tax_name || "GST"} included` : settings.tax_name || "Tax"}</span>
+                    <span>{hasGrossDiscount ? `${settings.tax_name || "GST"} in final total` : isInclusiveSale ? `${settings.tax_name || "GST"} included` : settings.tax_name || "Tax"}</span>
                     <span className="font-mono">
-                      +{formatCurrency(invoice.tax_amount)}
+                      {hasGrossDiscount ? "" : "+"}{formatCurrency(invoice.tax_amount)}
                     </span>
                   </div>
                   <div className="flex justify-between items-baseline pt-2 border-t border-black/[0.08] text-sm font-bold text-[#1D1D1F]">

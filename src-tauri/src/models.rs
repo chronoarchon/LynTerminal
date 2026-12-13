@@ -8,6 +8,8 @@ fn default_opening_balance_mode() -> String { "CASH".into() }
 fn default_capital_mode() -> String { "CASH".into() }
 fn default_custom_payment_1_name() -> String { "UPI".into() }
 fn default_custom_payment_2_name() -> String { "Bank Transfer".into() }
+fn default_delivery_charge_label() -> String { "Delivery Charge".into() }
+fn default_custom_charge_label() -> String { "Service Charge".into() }
 fn default_printer_type() -> String { "BROWSER_DIALOG".into() }
 fn default_paper_width() -> String { "80mm".into() }
 fn default_auto_cut() -> bool { true }
@@ -58,6 +60,22 @@ pub struct Settings {
     pub custom_payment_2_name: String,
     #[serde(default)]
     pub custom_payment_2_enabled: bool,
+    #[serde(default = "default_delivery_charge_label")]
+    pub delivery_charge_label: String,
+    #[serde(default)]
+    pub enable_delivery_charge: bool,
+    #[serde(default)]
+    pub delivery_charge_tax_rate: f64,
+    #[serde(default)]
+    pub delivery_charge_sac: String,
+    #[serde(default = "default_custom_charge_label")]
+    pub custom_charge_label: String,
+    #[serde(default)]
+    pub enable_custom_charge: bool,
+    #[serde(default)]
+    pub custom_charge_tax_rate: f64,
+    #[serde(default)]
+    pub custom_charge_sac: String,
     #[serde(default = "default_printer_type")]
     pub printer_type: String,         // "BROWSER_DIALOG" | "OS_SPOOLER" | "NETWORK_9100" | "SERIAL" | "USB_RAW"
     #[serde(default)]
@@ -103,6 +121,14 @@ impl Default for Settings {
                 custom_payment_1_enabled: false,
                 custom_payment_2_name: "Bank Transfer".into(),
                 custom_payment_2_enabled: false,
+                delivery_charge_label: "Delivery Charge".into(),
+                enable_delivery_charge: true,
+                delivery_charge_tax_rate: 18.0,
+                delivery_charge_sac: "".into(),
+                custom_charge_label: "Service Charge".into(),
+                enable_custom_charge: true,
+                custom_charge_tax_rate: 18.0,
+                custom_charge_sac: "".into(),
                 printer_type: "BROWSER_DIALOG".into(),
                 printer_target: "".into(),
                 paper_width: "80mm".into(),
@@ -141,6 +167,14 @@ impl Default for Settings {
             custom_payment_1_enabled: false,
             custom_payment_2_name: "Bank Transfer".into(),
             custom_payment_2_enabled: false,
+            delivery_charge_label: "Delivery Charge".into(),
+            enable_delivery_charge: true,
+            delivery_charge_tax_rate: 5.0,
+            delivery_charge_sac: "".into(),
+            custom_charge_label: "Service Charge".into(),
+            enable_custom_charge: true,
+            custom_charge_tax_rate: 5.0,
+            custom_charge_sac: "".into(),
             printer_type: "BROWSER_DIALOG".into(),
             printer_target: "".into(),
             paper_width: "80mm".into(),
@@ -194,6 +228,10 @@ pub struct Invoice {
     pub due_date: String,
     pub subtotal: f64,
     pub discount_amount: f64,
+    #[serde(default)]
+    pub gross_discount_amount: f64,
+    #[serde(default)]
+    pub discount_percent: f64,
     pub tax_amount: f64,
     pub total_amount: f64,
     pub paid_amount: f64,
@@ -227,6 +265,10 @@ pub struct InvoicePayload {
     pub due_date: String,
     pub subtotal: f64,
     pub discount_amount: f64,
+    #[serde(default)]
+    pub gross_discount_amount: f64,
+    #[serde(default)]
+    pub discount_percent: f64,
     pub tax_amount: f64,
     pub total_amount: f64,
     pub paid_amount: f64,
@@ -858,6 +900,10 @@ pub struct ReceiptPrintPayload {
     pub payment_method: String,
     pub subtotal: f64,
     pub discount_amount: f64,
+    #[serde(default)]
+    pub gross_discount_amount: f64,
+    #[serde(default)]
+    pub discount_percent: f64,
     pub tax_amount: f64,
     pub round_off: f64,
     pub total_amount: f64,

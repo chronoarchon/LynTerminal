@@ -1436,6 +1436,16 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "settings", "custom_payment_1_enabled", "INTEGER DEFAULT 0")?;
         Self::add_column_if_missing(conn, "settings", "custom_payment_2_name", "TEXT DEFAULT 'Bank Transfer'")?;
         Self::add_column_if_missing(conn, "settings", "custom_payment_2_enabled", "INTEGER DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "settings", "enable_delivery_charge", "INTEGER DEFAULT 1")?;
+        Self::add_column_if_missing(conn, "settings", "delivery_charge_label", "TEXT DEFAULT 'Delivery Charge'")?;
+        Self::add_column_if_missing(conn, "settings", "delivery_charge_tax_rate", "REAL DEFAULT 18.0")?;
+        Self::add_column_if_missing(conn, "settings", "delivery_charge_sac", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "settings", "enable_custom_charge", "INTEGER DEFAULT 1")?;
+        Self::add_column_if_missing(conn, "settings", "custom_charge_label", "TEXT DEFAULT 'Service Charge'")?;
+        Self::add_column_if_missing(conn, "settings", "custom_charge_tax_rate", "REAL DEFAULT 18.0")?;
+        Self::add_column_if_missing(conn, "settings", "custom_charge_sac", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "invoices", "gross_discount_amount", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "invoices", "discount_percent", "REAL NOT NULL DEFAULT 0.0")?;
 
         // Safe backward-compatible mode backfill for existing databases
         conn.execute(

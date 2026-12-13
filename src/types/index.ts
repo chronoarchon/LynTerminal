@@ -27,6 +27,14 @@ export interface Settings {
   custom_payment_1_enabled?: boolean;
   custom_payment_2_name?: string;
   custom_payment_2_enabled?: boolean;
+  enable_delivery_charge?: boolean;
+  delivery_charge_label?: string;
+  delivery_charge_tax_rate?: number;
+  delivery_charge_sac?: string;
+  enable_custom_charge?: boolean;
+  custom_charge_label?: string;
+  custom_charge_tax_rate?: number;
+  custom_charge_sac?: string;
   printer_type?: "BROWSER_DIALOG" | "OS_SPOOLER" | "NETWORK_9100" | "SERIAL" | "USB_RAW";
   printer_target?: string;
   paper_width?: "58mm" | "80mm" | "A4";
@@ -58,6 +66,8 @@ export interface ReceiptPrintPayload {
   payment_method: string;
   subtotal: number;
   discount_amount: number;
+  gross_discount_amount?: number;
+  discount_percent?: number;
   tax_amount: number;
   round_off: number;
   total_amount: number;
@@ -110,6 +120,8 @@ export interface Invoice {
   due_date: string;
   subtotal: number;
   discount_amount: number;
+  gross_discount_amount?: number;
+  discount_percent?: number;
   tax_amount: number;
   total_amount: number;
   paid_amount: number;
@@ -152,6 +164,8 @@ export interface InvoicePayload {
   due_date: string;
   subtotal: number;
   discount_amount: number;
+  gross_discount_amount?: number;
+  discount_percent?: number;
   tax_amount: number;
   total_amount: number;
   paid_amount: number;

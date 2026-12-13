@@ -41,6 +41,8 @@ import {
 } from "../utils/splitTender";
 import { openExternalUrl } from "../utils/openExternal";
 import { calculateInclusivePosSummary } from "../utils/posMath";
+import { resolveBillDiscount, type BillDiscountMode } from "../utils/billDiscount";
+import { calculateChargeAmounts } from "../utils/chargeMath";
 
 interface POSBillingProps {
   settings: Settings;
@@ -97,6 +99,11 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   const [tenderedAmount, setTenderedAmount] = useState<string>("");
   const cashInputRef = useRef<HTMLInputElement>(null);
   const [discountAmount, setDiscountAmount] = useState<number>(0);
+  const [discountMode, setDiscountMode] = useState<BillDiscountMode>("AMOUNT");
+  const [deliveryChargeAmount, setDeliveryChargeAmount] = useState(0);
+  const [customChargeAmount, setCustomChargeAmount] = useState(0);
+  const [showDeliveryChargeInput, setShowDeliveryChargeInput] = useState(false);
+  const [showCustomChargeInput, setShowCustomChargeInput] = useState(false);
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -305,6 +312,10 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   const clearCart = () => {
     setCart([]);
     setDiscountAmount(0);
+    setDeliveryChargeAmount(0);
+    setCustomChargeAmount(0);
+    setShowDeliveryChargeInput(false);
+    setShowCustomChargeInput(false);
     setTenderedAmount("");
     setReferenceNumber("");
     setNotes("");
@@ -318,25 +329,65 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   // Tax calculations (per-item tax_rate aware, purchase-safe, no double-discount)
   const isTaxInclusive = settings.tax_mode === "INCLUSIVE";
   const isInclusiveSale = isTaxInclusive && billMode !== "PURCHASE";
-  const rawSubtotal = cart.reduce((sum, item) => {
+  const itemRawSubtotal = cart.reduce((sum, item) => {
     return sum + item.unit_price * item.quantity * (1 - item.discount_percent / 100);
   }, 0);
 
-  const taxableAmount = Math.max(0, rawSubtotal - discountAmount);
-  const discFactor = rawSubtotal > 0 ? taxableAmount / rawSubtotal : 1;
+  const deliveryCharge = billMode === "SALE" && settings.enable_delivery_charge
+    ? calculateChargeAmounts(deliveryChargeAmount, settings.delivery_charge_tax_rate ?? 0, isInclusiveSale, decimals)
+    : { base: 0, tax: 0, gross: 0 };
+  const customCharge = billMode === "SALE" && settings.enable_custom_charge
+    ? calculateChargeAmounts(customChargeAmount, settings.custom_charge_tax_rate ?? 0, isInclusiveSale, decimals)
+    : { base: 0, tax: 0, gross: 0 };
+  const chargeGross = deliveryCharge.gross + customCharge.gross;
+  const chargeBase = deliveryCharge.base + customCharge.base;
+  const chargeTax = deliveryCharge.tax + customCharge.tax;
+  const itemTaxBeforeDiscount = billMode === "PURCHASE" || isInclusiveSale
+    ? 0
+    : cart.reduce((sum, item) => {
+        const line = item.unit_price * item.quantity * (1 - item.discount_percent / 100);
+        const rate = item.tax_rate ?? settings.default_tax_rate;
+        return sum + (line * rate) / 100;
+      }, 0);
+  const inclusiveItemSummary = isInclusiveSale
+    ? calculateInclusivePosSummary(cart, 0, settings.default_tax_rate, decimals)
+    : null;
+  const rawSubtotal = billMode === "PURCHASE"
+    ? itemRawSubtotal
+    : (isInclusiveSale ? (inclusiveItemSummary?.subtotal ?? 0) : itemRawSubtotal) + chargeBase;
+  const merchandiseGrossBeforeDiscount = billMode === "PURCHASE"
+    ? itemRawSubtotal
+    : isInclusiveSale ? itemRawSubtotal : itemRawSubtotal + itemTaxBeforeDiscount;
+  const grossBeforeDiscount = billMode === "PURCHASE"
+    ? itemRawSubtotal
+    : merchandiseGrossBeforeDiscount + chargeGross;
+  const resolvedDiscount = resolveBillDiscount(
+    billMode === "PURCHASE" ? rawSubtotal : grossBeforeDiscount,
+    discountAmount,
+    discountMode,
+    decimals,
+  );
+  const grossDiscount = resolvedDiscount.amount;
+  const discountFactor = grossBeforeDiscount > 0
+    ? (grossBeforeDiscount - grossDiscount) / grossBeforeDiscount
+    : 1;
 
   let taxAmount = 0;
   let totalAmount = 0;
   let displaySubtotal = 0;
-  let effectiveDiscount = Math.min(discountAmount, rawSubtotal);
+  let effectiveDiscount = 0;
 
   if (billMode === "PURCHASE") {
     displaySubtotal = roundCurrency(rawSubtotal, decimals);
     taxAmount = 0;
-    effectiveDiscount = roundCurrency(Math.min(discountAmount, rawSubtotal), decimals);
+    effectiveDiscount = grossDiscount;
     totalAmount = roundCurrency(Math.max(0, displaySubtotal - effectiveDiscount), decimals);
   } else if (isTaxInclusive) {
-    const summary = calculateInclusivePosSummary(cart, discountAmount, settings.default_tax_rate, decimals);
+    const chargeLines = [
+      settings.enable_delivery_charge && deliveryChargeAmount > 0 ? { unit_price: deliveryChargeAmount, quantity: 1, discount_percent: 0, tax_rate: settings.delivery_charge_tax_rate ?? 0 } : null,
+      settings.enable_custom_charge && customChargeAmount > 0 ? { unit_price: customChargeAmount, quantity: 1, discount_percent: 0, tax_rate: settings.custom_charge_tax_rate ?? 0 } : null,
+    ].filter((line): line is NonNullable<typeof line> => line !== null);
+    const summary = calculateInclusivePosSummary([...cart, ...chargeLines], grossDiscount, settings.default_tax_rate, decimals);
     displaySubtotal = summary.subtotal;
     effectiveDiscount = summary.discount;
     taxAmount = summary.tax;
@@ -344,13 +395,13 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   } else {
     displaySubtotal = roundCurrency(rawSubtotal, decimals);
     const calculatedTax = cart.reduce((sum, item) => {
-      const lineNet = item.unit_price * item.quantity * (1 - item.discount_percent / 100) * discFactor;
+      const lineNet = item.unit_price * item.quantity * (1 - item.discount_percent / 100) * discountFactor;
       const rate = item.tax_rate ?? settings.default_tax_rate;
       return sum + (lineNet * rate) / 100;
-    }, 0);
-    effectiveDiscount = roundCurrency(Math.min(discountAmount, rawSubtotal), decimals);
-    totalAmount = roundCurrency(Math.max(0, rawSubtotal - discountAmount + calculatedTax), decimals);
-    taxAmount = roundCurrency(totalAmount - (displaySubtotal - effectiveDiscount), decimals);
+    }, 0) + chargeTax * discountFactor;
+    effectiveDiscount = roundCurrency(rawSubtotal * (1 - discountFactor), decimals);
+    totalAmount = roundCurrency(Math.max(0, (rawSubtotal + itemTaxBeforeDiscount + chargeTax) * discountFactor), decimals);
+    taxAmount = roundCurrency(calculatedTax, decimals);
   }
 
   const tenderedNum = tenderedAmount.trim() === "" ? totalAmount : Number(tenderedAmount);
@@ -501,7 +552,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
       if (isQuotation) {
         const quoteItems = cart.map((ci) => {
-          const rawLine = ci.unit_price * ci.quantity * (1 - ci.discount_percent / 100) * discFactor;
+          const rawLine = ci.unit_price * ci.quantity * (1 - ci.discount_percent / 100) * discountFactor;
           const rate = ci.tax_rate ?? settings.default_tax_rate;
           const exTaxLine = isTaxInclusive && rate > 0 ? rawLine / (1 + rate / 100) : rawLine;
           const exTaxUnit = ci.quantity > 0 ? exTaxLine / ci.quantity : ci.unit_price;
@@ -608,6 +659,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         due_date: today,
         subtotal: roundCurrency(displaySubtotal, decimals),
         discount_amount: roundCurrency(effectiveDiscount, decimals),
+        gross_discount_amount: grossDiscount,
+        discount_percent: resolvedDiscount.percent,
         tax_amount: isPurchase ? 0 : roundCurrency(taxAmount, decimals),
         total_amount: roundCurrency(totalAmount, decimals),
         paid_amount: effectivePaid,
@@ -623,7 +676,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             ? "Purchase Inward"
             : "Counter Sale"),
         reference: referenceNumber.trim() || null,
-        items: cart.map((ci) => {
+        items: [
+          ...cart.map((ci) => {
           const lineTotal = ci.unit_price * ci.quantity * (1 - ci.discount_percent / 100);
           return {
             item_id: ci.item_id,
@@ -635,7 +689,30 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             tax_rate: isPurchase ? 0 : ci.tax_rate,
             line_total: roundCurrency(lineTotal, decimals),
           };
-        }),
+          }),
+          ...(billMode !== "SALE" ? [] : [
+            ...(settings.enable_delivery_charge && deliveryChargeAmount > 0 ? [{
+              item_id: null,
+              item_name: settings.delivery_charge_label || "Delivery Charge",
+              quantity: 1,
+              unit: "Job",
+              unit_price: deliveryChargeAmount,
+              discount_percent: 0,
+              tax_rate: settings.delivery_charge_tax_rate ?? 0,
+              line_total: deliveryCharge.gross,
+            }] : []),
+            ...(settings.enable_custom_charge && customChargeAmount > 0 ? [{
+              item_id: null,
+              item_name: settings.custom_charge_label || "Service Charge",
+              quantity: 1,
+              unit: "Job",
+              unit_price: customChargeAmount,
+              discount_percent: 0,
+              tax_rate: settings.custom_charge_tax_rate ?? 0,
+              line_total: customCharge.gross,
+            }] : []),
+          ]),
+        ],
       };
 
       const invoiceDetail = await api.createInvoice(payload);
@@ -1180,42 +1257,60 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           {/* Numbers breakdown */}
           <div className="space-y-1 text-xs">
             <div className="flex justify-between text-[#6E6E73]">
-              <span>{isInclusiveSale ? "Taxable subtotal" : "Subtotal"}</span>
+              <span>{billMode === "PURCHASE" ? "Items total" : isInclusiveSale ? "Items total (incl. GST)" : "Items total (incl. tax)"}</span>
               <span className="font-mono">
-                {formatCurrency(displaySubtotal)}
+                {formatCurrency(merchandiseGrossBeforeDiscount)}
               </span>
             </div>
 
-            <div className="flex justify-between text-[#6E6E73]">
-              <span>
-                {settings.tax_name} ({settings.default_tax_rate}% {isInclusiveSale ? "included" : ""})
-              </span>
-              <span className="font-mono">
-                {isTaxInclusive ? "" : "+"}{formatCurrency(taxAmount)}
-              </span>
-            </div>
+            {deliveryCharge.gross > 0 && <div className="flex justify-between text-[#6E6E73]"><span>{settings.delivery_charge_label || "Delivery Charge"}</span><span className="font-mono">+{formatCurrency(deliveryCharge.gross)}</span></div>}
+            {customCharge.gross > 0 && <div className="flex justify-between text-[#6E6E73]"><span>{settings.custom_charge_label || "Service Charge"}</span><span className="font-mono">+{formatCurrency(customCharge.gross)}</span></div>}
 
-            {discountAmount > 0 && (
+            {grossDiscount > 0 && (
               <div className="flex justify-between text-[#34C759] font-medium">
-                <span>Discount</span>
+                <span>Discount ({resolvedDiscount.percent.toFixed(2)}%)</span>
                 <span className="font-mono">
-                  -{formatCurrency(effectiveDiscount)}
+                  -{formatCurrency(grossDiscount)}
                 </span>
               </div>
             )}
 
+            {billMode !== "PURCHASE" && (
+              <div className="flex justify-between text-[#6E6E73]">
+                <span>{settings.tax_name} after discount (included in total)</span>
+                <span className="font-mono">{formatCurrency(taxAmount)}</span>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-1.5 pt-1">
-              <div className="relative">
-                <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[#86868B]">Disc {currency}</span>
-                <input
-                  type="number"
-                  min="0"
-                  step={decimals === 0 ? "1" : "0.01"}
-                  value={discountAmount === 0 ? "" : discountAmount}
-                  onChange={(e) => setDiscountAmount(Math.max(0, parseFloat(e.target.value) || 0))}
-                  placeholder="0"
-                  className="w-full pl-12 pr-2 py-1 rounded-lg bg-[#F5F5F7] border border-black/[0.06] text-[11px] font-mono text-right text-[#1D1D1F] focus:outline-none focus:bg-white focus:border-black"
-                />
+              <div className="flex gap-1">
+                <div className="relative min-w-0 flex-1">
+                  <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-[#86868B]">Disc</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max={discountMode === "PERCENT" ? "100" : undefined}
+                    step={discountMode === "PERCENT" || decimals > 0 ? "0.01" : "1"}
+                    value={discountAmount === 0 ? "" : discountAmount}
+                    onChange={(e) => setDiscountAmount(Math.max(0, parseFloat(e.target.value) || 0))}
+                    placeholder="0"
+                    aria-label={discountMode === "PERCENT" ? "Bill discount percentage" : "Bill discount amount"}
+                    className="w-full pl-10 pr-2 py-1 rounded-lg bg-[#F5F5F7] border border-black/[0.06] text-[11px] font-mono text-right text-[#1D1D1F] focus:outline-none focus:bg-white focus:border-black"
+                  />
+                </div>
+                <div className="flex rounded-lg border border-black/[0.08] overflow-hidden text-[10px]">
+                  {(["AMOUNT", "PERCENT"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={discountMode === mode}
+                      onClick={() => setDiscountMode(mode)}
+                      className={`px-2 font-semibold ${discountMode === mode ? "bg-[#0071E3] text-white" : "bg-white text-[#6E6E73]"}`}
+                    >
+                      {mode === "AMOUNT" ? currency : "%"}
+                    </button>
+                  ))}
+                </div>
               </div>
               <input
                 type="text"
@@ -1225,6 +1320,31 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 className="w-full px-2.5 py-1 rounded-lg bg-[#F5F5F7] border border-black/[0.06] text-[11px] text-[#1D1D1F] placeholder-[#86868B] focus:outline-none focus:bg-white focus:border-black"
               />
             </div>
+
+            {billMode === "SALE" && (settings.enable_delivery_charge || settings.enable_custom_charge) && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {settings.enable_delivery_charge && (
+                  showDeliveryChargeInput ? (
+                    <div className="flex items-center gap-1">
+                      <label className="min-w-0 flex-1 text-[10px] text-[#6E6E73]">{settings.delivery_charge_label || "Delivery Charge"}
+                        <input type="number" min="0" step="0.01" value={deliveryChargeAmount || ""} onChange={(e) => setDeliveryChargeAmount(Math.max(0, Number(e.target.value) || 0))} aria-label="Delivery charge amount" className="w-full px-2 py-1 rounded-lg bg-[#F5F5F7] border border-black/[0.06] text-xs font-mono" />
+                      </label>
+                      <button type="button" aria-label="Remove delivery charge" onClick={() => { setDeliveryChargeAmount(0); setShowDeliveryChargeInput(false); }} className="text-[#86868B] text-xs px-1">×</button>
+                    </div>
+                  ) : <button type="button" onClick={() => setShowDeliveryChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#0071E3]">+ {settings.delivery_charge_label || "Delivery Charge"}</button>
+                )}
+                {settings.enable_custom_charge && (
+                  showCustomChargeInput ? (
+                    <div className="flex items-center gap-1">
+                      <label className="min-w-0 flex-1 text-[10px] text-[#6E6E73]">{settings.custom_charge_label || "Service Charge"}
+                        <input type="number" min="0" step="0.01" value={customChargeAmount || ""} onChange={(e) => setCustomChargeAmount(Math.max(0, Number(e.target.value) || 0))} aria-label="Custom service charge amount" className="w-full px-2 py-1 rounded-lg bg-[#F5F5F7] border border-black/[0.06] text-xs font-mono" />
+                      </label>
+                      <button type="button" aria-label="Remove custom charge" onClick={() => { setCustomChargeAmount(0); setShowCustomChargeInput(false); }} className="text-[#86868B] text-xs px-1">×</button>
+                    </div>
+                  ) : <button type="button" onClick={() => setShowCustomChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#0071E3]">+ {settings.custom_charge_label || "Service Charge"}</button>
+                )}
+              </div>
+            )}
 
             <div className="flex justify-between items-baseline pt-1.5 border-t border-black/[0.06] text-sm font-bold text-[#1D1D1F]">
               <span>Grand Total</span>
