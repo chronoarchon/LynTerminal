@@ -14,6 +14,7 @@ export interface Settings {
   enable_godowns: boolean;
   terms_and_conditions: string;
   tax_mode: "EXCLUSIVE" | "INCLUSIVE";
+  show_tax_on_invoice?: boolean;
   tax_preset: "US_SALES_TAX" | "EU_UK_VAT" | "JAPAN_JCT" | "INDIA_GST" | "NO_TAX" | "CUSTOM";
   preview_after_sale: boolean;
   auto_print: boolean;

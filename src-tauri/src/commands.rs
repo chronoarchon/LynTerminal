@@ -28,7 +28,8 @@ pub fn get_settings_internal(conn: &rusqlite::Connection) -> Result<Settings, St
                 custom_payment_2_name, custom_payment_2_enabled,
                 printer_type, printer_target, paper_width, auto_cut, open_cash_drawer,
                 enable_delivery_charge, delivery_charge_label, delivery_charge_tax_rate, delivery_charge_sac,
-                enable_custom_charge, custom_charge_label, custom_charge_tax_rate, custom_charge_sac
+                enable_custom_charge, custom_charge_label, custom_charge_tax_rate, custom_charge_sac,
+                show_tax_on_invoice
          FROM settings WHERE id = 1",
         [],
         |row| {
@@ -74,6 +75,7 @@ pub fn get_settings_internal(conn: &rusqlite::Connection) -> Result<Settings, St
                 custom_charge_label: row.get::<_, Option<String>>(38)?.unwrap_or_else(|| "Service Charge".into()),
                 custom_charge_tax_rate: row.get::<_, Option<f64>>(39)?.unwrap_or(18.0),
                 custom_charge_sac: row.get::<_, Option<String>>(40)?.unwrap_or_default(),
+                show_tax_on_invoice: row.get::<_, Option<i32>>(41)?.unwrap_or(1) == 1,
             })
         },
     )
@@ -159,6 +161,7 @@ pub fn save_settings_internal(
             custom_charge_label = ?38,
             custom_charge_tax_rate = ?39,
             custom_charge_sac = ?40
+            , show_tax_on_invoice = ?41
          WHERE id = 1",
         params![
             settings.business_name,
@@ -201,6 +204,7 @@ pub fn save_settings_internal(
             settings.custom_charge_label,
             settings.custom_charge_tax_rate,
             settings.custom_charge_sac,
+            if settings.show_tax_on_invoice { 1 } else { 0 },
         ],
     )
     .map_err(|e| e.to_string())?;

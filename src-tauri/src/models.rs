@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 fn default_tax_mode() -> String { "EXCLUSIVE".into() }
+fn default_show_tax_on_invoice() -> bool { true }
 fn default_tax_preset() -> String { "CUSTOM".into() }
 fn default_opening_cash() -> f64 { 0.0 }
 fn default_opening_bank() -> f64 { 0.0 }
@@ -34,6 +35,8 @@ pub struct Settings {
     pub terms_and_conditions: String,
     #[serde(default = "default_tax_mode")]
     pub tax_mode: String,       // "EXCLUSIVE" | "INCLUSIVE"
+    #[serde(default = "default_show_tax_on_invoice")]
+    pub show_tax_on_invoice: bool,
     #[serde(default = "default_tax_preset")]
     pub tax_preset: String,     // "US_SALES_TAX" | "EU_UK_VAT" | "JAPAN_JCT" | "INDIA_GST" | "NO_TAX" | "CUSTOM"
     #[serde(default)]

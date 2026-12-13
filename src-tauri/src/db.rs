@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 179;
+pub const CURRENT_SCHEMA_VERSION: i32 = 180;
 
 // Authoritative Ed25519 Public Key for WinterShogun WSACT2 Activation Certificates (32 bytes, non-secret).
 const LICENSE_CERT_PUBLIC_KEY: [u8; 32] = [
@@ -1446,6 +1446,7 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "settings", "custom_charge_tax_rate", "REAL DEFAULT 18.0")?;
         Self::add_column_if_missing(conn, "settings", "custom_charge_sac", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "invoices", "gross_discount_amount", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "settings", "show_tax_on_invoice", "INTEGER NOT NULL DEFAULT 1")?;
         Self::add_column_if_missing(conn, "invoices", "discount_percent", "REAL NOT NULL DEFAULT 0.0")?;
         Self::add_column_if_missing(conn, "invoice_items", "is_additional_charge", "INTEGER NOT NULL DEFAULT 0")?;
         if old_user_version < 179 {

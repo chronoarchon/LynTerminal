@@ -32,6 +32,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
   onClose,
 }) => {
   const { invoice, items } = invoiceDetail;
+  const showTaxBreakdown = settings.show_tax_on_invoice ?? true;
   const { formatCurrency } = useCurrency();
   const isInclusiveSale = settings.tax_mode === "INCLUSIVE" && invoice.invoice_type === "SALE";
   const hasGrossDiscount = (invoice.gross_discount_amount || 0) > 0;
@@ -490,12 +491,12 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
 
               {/* Totals Breakdown */}
               <div className="space-y-1.5 pt-3 border-t border-solid border-black/15 text-xs">
-                <div className="flex justify-between text-neutral-600">
+                {showTaxBreakdown && <div className="flex justify-between text-neutral-600">
                   <span>{chargeRows.length ? "Items total:" : hasGrossDiscount ? "Total before discount:" : isInclusiveSale ? "Taxable subtotal:" : "Subtotal:"}</span>
                   <span className="font-mono">
                     {formatCurrency(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}
                   </span>
-                </div>
+                </div>}
                 {chargeRows.map(({ item, gross }) => (
                   <div key={item.id} className="flex justify-between text-neutral-600">
                     <span>{item.item_name}:</span>
@@ -516,12 +517,12 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between text-neutral-600">
+                {showTaxBreakdown && <div className="flex justify-between text-neutral-600">
                   <span>{hasGrossDiscount || chargeRows.length ? `${settings.tax_name || "GST"} in final total:` : isInclusiveSale ? `${settings.tax_name || "GST"} included:` : `${settings.tax_name || "Sales Tax"}:`}</span>
                   <span className="font-mono">
                     {hasGrossDiscount || chargeRows.length ? "" : "+"}{formatCurrency(invoice.tax_amount)}
                   </span>
-                </div>
+                </div>}
                 <div className="flex justify-between font-bold text-sm text-black pt-1 border-t border-solid border-black/20">
                   <span>TOTAL:</span>
                   <span className="text-base font-mono">
@@ -687,12 +688,12 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                 </div>
 
                 <div className="w-56 space-y-2 text-xs shrink-0">
-                  <div className="flex justify-between text-[#6E6E73]">
+                  {showTaxBreakdown && <div className="flex justify-between text-[#6E6E73]">
                     <span>{chargeRows.length ? "Items total" : hasGrossDiscount ? "Total before discount" : isInclusiveSale ? "Taxable subtotal" : "Subtotal"}</span>
                     <span className="font-mono">
                       {formatCurrency(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}
                     </span>
-                  </div>
+                  </div>}
                   {chargeRows.map(({ item, gross }) => (
                     <div key={item.id} className="flex justify-between text-[#6E6E73]">
                       <span>{item.item_name}</span>
@@ -713,12 +714,12 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                       </span>
                     </div>
                   )}
-                  <div className="flex justify-between text-[#6E6E73]">
+                  {showTaxBreakdown && <div className="flex justify-between text-[#6E6E73]">
                     <span>{hasGrossDiscount || chargeRows.length ? `${settings.tax_name || "GST"} in final total` : isInclusiveSale ? `${settings.tax_name || "GST"} included` : settings.tax_name || "Tax"}</span>
                     <span className="font-mono">
                       {hasGrossDiscount || chargeRows.length ? "" : "+"}{formatCurrency(invoice.tax_amount)}
                     </span>
-                  </div>
+                  </div>}
                   <div className="flex justify-between items-baseline pt-2 border-t border-black/[0.08] text-sm font-bold text-[#1D1D1F]">
                     <span>Grand Total</span>
                     <span className="text-xl font-mono font-extrabold text-black">

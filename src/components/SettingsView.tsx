@@ -142,6 +142,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     terms_and_conditions:
       "Thank you for doing business with us! Goods once sold cannot be returned without original receipt.",
     tax_mode: isWindows ? "INCLUSIVE" : "EXCLUSIVE",
+    show_tax_on_invoice: true,
     tax_preset: isWindows ? "INDIA_GST" : "US_SALES_TAX",
     preview_after_sale: false,
     auto_print: false,
@@ -1029,6 +1030,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 { value: "INCLUSIVE", label: "Inclusive (Built into Shelf Price)", sublabel: "Tax is reverse-calculated from price" },
               ]}
             />
+            <label className="mt-3 flex items-center gap-2 text-xs text-[#1D1D1F]">
+              <input type="checkbox" checked={formData.show_tax_on_invoice ?? true} onChange={(e) => setFormData({ ...formData, show_tax_on_invoice: e.target.checked })} className="accent-[#0071E3]" />
+              Show tax breakdown on Standard POS bills
+            </label>
           </div>
         </div>
       </div>
