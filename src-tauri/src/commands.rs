@@ -1694,7 +1694,7 @@ pub fn generate_native_invoice_pdf(
     ));
     let show_tax_breakdown = detail.invoice.invoice_type != "SALE" || settings.show_tax_on_invoice;
     let tax_note = if detail.invoice.invoice_type == "SALE" && settings.tax_preset == "NO_TAX" {
-        "No GST charged."
+        "Taxes are included in item prices."
     } else if detail.invoice.invoice_type == "SALE" && !settings.show_tax_on_invoice && settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE") && settings.default_tax_rate > 0.0 {
         "Applicable taxes included in item prices."
     } else { "" };

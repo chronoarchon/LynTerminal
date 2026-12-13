@@ -324,7 +324,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         }
     }
     if payload.invoice_type.eq_ignore_ascii_case("SALE") && settings.tax_preset == "NO_TAX" {
-        buf.extend_from_slice(b"No GST charged.\n");
+        buf.extend_from_slice(b"Taxes are included in item prices.\n");
     } else if payload.invoice_type.eq_ignore_ascii_case("SALE") && !settings.show_tax_on_invoice && settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE") && settings.default_tax_rate > 0.0 {
         buf.extend_from_slice(b"Applicable taxes included in item prices.\n");
     }

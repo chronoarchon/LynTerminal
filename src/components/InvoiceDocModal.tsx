@@ -34,7 +34,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
   const { invoice, items } = invoiceDetail;
   const showTaxBreakdown = invoice.invoice_type !== "SALE" || (settings.show_tax_on_invoice ?? true);
   const simpleTaxFooter = invoice.invoice_type === "SALE" && settings.tax_preset === "NO_TAX"
-    ? "No GST charged."
+    ? "Taxes are included in item prices."
     : invoice.invoice_type === "SALE" && !showTaxBreakdown && settings.tax_mode === "INCLUSIVE" && (settings.default_tax_rate ?? 0) > 0
       ? "Applicable taxes included in item prices."
       : "";
