@@ -12,6 +12,14 @@ export interface InclusivePosSummary {
   total: number;
 }
 
+export function effectivePosTaxRate(
+  taxPreset: string,
+  itemRate?: number | null,
+  defaultRate?: number | null,
+): number {
+  return taxPreset === "NO_TAX" ? 0 : (itemRate ?? defaultRate ?? 0);
+}
+
 const roundTo = (value: number, decimals: number) => {
   const scale = 10 ** decimals;
   return Math.round((value + Number.EPSILON) * scale) / scale;

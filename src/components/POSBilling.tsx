@@ -40,7 +40,7 @@ import {
   validateSplitTender,
 } from "../utils/splitTender";
 import { openExternalUrl } from "../utils/openExternal";
-import { calculateInclusivePosSummary } from "../utils/posMath";
+import { calculateInclusivePosSummary, effectivePosTaxRate } from "../utils/posMath";
 import { resolveBillDiscount, type BillDiscountMode } from "../utils/billDiscount";
 import { calculateChargeAmounts } from "../utils/chargeMath";
 
@@ -328,16 +328,21 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
   // Tax calculations (per-item tax_rate aware, purchase-safe, no double-discount)
   const isTaxInclusive = settings.tax_mode === "INCLUSIVE";
+  const noTaxMode = settings.tax_preset === "NO_TAX";
+  const standardTaxRate = effectivePosTaxRate(settings.tax_preset, null, settings.default_tax_rate);
+  const effectiveItemTaxRate = (rate?: number | null) => effectivePosTaxRate(settings.tax_preset, rate, standardTaxRate);
+  const deliveryTaxRate = noTaxMode ? 0 : (settings.delivery_charge_tax_rate ?? 0);
+  const serviceTaxRate = noTaxMode ? 0 : (settings.custom_charge_tax_rate ?? 0);
   const isInclusiveSale = isTaxInclusive && billMode !== "PURCHASE";
   const itemRawSubtotal = cart.reduce((sum, item) => {
     return sum + item.unit_price * item.quantity * (1 - item.discount_percent / 100);
   }, 0);
 
   const deliveryCharge = billMode === "SALE" && settings.enable_delivery_charge
-    ? calculateChargeAmounts(deliveryChargeAmount, settings.delivery_charge_tax_rate ?? 0, isInclusiveSale, decimals)
+    ? calculateChargeAmounts(deliveryChargeAmount, deliveryTaxRate, isInclusiveSale, decimals)
     : { base: 0, tax: 0, gross: 0 };
   const customCharge = billMode === "SALE" && settings.enable_custom_charge
-    ? calculateChargeAmounts(customChargeAmount, settings.custom_charge_tax_rate ?? 0, isInclusiveSale, decimals)
+    ? calculateChargeAmounts(customChargeAmount, serviceTaxRate, isInclusiveSale, decimals)
     : { base: 0, tax: 0, gross: 0 };
   const chargeGross = deliveryCharge.gross + customCharge.gross;
   const chargeBase = deliveryCharge.base + customCharge.base;
@@ -346,11 +351,11 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     ? 0
     : cart.reduce((sum, item) => {
         const line = item.unit_price * item.quantity * (1 - item.discount_percent / 100);
-        const rate = item.tax_rate ?? settings.default_tax_rate;
+        const rate = effectiveItemTaxRate(item.tax_rate);
         return sum + (line * rate) / 100;
       }, 0);
   const inclusiveItemSummary = isInclusiveSale
-    ? calculateInclusivePosSummary(cart, 0, settings.default_tax_rate, decimals)
+    ? calculateInclusivePosSummary(cart.map((item) => ({ ...item, tax_rate: effectiveItemTaxRate(item.tax_rate) })), 0, standardTaxRate, decimals)
     : null;
   const rawSubtotal = billMode === "PURCHASE"
     ? itemRawSubtotal
@@ -384,10 +389,10 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     totalAmount = roundCurrency(Math.max(0, displaySubtotal - effectiveDiscount), decimals);
   } else if (isTaxInclusive) {
     const chargeLines = [
-      settings.enable_delivery_charge && deliveryChargeAmount > 0 ? { unit_price: deliveryChargeAmount, quantity: 1, discount_percent: 0, tax_rate: settings.delivery_charge_tax_rate ?? 0 } : null,
-      settings.enable_custom_charge && customChargeAmount > 0 ? { unit_price: customChargeAmount, quantity: 1, discount_percent: 0, tax_rate: settings.custom_charge_tax_rate ?? 0 } : null,
+      settings.enable_delivery_charge && deliveryChargeAmount > 0 ? { unit_price: deliveryChargeAmount, quantity: 1, discount_percent: 0, tax_rate: deliveryTaxRate } : null,
+      settings.enable_custom_charge && customChargeAmount > 0 ? { unit_price: customChargeAmount, quantity: 1, discount_percent: 0, tax_rate: serviceTaxRate } : null,
     ].filter((line): line is NonNullable<typeof line> => line !== null);
-    const summary = calculateInclusivePosSummary([...cart, ...chargeLines], grossDiscount, settings.default_tax_rate, decimals);
+    const summary = calculateInclusivePosSummary([...cart.map((item) => ({ ...item, tax_rate: effectiveItemTaxRate(item.tax_rate) })), ...chargeLines], grossDiscount, standardTaxRate, decimals);
     displaySubtotal = summary.subtotal;
     effectiveDiscount = summary.discount;
     taxAmount = summary.tax;
@@ -396,7 +401,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     displaySubtotal = roundCurrency(rawSubtotal, decimals);
     const calculatedTax = cart.reduce((sum, item) => {
       const lineNet = item.unit_price * item.quantity * (1 - item.discount_percent / 100) * discountFactor;
-      const rate = item.tax_rate ?? settings.default_tax_rate;
+      const rate = effectiveItemTaxRate(item.tax_rate);
       return sum + (lineNet * rate) / 100;
     }, 0) + chargeTax * discountFactor;
     effectiveDiscount = roundCurrency(rawSubtotal * (1 - discountFactor), decimals);
@@ -553,7 +558,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       if (isQuotation) {
         const quoteItems = cart.map((ci) => {
           const rawLine = ci.unit_price * ci.quantity * (1 - ci.discount_percent / 100) * discountFactor;
-          const rate = ci.tax_rate ?? settings.default_tax_rate;
+          const rate = effectiveItemTaxRate(ci.tax_rate);
           const exTaxLine = isTaxInclusive && rate > 0 ? rawLine / (1 + rate / 100) : rawLine;
           const exTaxUnit = ci.quantity > 0 ? exTaxLine / ci.quantity : ci.unit_price;
           return {
@@ -686,7 +691,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             unit: ci.unit,
             unit_price: ci.unit_price,
             discount_percent: ci.discount_percent,
-            tax_rate: isPurchase ? 0 : ci.tax_rate,
+            tax_rate: isPurchase ? 0 : effectiveItemTaxRate(ci.tax_rate),
             line_total: roundCurrency(lineTotal, decimals),
             is_additional_charge: false,
           };
@@ -699,7 +704,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               unit: "Job",
               unit_price: deliveryChargeAmount,
               discount_percent: 0,
-              tax_rate: settings.delivery_charge_tax_rate ?? 0,
+              tax_rate: deliveryTaxRate,
               line_total: isTaxInclusive ? deliveryCharge.gross : deliveryCharge.base,
               is_additional_charge: true,
             }] : []),
@@ -710,7 +715,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               unit: "Job",
               unit_price: customChargeAmount,
               discount_percent: 0,
-              tax_rate: settings.custom_charge_tax_rate ?? 0,
+              tax_rate: serviceTaxRate,
               line_total: isTaxInclusive ? customCharge.gross : customCharge.base,
               is_additional_charge: true,
             }] : []),
@@ -1260,7 +1265,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           {/* Numbers breakdown */}
           <div className="space-y-1 text-xs">
             <div className="flex justify-between text-[#6E6E73]">
-              <span>{billMode === "PURCHASE" ? "Items total" : isInclusiveSale ? "Items total (incl. GST)" : "Items total (incl. tax)"}</span>
+              <span>{billMode === "PURCHASE" ? "Items total" : noTaxMode ? "Items total" : isInclusiveSale ? "Items total (incl. GST)" : "Items total (incl. tax)"}</span>
               <span className="font-mono">
                 {formatCurrency(merchandiseGrossBeforeDiscount)}
               </span>
@@ -1278,7 +1283,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               </div>
             )}
 
-            {billMode !== "PURCHASE" && (
+            {billMode !== "PURCHASE" && settings.show_tax_on_invoice !== false && !noTaxMode && (
               <div className="flex justify-between text-[#6E6E73]">
                 <span>{settings.tax_name} after discount (included in total)</span>
                 <span className="font-mono">{formatCurrency(taxAmount)}</span>

@@ -833,7 +833,10 @@ pub struct SetupPayload {
     pub tagline: Option<String>,
     pub currency_symbol: Option<String>,
     pub currency_code: Option<String>,
+    #[serde(default = "default_registered_gst")]
+    pub gst_registered: bool,
 }
+fn default_registered_gst() -> bool { true }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DepositPayload {
@@ -928,6 +931,8 @@ pub struct ReceiptPrintPayload {
     pub paper_width: Option<String>, // override "58mm" | "80mm"
     #[serde(default)]
     pub open_drawer: Option<bool>,
+    #[serde(default)]
+    pub force_show_tax: bool,
 }
 
 

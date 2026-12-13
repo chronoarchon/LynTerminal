@@ -79,6 +79,7 @@ export interface ReceiptPrintPayload {
   notes?: string | null;
   paper_width?: string | null;
   open_drawer?: boolean | null;
+  force_show_tax?: boolean;
 }
 
 export interface Item {
@@ -662,6 +663,7 @@ export interface SetupPayload {
   tagline?: string;
   currency_symbol?: string;
   currency_code?: string;
+  gst_registered?: boolean;
 }
 
 export interface DepositPayload {

@@ -390,6 +390,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                           is_additional_charge: Boolean(it.is_additional_charge),
                         })),
                         gstin: sellerGstin,
+                        force_show_tax: true,
                         notes: invoice.notes,
                         paper_width: docFormat === "58mm" ? "58mm" : "80mm",
                         open_drawer: settings.open_cash_drawer ?? false,

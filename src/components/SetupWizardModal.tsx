@@ -57,6 +57,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
   const [businessTagline, setBusinessTagline] = useState("");
   const [currencySymbol, setCurrencySymbol] = useState(windowsOnly ? "₹" : "$");
   const [currencyCode, setCurrencyCode] = useState(windowsOnly ? "INR" : "USD");
+  const [gstRegistered, setGstRegistered] = useState(true);
   const [storeError, setStoreError] = useState("");
 
   // Step 2: Offline Privacy, AS-IS EULA & Launch
@@ -103,6 +104,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
         tagline: businessTagline.trim() || "Retail & Business OS",
         currency_symbol: effectiveCurrencySymbol,
         currency_code: effectiveCurrencyCode,
+        gst_registered: windowsOnly ? gstRegistered : true,
       });
 
       onComplete(effectiveCurrencyCode);
@@ -241,9 +243,16 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                           India Edition
                         </span>
                       </div>
-                      <div className="p-2.5 rounded-xl bg-amber-50/90 border border-amber-200/80 text-[11px] text-amber-900 leading-snug">
-                        <span className="font-semibold">Full India GST Suite Included:</span>{" "}
-                        CGST/SGST/IGST billing register, HSN/SAC codes, Rule 46 tax invoices, GSTR-1 &amp; GSTR-3B are enabled automatically.
+                      <div className="space-y-2 rounded-xl border border-black/[0.08] bg-[#FAFAFC] p-3">
+                        <p className="text-xs font-semibold text-neutral-800">Is your business registered for GST?</p>
+                        <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-white p-2.5 text-xs">
+                          <input type="radio" checked={gstRegistered} onChange={() => setGstRegistered(true)} className="mt-0.5 accent-[#0071E3]" />
+                          <span><strong>Yes, GST registered</strong><span className="mt-0.5 block text-[10px] text-neutral-500">Enable GST billing and reports, including GST POS. You can still use Standard POS.</span></span>
+                        </label>
+                        <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-white p-2.5 text-xs">
+                          <input type="radio" checked={!gstRegistered} onChange={() => setGstRegistered(false)} className="mt-0.5 accent-[#0071E3]" />
+                          <span><strong>No, not GST registered</strong><span className="mt-0.5 block text-[10px] text-neutral-500">Use simple Standard POS bills with no GST charged or displayed. GST POS starts disabled; you can enable it later in Settings.</span></span>
+                        </label>
                       </div>
                     </>
                   ) : (

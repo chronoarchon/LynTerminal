@@ -1879,10 +1879,6 @@ impl DatabaseManager {
                  )",
                 [],
             )?;
-            conn.execute(
-                "UPDATE gst_settings SET is_enabled = 1 WHERE id = 1 AND COALESCE(is_enabled, 0) = 0",
-                [],
-            )?;
         }
 
         let auth_count: i64 = conn.query_row(

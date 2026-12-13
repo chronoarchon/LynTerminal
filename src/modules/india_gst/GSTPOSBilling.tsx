@@ -637,6 +637,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               tax_rate: it.tax_rate,
             })),
             gstin: result.gst_info.supplier_gstin || gstSettings.gstin,
+            force_show_tax: true,
             notes: result.invoice.notes,
             paper_width: settings.paper_width || "80mm",
             open_drawer: settings.open_cash_drawer ?? false,

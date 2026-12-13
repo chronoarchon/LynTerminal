@@ -588,6 +588,7 @@ fn test_v170_escpos_58mm_80mm_and_settings_defaults() {
         notes: None,
         paper_width: Some("58mm".into()),
         open_drawer: Some(true),
+        force_show_tax: false,
     };
 
     let bytes_58 = format_escpos_receipt(&settings, &payload);
@@ -596,5 +597,22 @@ fn test_v170_escpos_58mm_80mm_and_settings_defaults() {
     assert!(bytes_58.windows(ESC_DRAWER_PULSE.len()).any(|w| w == ESC_DRAWER_PULSE));
     let ascii = String::from_utf8_lossy(&bytes_58);
     assert!(ascii.contains("Rs.118.00"), "Rupee symbol must sanitize to Rs. for ESC/POS");
+    settings.tax_preset = "NO_TAX".into();
+    settings.show_tax_on_invoice = false;
+    let mut simple_payload = payload.clone();
+    simple_payload.tax_amount = 0.0;
+    simple_payload.total_amount = 100.0;
+    simple_payload.paid_amount = 100.0;
+    simple_payload.gstin = None;
+    let simple = String::from_utf8_lossy(&format_escpos_receipt(&settings, &simple_payload)).into_owned();
+    assert!(simple.contains("BILL OF SUPPLY"));
+    assert!(simple.contains("No GST charged."));
+    assert!(!simple.contains("GST:"));
+
+    settings.tax_preset = "INDIA_GST".into();
+    let mut gst_payload = payload;
+    gst_payload.force_show_tax = true;
+    let gst_receipt = String::from_utf8_lossy(&format_escpos_receipt(&settings, &gst_payload)).into_owned();
+    assert!(gst_receipt.contains("GST:"), "GST POS thermal receipts must retain their tax row");
     assert_eq!(sanitize_escpos_text("₹500 — Paid"), "Rs.500 - Paid");
 }

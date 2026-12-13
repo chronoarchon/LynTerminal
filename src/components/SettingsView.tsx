@@ -1076,10 +1076,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     setGstForm(updatedGst);
                     try {
                       await gstApi.saveGstSettings(sanitizeGstSettings(updatedGst));
-                      const nextSettings: Settings = {
-                        ...formData,
-                        tax_preset: val ? "INDIA_GST" : "CUSTOM",
-                      };
+                      const nextSettings: Settings = val
+                        ? {
+                            ...formData,
+                            tax_preset: "INDIA_GST",
+                            tax_name: "GST",
+                            default_tax_rate: formData.default_tax_rate > 0 ? formData.default_tax_rate : 18,
+                            tax_mode: "INCLUSIVE",
+                            show_tax_on_invoice: true,
+                          }
+                        : { ...formData };
                       const savedSettings = await api.saveSettings(nextSettings);
                       setFormData(savedSettings);
                       toast({

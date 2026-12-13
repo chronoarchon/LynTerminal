@@ -1559,6 +1559,12 @@ pub fn generate_native_invoice_pdf(
     };
     let currency_sym_owned = pdf_currency_label(&settings.currency_symbol, &settings.currency_code);
     let currency_sym = currency_sym_owned.as_str();
+    let invoice_title = match detail.invoice.invoice_type.as_str() {
+        "PURCHASE" => "PURCHASE BILL",
+        "RETURN" => "CREDIT NOTE",
+        _ if detail.invoice.tax_amount <= 0.0 => "BILL OF SUPPLY",
+        _ => "TAX INVOICE",
+    };
 
     // Header - Store Logo Emblem & Information
     let initial = store_name.chars().next().unwrap_or('L').to_uppercase().to_string();
@@ -1573,8 +1579,8 @@ pub fn generate_native_invoice_pdf(
         y, escape_pdf_str(store_name)
     ));
     current.push_str(&format!(
-        "0 0 0 rg\nBT /F2 18 Tf 430 {:.1} Td (TAX INVOICE) Tj ET\n",
-        y
+        "0 0 0 rg\nBT /F2 18 Tf 430 {:.1} Td ({}) Tj ET\n",
+        y, invoice_title
     ));
     y -= 18.0;
 
@@ -1686,9 +1692,15 @@ pub fn generate_native_invoice_pdf(
         "0.88 0.88 0.89 RG 0.75 w\n40 {:.1} m 555 {:.1} l S\n",
         y, y
     ));
+    let show_tax_breakdown = detail.invoice.invoice_type != "SALE" || settings.show_tax_on_invoice;
+    let tax_note = if detail.invoice.invoice_type == "SALE" && settings.tax_preset == "NO_TAX" {
+        "No GST charged."
+    } else if detail.invoice.invoice_type == "SALE" && !settings.show_tax_on_invoice && settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE") && settings.default_tax_rate > 0.0 {
+        "Applicable taxes included in item prices."
+    } else { "" };
     current.push_str(&format!(
-        "0.4 0.4 0.4 rg\nBT /F1 8 Tf 40 {:.1} Td (Terms: Returns accepted within 14 days with original receipt.) Tj ET\nBT /F1 8 Tf 40 {:.1} Td (*** VERIFIED LOCAL TRANSACTION - 100% SECURE & PRIVATE ***) Tj ET\n",
-        y - 16.0, y - 28.0
+        "0.4 0.4 0.4 rg\nBT /F1 8 Tf 40 {:.1} Td (Terms: Returns accepted within 14 days with original receipt.) Tj ET\nBT /F1 8 Tf 40 {:.1} Td ({}) Tj ET\nBT /F1 8 Tf 40 {:.1} Td (*** VERIFIED LOCAL TRANSACTION - 100% SECURE & PRIVATE ***) Tj ET\n",
+        y - 16.0, y - 27.0, escape_pdf_str(tax_note), y - 38.0
     ));
 
     let has_gross_discount = detail.invoice.gross_discount_amount >= 0.005;
@@ -1712,7 +1724,7 @@ pub fn generate_native_invoice_pdf(
     let paid_str = format!("{:.*}", dec, detail.invoice.paid_amount);
 
     let mut row_y = y - 14.0;
-    if settings.show_tax_on_invoice {
+    if show_tax_breakdown {
         current.push_str(&format!(
             "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{:.*}) Tj ET\n",
             if has_charges { "Items Total" } else if has_gross_discount { "Before Discount" } else { "Subtotal" },
@@ -1743,7 +1755,7 @@ pub fn generate_native_invoice_pdf(
         ));
         row_y -= 14.0;
     }
-    if settings.show_tax_on_invoice { current.push_str(&format!(
+    if show_tax_breakdown { current.push_str(&format!(
         "BT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{}) Tj ET\n",
         if has_gross_discount || has_charges { format!("{} included", escape_pdf_str(&settings.tax_name)) } else { escape_pdf_str(&settings.tax_name) },
         escape_pdf_str(currency_sym), tax_str
@@ -9297,9 +9309,12 @@ pub fn complete_setup_internal(conn: &Connection, payload: SetupPayload) -> Resu
             payload.currency_symbol.unwrap_or_else(|| "$".into()),
             payload.currency_code.unwrap_or_else(|| "USD".into()),
         );
-        let (tax_preset, tax_name, default_tax_rate, tax_mode) =
-            default_tax_profile_for_currency(&currency_code);
         let is_inr = currency_code.trim().eq_ignore_ascii_case("INR");
+        let (tax_preset, tax_name, default_tax_rate, tax_mode) = if is_inr && !payload.gst_registered {
+            ("NO_TAX", "Tax", 0.0, "INCLUSIVE")
+        } else {
+            default_tax_profile_for_currency(&currency_code)
+        };
 
         conn.execute(
             "UPDATE settings
@@ -9310,7 +9325,8 @@ pub fn complete_setup_internal(conn: &Connection, payload: SetupPayload) -> Resu
                  tax_preset = ?5,
                  tax_name = ?6,
                  default_tax_rate = ?7,
-                 tax_mode = ?8
+                 tax_mode = ?8,
+                 show_tax_on_invoice = ?9
              WHERE id = 1",
             params![
                 b_name,
@@ -9320,7 +9336,8 @@ pub fn complete_setup_internal(conn: &Connection, payload: SetupPayload) -> Resu
                 tax_preset,
                 tax_name,
                 default_tax_rate,
-                tax_mode
+                tax_mode,
+                if !is_inr || payload.gst_registered { 1 } else { 0 }
             ],
         )
         .map_err(|e| format!("Failed to update settings during onboarding: {}", e))?;
@@ -9328,7 +9345,7 @@ pub fn complete_setup_internal(conn: &Connection, payload: SetupPayload) -> Resu
         // Sync INR vs global GST suite state unambiguously during onboarding
         conn.execute(
             "UPDATE gst_settings SET is_enabled = ?1, updated_at = ?2 WHERE id = 1",
-            params![if is_inr { 1 } else { 0 }, now],
+            params![if is_inr && payload.gst_registered { 1 } else { 0 }, now],
         )
         .ok();
 

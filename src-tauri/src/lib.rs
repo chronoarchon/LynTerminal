@@ -715,6 +715,7 @@ mod v170_unit_tests {
                 tagline: Some("Retail Store".into()),
                 currency_symbol: Some("$".into()),
                 currency_code: Some("USD".into()),
+                gst_registered: true,
             },
         )
         .unwrap();
@@ -738,7 +739,24 @@ mod v170_unit_tests {
         assert_eq!(saved.tax_preset, "INDIA_GST");
         assert_eq!(saved.tax_name, "GST");
 
-        // 4. switch_currency_and_reset_data rejects non-INR currency on Windows
+        // 4. An unregistered setup selects a genuine no-GST profile and keeps
+        // the optional statutory GST screens disabled across startup.
+        commands::complete_setup_internal(
+            &conn,
+            models::SetupPayload {
+                username: "admin".into(), password: "".into(), recovery_code: "".into(),
+                business_name: "Local Shop".into(), tagline: None,
+                currency_symbol: Some("₹".into()), currency_code: Some("INR".into()),
+                gst_registered: false,
+            },
+        ).unwrap();
+        let unregistered = commands::get_settings_internal(&conn).unwrap();
+        assert_eq!(unregistered.tax_preset, "NO_TAX");
+        assert_eq!(unregistered.default_tax_rate, 0.0);
+        assert!(!unregistered.show_tax_on_invoice);
+        assert!(!gst::get_gst_settings_internal(&conn).unwrap().is_enabled);
+
+        // 5. switch_currency_and_reset_data rejects non-INR currency on Windows
         let switch_res = commands::switch_currency_and_reset_data_internal(
             &mut conn,
             models::SwitchCurrencyPayload {

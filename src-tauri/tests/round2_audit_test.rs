@@ -724,6 +724,7 @@ fn test_auth_pbkdf2_legacy_upgrade_throttling_and_pin_guards() {
             tagline: None,
             currency_symbol: None,
             currency_code: None,
+            gst_registered: true,
         },
     )
     .is_err());
@@ -737,6 +738,7 @@ fn test_auth_pbkdf2_legacy_upgrade_throttling_and_pin_guards() {
             tagline: None,
             currency_symbol: None,
             currency_code: None,
+            gst_registered: true,
         },
     )
     .is_err());
@@ -752,6 +754,7 @@ fn test_auth_pbkdf2_legacy_upgrade_throttling_and_pin_guards() {
             tagline: None,
             currency_symbol: None,
             currency_code: None,
+            gst_registered: true,
         },
     )
     .is_ok());
@@ -1011,6 +1014,7 @@ fn test_auth_pin_lockout_does_not_poison_recovery_key_attempts() {
             tagline: None,
             currency_code: Some("USD".into()),
             currency_symbol: Some("$".into()),
+            gst_registered: true,
         },
     )
     .expect("setup");

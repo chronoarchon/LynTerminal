@@ -160,6 +160,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         buf.extend_from_slice(ph.as_bytes());
         buf.push(b'\n');
     }
+    if settings.tax_preset != "NO_TAX" {
     if let Some(ref g) = payload.gstin {
         if !g.trim().is_empty() {
             let gst_line = format!("GSTIN: {}", sanitize_escpos_text(g));
@@ -171,6 +172,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         buf.extend_from_slice(tid.as_bytes());
         buf.push(b'\n');
     }
+    }
 
     // Meta block
     buf.extend_from_slice(&ESC_ALIGN_LEFT);
@@ -179,6 +181,8 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
 
     let doc_label = if payload.invoice_type.eq_ignore_ascii_case("PURCHASE") {
         "PURCHASE BILL"
+    } else if settings.tax_preset == "NO_TAX" || payload.tax_amount <= 0.0 {
+        "BILL OF SUPPLY / POS RECEIPT"
     } else {
         "TAX / POS RECEIPT"
     };
@@ -261,7 +265,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         );
         buf.push(b'\n');
     }
-    if payload.tax_amount.abs() >= 0.005 {
+    if (settings.show_tax_on_invoice || payload.force_show_tax || payload.invoice_type.eq_ignore_ascii_case("PURCHASE")) && payload.tax_amount.abs() >= 0.005 {
         let tax_lbl = if has_gross_discount || has_charges { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
         buf.extend_from_slice(
             pad_two_col(&tax_lbl, &format!("{}{:.prec$}", cur, payload.tax_amount, prec = dec), cols).as_bytes(),
@@ -318,6 +322,11 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
             buf.extend_from_slice(line.as_bytes());
             buf.push(b'\n');
         }
+    }
+    if payload.invoice_type.eq_ignore_ascii_case("SALE") && settings.tax_preset == "NO_TAX" {
+        buf.extend_from_slice(b"No GST charged.\n");
+    } else if payload.invoice_type.eq_ignore_ascii_case("SALE") && !settings.show_tax_on_invoice && settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE") && settings.default_tax_rate > 0.0 {
+        buf.extend_from_slice(b"Applicable taxes included in item prices.\n");
     }
     buf.extend_from_slice(b"Thank you! Powered by LynTerminal\n\n\n");
 
@@ -867,6 +876,7 @@ pub fn test_print_receipt(
         notes: Some("ESC/POS hardware check successful".into()),
         paper_width: Some(settings.paper_width.clone()),
         open_drawer: Some(settings.open_cash_drawer),
+        force_show_tax: false,
     };
 
     let bytes = format_escpos_receipt(&settings, &sample);

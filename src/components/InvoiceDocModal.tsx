@@ -32,7 +32,12 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
   onClose,
 }) => {
   const { invoice, items } = invoiceDetail;
-  const showTaxBreakdown = settings.show_tax_on_invoice ?? true;
+  const showTaxBreakdown = invoice.invoice_type !== "SALE" || (settings.show_tax_on_invoice ?? true);
+  const simpleTaxFooter = invoice.invoice_type === "SALE" && settings.tax_preset === "NO_TAX"
+    ? "No GST charged."
+    : invoice.invoice_type === "SALE" && !showTaxBreakdown && settings.tax_mode === "INCLUSIVE" && (settings.default_tax_rate ?? 0) > 0
+      ? "Applicable taxes included in item prices."
+      : "";
   const { formatCurrency } = useCurrency();
   const isInclusiveSale = settings.tax_mode === "INCLUSIVE" && invoice.invoice_type === "SALE";
   const hasGrossDiscount = (invoice.gross_discount_amount || 0) > 0;
@@ -548,6 +553,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   {settings.terms_and_conditions ||
                     "Thank you for visiting! Returns accepted within 14 days with original receipt."}
                 </p>
+                {simpleTaxFooter && <p className="text-[9px]">{simpleTaxFooter}</p>}
                 <div className="text-[9px] text-neutral-400 font-mono tracking-widest pt-1">
                   *** VERIFIED LOCAL TRANSACTION ***
                 </div>
@@ -684,6 +690,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                       {settings.terms_and_conditions ||
                         "Thank you for doing business with us! Goods once sold cannot be returned without original receipt."}
                     </p>
+                    {simpleTaxFooter && <p className="text-[10px] text-[#86868B] mt-1">{simpleTaxFooter}</p>}
                   </div>
                 </div>
 
