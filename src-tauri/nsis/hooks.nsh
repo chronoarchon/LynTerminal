@@ -36,12 +36,25 @@
   ; Remove legacy locations when the built-in purge checkbox is selected.
   ; Current database/backups now live in %APPDATA%\com.lynterminal.app, which
   ; the built-in Tauri checkbox removes directly.
-  ${If} $DeleteAppDataCheckboxState = 1
-  ${AndIf} $UpdateMode <> 1
-    SetShellVarContext current
-    RMDir /r "$APPDATA\lynterminal"
-    ; Remove the legacy source too, otherwise the next launch can migrate it back.
-    RMDir /r "$APPDATA\lyndesk"
+  ${If} $UpdateMode <> 1
+    ; Silent uninstall has no interactive checkbox page. Treat it as an explicit
+    ; full uninstall; updates remain protected by the UpdateMode guard above.
+    ${If} ${Silent}
+      StrCpy $DeleteAppDataCheckboxState 1
+    ${EndIf}
+    ${If} $DeleteAppDataCheckboxState = 1
+      ; Use the process APPDATA environment variable and cmd's recursive remove
+      ; so cleanup is independent of NSIS shell-folder context and read-only bits.
+      nsExec::Exec 'cmd.exe /C if exist "%APPDATA%\com.lynterminal.app" (attrib -R /S /D "%APPDATA%\com.lynterminal.app\*" 2>NUL & rmdir /S /Q "%APPDATA%\com.lynterminal.app")'
+      Pop $0
+      nsExec::Exec 'cmd.exe /C if exist "%LOCALAPPDATA%\com.lynterminal.app" (attrib -R /S /D "%LOCALAPPDATA%\com.lynterminal.app\*" 2>NUL & rmdir /S /Q "%LOCALAPPDATA%\com.lynterminal.app")'
+      Pop $0
+      ; Remove legacy roots so old data cannot migrate back on next launch.
+      nsExec::Exec 'cmd.exe /C if exist "%APPDATA%\lynterminal" (attrib -R /S /D "%APPDATA%\lynterminal\*" 2>NUL & rmdir /S /Q "%APPDATA%\lynterminal")'
+      Pop $0
+      nsExec::Exec 'cmd.exe /C if exist "%APPDATA%\lyndesk" (attrib -R /S /D "%APPDATA%\lyndesk\*" 2>NUL & rmdir /S /Q "%APPDATA%\lyndesk")'
+      Pop $0
+    ${EndIf}
   ${EndIf}
 
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

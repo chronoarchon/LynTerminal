@@ -13,8 +13,11 @@ describe("Windows installer data purge", () => {
   test("the NSIS purge checkbox cleans legacy Windows data after migration", () => {
     const hooks = readFileSync(join(import.meta.dir, "../src-tauri/nsis/hooks.nsh"), "utf8");
     expect(hooks).toContain("$DeleteAppDataCheckboxState = 1");
-    expect(hooks).toContain('$APPDATA\\lynterminal');
-    expect(hooks).toContain('$APPDATA\\lyndesk');
+    expect(hooks).toContain('"%APPDATA%\\lynterminal"');
+    expect(hooks).toContain('"%APPDATA%\\lyndesk"');
     expect(hooks).toContain("$UpdateMode <> 1");
+    expect(hooks).toContain('"%APPDATA%\\com.lynterminal.app"');
+    expect(hooks).toContain('"%LOCALAPPDATA%\\com.lynterminal.app"');
+    expect(hooks).toContain('${If} ${Silent}');
   });
 });
