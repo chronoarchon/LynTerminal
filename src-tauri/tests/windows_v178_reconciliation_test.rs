@@ -308,6 +308,7 @@ fn sales_return_preserves_original_tax_period_and_issues_one_credit_note() {
         items: vec![InvoiceItemPayload {
             item_id: None, item_name: "Paper".into(), quantity: 1.0, unit: "PCS".into(),
             unit_price: 100.05, discount_percent: 0.0, tax_rate: 18.0, line_total: 100.05,
+            is_additional_charge: false,
         }],
     }).unwrap();
     let source_id = invoice.invoice.id;
