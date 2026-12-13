@@ -20,6 +20,7 @@ import { amountToIndianWords, getStateByCode } from "./gstUtils";
 import { sanitizeGstSettings, isDemoGstin, isDemoTaxId } from "./gstDefaults";
 import { useAppleDialog } from "../../components/common/AppleDialog";
 import { api } from "../../services/api";
+import { chargeGrossBeforeDiscount, splitInvoiceCharges } from "../../utils/invoiceCharges";
 
 interface GSTTaxInvoiceModalProps {
   completeInvoice: CompleteGstInvoice;
@@ -37,7 +38,19 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
   const { invoice, gst_info, gst_items } = completeInvoice;
   const hasGrossDiscount = (invoice.gross_discount_amount || 0) > 0;
   const displayedDiscount = hasGrossDiscount ? invoice.gross_discount_amount! : invoice.discount_amount;
-  const totalBeforeDiscount = invoice.total_amount + (invoice.gross_discount_amount || 0);
+  const totalBeforeDiscount = invoice.total_amount + (invoice.gross_discount_amount || 0) - (gst_info.round_off || 0);
+  const { charges: chargeCoreItems } = splitInvoiceCharges(completeInvoice.items);
+  const chargeIds = new Set(chargeCoreItems.map((item) => item.id));
+  const productGstItems = gst_items.filter((item) => !chargeIds.has(item.id));
+  const chargeRows = chargeCoreItems.map((item) => {
+    const gstItem = gst_items.find((entry) => entry.id === item.id);
+    return {
+      item,
+      gstItem,
+      gross: chargeGrossBeforeDiscount(item.unit_price, item.quantity, gstItem?.tax_rate ?? item.tax_rate, settings.tax_mode === "INCLUSIVE"),
+    };
+  });
+  const itemsTotalBeforeDiscount = Math.round((totalBeforeDiscount - chargeRows.reduce((sum, row) => sum + row.gross, 0)) * 100) / 100;
   const [docFormat, setDocFormat] = useState<"58mm" | "80mm" | "A4">(() => {
     if (settings.paper_width === "58mm" || settings.paper_width === "80mm" || settings.paper_width === "A4") {
       return settings.paper_width;
@@ -374,6 +387,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                           unit_price: it.unit_price,
                           line_total: gst_items[idx]?.line_total ?? it.line_total,
                           tax_rate: it.tax_rate,
+                          is_additional_charge: Boolean(it.is_additional_charge),
                         })),
                         gstin: sellerGstin,
                         notes: invoice.notes,
@@ -639,7 +653,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/[0.06]">
-                    {gst_items.map((item, idx) => {
+                    {productGstItems.map((item, idx) => {
                       const matchedItem = completeInvoice.items.find((ci) => ci.id === item.id) || completeInvoice.items[idx];
                       const itemName = matchedItem?.item_name || (item.item_id ? "Item" : "Service / Goods Item");
 
@@ -769,10 +783,22 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 <div className="space-y-1 text-xs font-mono print-avoid-break">
                   <div className="flex justify-between py-1 text-neutral-600 border-b border-black/[0.06]">
                     <span className="font-sans">
-                      {hasGrossDiscount ? "Total before discount (incl. GST)" : invoice.discount_amount > 0 ? "Taxable subtotal before discount" : "Taxable Value"}
+                      {chargeRows.length ? "Items total (incl. GST)" : hasGrossDiscount ? "Total before discount (incl. GST)" : invoice.discount_amount > 0 ? "Taxable subtotal before discount" : "Taxable Value"}
                     </span>
-                    <span>₹{(hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal).toFixed(2)}</span>
+                    <span>₹{(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal).toFixed(2)}</span>
                   </div>
+                  {chargeRows.map(({ item, gstItem, gross }) => (
+                    <div key={item.id} className="flex justify-between gap-2 py-1 text-neutral-600 border-b border-black/[0.06]">
+                      <span className="font-sans">{item.item_name} <span className="text-[10px]">(SAC {gstItem?.hsn_code || "—"}, GST {gstItem?.tax_rate ?? item.tax_rate}%)</span></span>
+                      <span>+₹{gross.toFixed(2)}</span>
+                    </div>
+                  ))}
+                  {chargeRows.length > 0 && (
+                    <div className="flex justify-between py-1 text-neutral-700 font-semibold border-b border-black/[0.06]">
+                      <span className="font-sans">Total before discount</span>
+                      <span>₹{totalBeforeDiscount.toFixed(2)}</span>
+                    </div>
+                  )}
 
                   {displayedDiscount > 0 && (
                     <>
@@ -953,7 +979,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                   <span>ITEM / HSN / QTY</span>
                   <span>AMOUNT</span>
                 </div>
-                {gst_items.map((item, idx) => {
+                {productGstItems.map((item, idx) => {
                   const matchedItem = completeInvoice.items.find((ci) => ci.id === item.id) || completeInvoice.items[idx];
                   const itemName = matchedItem?.item_name || (item.item_id ? "Item" : "Goods / Service");
 
@@ -974,9 +1000,21 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
               {/* Totals */}
               <div className="space-y-1 pt-2 border-t border-solid border-black/20 text-[11px]">
                 <div className="flex justify-between text-neutral-600">
-                  <span>{hasGrossDiscount ? "Total before discount (incl. GST):" : invoice.discount_amount > 0 ? "Taxable subtotal before discount:" : "Taxable Subtotal:"}</span>
-                  <span>₹{(hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal).toFixed(2)}</span>
+                  <span>{chargeRows.length ? "Items total (incl. GST):" : hasGrossDiscount ? "Total before discount (incl. GST):" : invoice.discount_amount > 0 ? "Taxable subtotal before discount:" : "Taxable Subtotal:"}</span>
+                  <span>₹{(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal).toFixed(2)}</span>
                 </div>
+                {chargeRows.map(({ item, gstItem, gross }) => (
+                  <div key={item.id} className="flex justify-between gap-2 text-neutral-600">
+                    <span>{item.item_name} (SAC {gstItem?.hsn_code || "—"}, GST {gstItem?.tax_rate ?? item.tax_rate}%):</span>
+                    <span>+₹{gross.toFixed(2)}</span>
+                  </div>
+                ))}
+                {chargeRows.length > 0 && (
+                  <div className="flex justify-between text-neutral-700 font-semibold">
+                    <span>Total before discount:</span>
+                    <span>₹{totalBeforeDiscount.toFixed(2)}</span>
+                  </div>
+                )}
                 {displayedDiscount > 0 && (
                   <>
                     <div className="flex justify-between text-emerald-700">

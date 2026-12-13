@@ -56,6 +56,7 @@ export interface ReceiptPrintLine {
   unit_price: number;
   line_total: number;
   tax_rate?: number | null;
+  is_additional_charge?: boolean;
 }
 
 export interface ReceiptPrintPayload {
@@ -143,6 +144,7 @@ export interface InvoiceItem {
   discount_percent: number;
   tax_rate: number;
   line_total: number;
+  is_additional_charge?: boolean;
 }
 
 export interface InvoiceItemPayload {
@@ -154,6 +156,7 @@ export interface InvoiceItemPayload {
   discount_percent: number;
   tax_rate: number;
   line_total: number;
+  is_additional_charge?: boolean;
 }
 
 export interface InvoicePayload {

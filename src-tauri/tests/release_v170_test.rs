@@ -424,6 +424,7 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
                 discount_percent: 10.0,
                 tax_rate: 18.0,
                 line_total: 1062.0,
+                is_additional_charge: false,
             }],
         },
     )
@@ -580,6 +581,7 @@ fn test_v170_escpos_58mm_80mm_and_settings_defaults() {
             quantity: 1.0,
             unit_price: 100.0,
             line_total: 100.0,
+            is_additional_charge: false,
             tax_rate: Some(18.0),
         }],
         gstin: Some("27AABCU9603R1ZN".into()),

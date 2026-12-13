@@ -341,6 +341,7 @@ mod v170_unit_tests {
                     discount_percent: 10.0,
                     tax_rate: 18.0,
                     line_total: 900.0,
+                    is_additional_charge: false,
                 }],
             },
         )
@@ -563,6 +564,7 @@ mod v170_unit_tests {
                     discount_percent: 0.0,
                     tax_rate: 18.0,
                     line_total: 590.0,
+                    is_additional_charge: false,
                 }],
             },
         )

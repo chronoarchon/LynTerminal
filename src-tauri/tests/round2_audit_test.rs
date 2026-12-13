@@ -529,6 +529,7 @@ fn test_transfer_godown_stock_delete_item_guard_dashboard_cols_and_backup_iso() 
                 discount_percent: 0.0,
                 tax_rate: 0.0,
                 line_total: 20.0,
+                is_additional_charge: false,
             }],
             reference: None,
             bank_account_id: None,
@@ -619,6 +620,7 @@ fn test_transfer_godown_stock_delete_item_guard_dashboard_cols_and_backup_iso() 
                 cess_rate: 0.0,
                 cess_amount: 0.0,
                 line_total: 100.0,
+                is_additional_charge: false,
             }],
         },
     )
@@ -676,6 +678,7 @@ fn test_gstr1_classifies_regular_pos_b2b_invoices() {
                 discount_percent: 0.0,
                 tax_rate: 18.0,
                 line_total: 1180.0,
+                is_additional_charge: false,
             }],
             reference: None,
             bank_account_id: None,

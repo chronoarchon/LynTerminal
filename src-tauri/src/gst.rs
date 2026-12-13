@@ -235,6 +235,8 @@ pub struct CreateGstItemPayload {
     pub cess_rate: f64,
     pub cess_amount: f64,
     pub line_total: f64,
+    #[serde(default)]
+    pub is_additional_charge: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -962,8 +964,8 @@ pub fn create_gst_invoice_internal(
         tx.execute(
             "INSERT INTO invoice_items (
                 id, invoice_id, item_id, item_name, quantity, unit,
-                unit_price, discount_percent, tax_rate, line_total
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                unit_price, discount_percent, tax_rate, line_total, is_additional_charge
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 line_id,
                 invoice_id,
@@ -975,6 +977,7 @@ pub fn create_gst_invoice_internal(
                 disc_pct,
                 item_payload.tax_rate,
                 item_payload.line_total,
+                item_payload.is_additional_charge,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1097,6 +1100,7 @@ pub fn create_gst_invoice_internal(
             discount_percent: disc_pct,
             tax_rate: item_payload.tax_rate,
             line_total: item_payload.line_total,
+            is_additional_charge: item_payload.is_additional_charge,
         });
 
         created_gst_items.push(GstInvoiceItemRecord {
@@ -1380,7 +1384,7 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
     let mut stmt = conn
         .prepare(
             "SELECT id, invoice_id, item_id, item_name, quantity, unit,
-                    unit_price, discount_percent, tax_rate, line_total
+                    unit_price, discount_percent, tax_rate, line_total, is_additional_charge
              FROM invoice_items WHERE invoice_id = ?1",
         )
         .map_err(|e| e.to_string())?;
@@ -1398,6 +1402,7 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
                 discount_percent: row.get(7)?,
                 tax_rate: row.get(8)?,
                 line_total: row.get(9)?,
+                is_additional_charge: row.get(10)?,
             })
         })
         .map_err(|e| e.to_string())?

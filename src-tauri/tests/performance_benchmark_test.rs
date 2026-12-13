@@ -136,6 +136,7 @@ fn test_comprehensive_performance_and_windows_readiness() {
                     discount_percent: 0.0,
                     tax_rate: 18.0,
                     line_total: 236.0,
+                    is_additional_charge: false,
                 },
                 InvoiceItemPayload {
                     item_id: Some("SKU-0002".to_string()),
@@ -146,6 +147,7 @@ fn test_comprehensive_performance_and_windows_readiness() {
                     discount_percent: 5.0,
                     tax_rate: 18.0,
                     line_total: 224.20,
+                    is_additional_charge: false,
                 },
             ],
             subtotal: 390.0,
@@ -347,6 +349,7 @@ fn test_comprehensive_performance_and_windows_readiness() {
                 discount_percent: 0.0,
                 tax_rate: 18.0,
                 line_total: 118.0,
+                is_additional_charge: false,
             }],
             subtotal: 100.0,
             discount_amount: 0.0,

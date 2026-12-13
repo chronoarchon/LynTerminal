@@ -18,6 +18,7 @@ import { api } from "../services/api";
 import { useAppleDialog } from "./common/AppleDialog";
 import { useCurrency } from "../context/CurrencyContext";
 import { isDemoTaxId } from "../modules/india_gst/gstDefaults";
+import { chargeGrossBeforeDiscount, splitInvoiceCharges } from "../utils/invoiceCharges";
 
 interface InvoiceDocModalProps {
   invoiceDetail: InvoiceDetail;
@@ -36,6 +37,12 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
   const hasGrossDiscount = (invoice.gross_discount_amount || 0) > 0;
   const displayedDiscount = hasGrossDiscount ? invoice.gross_discount_amount! : invoice.discount_amount;
   const totalBeforeDiscount = invoice.total_amount + (invoice.gross_discount_amount || 0);
+  const { products: productItems, charges: chargeItems } = splitInvoiceCharges(items);
+  const chargeRows = chargeItems.map((item) => ({
+    item,
+    gross: chargeGrossBeforeDiscount(item.unit_price, item.quantity, item.tax_rate, isInclusiveSale),
+  }));
+  const itemsTotalBeforeDiscount = Math.round((totalBeforeDiscount - chargeRows.reduce((sum, row) => sum + row.gross, 0)) * 100) / 100;
   const [docFormat, setDocFormat] = useState<"58mm" | "80mm" | "A4">(() => {
     if (settings.paper_width === "58mm" || settings.paper_width === "80mm" || settings.paper_width === "A4") {
       return settings.paper_width;
@@ -318,6 +325,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                           unit_price: it.unit_price,
                           line_total: it.line_total,
                           tax_rate: it.tax_rate,
+                          is_additional_charge: Boolean(it.is_additional_charge),
                         })),
                         notes: invoice.notes,
                         paper_width: docFormat === "58mm" ? "58mm" : "80mm",
@@ -460,7 +468,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   <span>ITEM / QTY</span>
                   <span>AMOUNT</span>
                 </div>
-                {items.map((item, idx) => (
+                {productItems.map((item, idx) => (
                   <div
                     key={item.id || idx}
                     className="space-y-0.5 py-1.5 border-b border-solid border-black/10 last:border-0"
@@ -483,11 +491,23 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
               {/* Totals Breakdown */}
               <div className="space-y-1.5 pt-3 border-t border-solid border-black/15 text-xs">
                 <div className="flex justify-between text-neutral-600">
-                  <span>{hasGrossDiscount ? "Total before discount:" : isInclusiveSale ? "Taxable subtotal:" : "Subtotal:"}</span>
+                  <span>{chargeRows.length ? "Items total:" : hasGrossDiscount ? "Total before discount:" : isInclusiveSale ? "Taxable subtotal:" : "Subtotal:"}</span>
                   <span className="font-mono">
-                    {formatCurrency(hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}
+                    {formatCurrency(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}
                   </span>
                 </div>
+                {chargeRows.map(({ item, gross }) => (
+                  <div key={item.id} className="flex justify-between text-neutral-600">
+                    <span>{item.item_name}:</span>
+                    <span className="font-mono">+{formatCurrency(gross)}</span>
+                  </div>
+                ))}
+                {chargeRows.length > 0 && (
+                  <div className="flex justify-between text-neutral-700 font-medium">
+                    <span>Total before discount:</span>
+                    <span className="font-mono">{formatCurrency(totalBeforeDiscount)}</span>
+                  </div>
+                )}
                 {displayedDiscount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-medium">
                     <span>Discount{hasGrossDiscount ? ` (${(invoice.discount_percent || 0).toFixed(2)}%)` : ""}:</span>
@@ -630,7 +650,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/[0.04]">
-                    {items.map((item, idx) => (
+                    {productItems.map((item, idx) => (
                       <tr key={item.id || idx} className="hover:bg-black/[0.01]">
                         <td className="py-3 pr-3 align-top">
                           <div className="font-medium text-[#1D1D1F] leading-snug break-words">
@@ -668,11 +688,23 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
 
                 <div className="w-56 space-y-2 text-xs shrink-0">
                   <div className="flex justify-between text-[#6E6E73]">
-                    <span>{hasGrossDiscount ? "Total before discount" : isInclusiveSale ? "Taxable subtotal" : "Subtotal"}</span>
+                    <span>{chargeRows.length ? "Items total" : hasGrossDiscount ? "Total before discount" : isInclusiveSale ? "Taxable subtotal" : "Subtotal"}</span>
                     <span className="font-mono">
-                      {formatCurrency(hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}
+                      {formatCurrency(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}
                     </span>
                   </div>
+                  {chargeRows.map(({ item, gross }) => (
+                    <div key={item.id} className="flex justify-between text-[#6E6E73]">
+                      <span>{item.item_name}</span>
+                      <span className="font-mono">+{formatCurrency(gross)}</span>
+                    </div>
+                  ))}
+                  {chargeRows.length > 0 && (
+                    <div className="flex justify-between text-[#1D1D1F] font-medium">
+                      <span>Total before discount</span>
+                      <span className="font-mono">{formatCurrency(totalBeforeDiscount)}</span>
+                    </div>
+                  )}
                   {displayedDiscount > 0 && (
                     <div className="flex justify-between text-emerald-600 font-medium">
                       <span>Discount{hasGrossDiscount ? ` (${(invoice.discount_percent || 0).toFixed(2)}%)` : ""}</span>

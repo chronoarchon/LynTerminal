@@ -131,6 +131,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 cess_rate: 0.0,
                 cess_amount: 0.0,
                 line_total: 23600.0,
+                is_additional_charge: false,
             }],
         },
     )
@@ -190,6 +191,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 cess_rate: 0.0,
                 cess_amount: 0.0,
                 line_total: 11200.0,
+                is_additional_charge: false,
             }],
         },
     )
@@ -422,6 +424,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 cess_rate: 0.0,
                 cess_amount: 0.0,
                 line_total: 5900.0,
+                is_additional_charge: false,
             }],
         },
     )
@@ -480,6 +483,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 cess_rate: 0.0,
                 cess_amount: 0.0,
                 line_total: 1180.0,
+                is_additional_charge: false,
             }],
         },
     )

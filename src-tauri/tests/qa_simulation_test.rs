@@ -438,6 +438,7 @@ fn test_stage_3_pos_billing_foreign_key_resilience_and_pdf() {
             discount_percent: 0.0,
             tax_rate: 8.5,
             line_total: (i as f64) * 15.0,
+            is_additional_charge: false,
         });
     }
 
@@ -747,6 +748,7 @@ fn test_sync_local_bills_as_real_pdf() {
                     discount_percent: row.get(7)?,
                     tax_rate: row.get(8)?,
                     line_total: row.get(9)?,
+                    is_additional_charge: false,
                 })
             })
             .unwrap()

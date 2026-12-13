@@ -254,6 +254,8 @@ pub struct InvoiceItem {
     pub discount_percent: f64,
     pub tax_rate: f64,
     pub line_total: f64,
+    #[serde(default)]
+    pub is_additional_charge: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,6 +292,8 @@ pub struct InvoiceItemPayload {
     pub discount_percent: f64,
     pub tax_rate: f64,
     pub line_total: f64,
+    #[serde(default)]
+    pub is_additional_charge: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -889,6 +893,8 @@ pub struct ReceiptPrintLine {
     pub line_total: f64,
     #[serde(default)]
     pub tax_rate: Option<f64>,
+    #[serde(default)]
+    pub is_additional_charge: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

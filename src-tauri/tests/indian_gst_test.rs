@@ -153,6 +153,7 @@ fn test_gst_invoice_creation_intra_and_inter_state_split() {
             cess_rate: 0.0,
             cess_amount: 0.0,
             line_total: 59000.0,
+            is_additional_charge: false,
         }],
     };
 
@@ -391,6 +392,7 @@ fn test_gstr1_and_gstr3b_statutory_reports() {
             cess_rate: 0.0,
             cess_amount: 0.0,
             line_total: 118000.0,
+            is_additional_charge: false,
         }],
     }).unwrap();
 
@@ -446,6 +448,7 @@ fn test_gstr1_and_gstr3b_statutory_reports() {
             cess_rate: 0.0,
             cess_amount: 0.0,
             line_total: 5900.0,
+            is_additional_charge: false,
         }],
     }).unwrap();
 

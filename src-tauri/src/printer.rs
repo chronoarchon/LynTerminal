@@ -205,7 +205,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf.push(b'\n');
 
     // Line items
-    for item in &payload.items {
+    for item in payload.items.iter().filter(|item| !item.is_additional_charge) {
         for name_line in wrap_text(&item.name, cols) {
             buf.extend_from_slice(name_line.as_bytes());
             buf.push(b'\n');
@@ -226,15 +226,33 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
 
     // Totals
     let has_gross_discount = payload.gross_discount_amount >= 0.005;
-    let subtotal_shown = if has_gross_discount {
+    let charge_items: Vec<&ReceiptPrintLine> = payload.items.iter().filter(|item| item.is_additional_charge).collect();
+    let has_charges = !charge_items.is_empty();
+    let tax_inclusive = settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE");
+    let scale = 10_f64.powi(dec as i32);
+    let charge_amounts: Vec<f64> = charge_items.iter().map(|item| {
+        let amount = item.unit_price * item.quantity;
+        let gross = if tax_inclusive { amount } else { amount * (1.0 + item.tax_rate.unwrap_or(0.0) / 100.0) };
+        (gross * scale).round() / scale
+    }).collect();
+    let subtotal_shown = if has_gross_discount || has_charges {
         payload.total_amount + payload.gross_discount_amount - payload.round_off
     } else {
         payload.subtotal
     };
+    let items_total = (subtotal_shown - charge_amounts.iter().sum::<f64>()).max(0.0);
     buf.extend_from_slice(
-        pad_two_col(if has_gross_discount { "Before Discount:" } else { "Subtotal:" }, &format!("{}{:.prec$}", cur, subtotal_shown, prec = dec), cols).as_bytes(),
+        pad_two_col(if has_charges { "Items Total:" } else if has_gross_discount { "Before Discount:" } else { "Subtotal:" }, &format!("{}{:.prec$}", cur, if has_charges { items_total } else { subtotal_shown }, prec = dec), cols).as_bytes(),
     );
     buf.push(b'\n');
+    for (item, amount) in charge_items.iter().zip(charge_amounts.iter()) {
+        buf.extend_from_slice(pad_two_col(&format!("{}:", item.name), &format!("+{}{:.prec$}", cur, amount, prec = dec), cols).as_bytes());
+        buf.push(b'\n');
+    }
+    if has_charges {
+        buf.extend_from_slice(pad_two_col("Before Discount:", &format!("{}{:.prec$}", cur, subtotal_shown, prec = dec), cols).as_bytes());
+        buf.push(b'\n');
+    }
     if payload.discount_amount.abs() >= 0.005 || has_gross_discount {
         let discount_shown = if has_gross_discount { payload.gross_discount_amount } else { payload.discount_amount };
         let discount_label = if has_gross_discount { format!("Discount ({:.2}%):", payload.discount_percent) } else { "Discount:".into() };
@@ -842,6 +860,7 @@ pub fn test_print_receipt(
             quantity: 1.0,
             unit_price: 100.0,
             line_total: 100.0,
+            is_additional_charge: false,
             tax_rate: Some(18.0),
         }],
         gstin: None,

@@ -258,6 +258,7 @@ fn test_gstr1_mixed_rate_fractional_slabs_returns_and_cancelled() {
                     cess_rate: 0.0,
                     cess_amount: 0.0,
                     line_total: 10025.0,
+                    is_additional_charge: false,
                 },
                 CreateGstItemPayload {
                     item_id: Some(item_id.clone()),
@@ -278,6 +279,7 @@ fn test_gstr1_mixed_rate_fractional_slabs_returns_and_cancelled() {
                     cess_rate: 0.0,
                     cess_amount: 0.0,
                     line_total: 1180.0,
+                    is_additional_charge: false,
                 },
             ],
         },
@@ -519,6 +521,7 @@ fn test_multicurrency_switch_reset_and_pdf_winansi() {
             discount_percent: 0.0,
             tax_rate: 18.0,
             line_total: 100.0,
+            is_additional_charge: false,
         }],
     };
     let pdf_bytes = generate_native_invoice_pdf(&detail, &inr_settings, "");

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 178;
+pub const CURRENT_SCHEMA_VERSION: i32 = 179;
 
 // Authoritative Ed25519 Public Key for WinterShogun WSACT2 Activation Certificates (32 bytes, non-secret).
 const LICENSE_CERT_PUBLIC_KEY: [u8; 32] = [
@@ -1059,6 +1059,7 @@ impl DatabaseManager {
                 discount_percent REAL NOT NULL,
                 tax_rate REAL NOT NULL,
                 line_total REAL NOT NULL,
+                is_additional_charge INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(invoice_id) REFERENCES invoices(id) ON DELETE CASCADE,
                 FOREIGN KEY(item_id) REFERENCES items(id) ON DELETE SET NULL
             );
@@ -1446,6 +1447,16 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "settings", "custom_charge_sac", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "invoices", "gross_discount_amount", "REAL NOT NULL DEFAULT 0.0")?;
         Self::add_column_if_missing(conn, "invoices", "discount_percent", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "invoice_items", "is_additional_charge", "INTEGER NOT NULL DEFAULT 0")?;
+        if old_user_version < 179 {
+            // v1.7.13 stored POS charges as uncatalogued Job lines. Preserve their display type.
+            conn.execute(
+                "UPDATE invoice_items SET is_additional_charge = 1
+                 WHERE item_id IS NULL AND lower(trim(unit)) = 'job' AND quantity = 1
+                   AND EXISTS (SELECT 1 FROM invoices i WHERE i.id = invoice_items.invoice_id AND i.invoice_type = 'SALE')",
+                [],
+            )?;
+        }
 
         // Safe backward-compatible mode backfill for existing databases
         conn.execute(

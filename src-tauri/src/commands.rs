@@ -1041,8 +1041,8 @@ pub fn create_invoice_internal(
         tx.execute(
             "INSERT INTO invoice_items (id, invoice_id, item_id, item_name,
                                         quantity, unit, unit_price, discount_percent,
-                                        tax_rate, line_total)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                        tax_rate, line_total, is_additional_charge)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 item_line_id,
                 invoice_id,
@@ -1054,6 +1054,7 @@ pub fn create_invoice_internal(
                 item_payload.discount_percent,
                 item_payload.tax_rate,
                 item_payload.line_total,
+                item_payload.is_additional_charge,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1140,6 +1141,7 @@ pub fn create_invoice_internal(
             discount_percent: item_payload.discount_percent,
             tax_rate: item_payload.tax_rate,
             line_total: item_payload.line_total,
+            is_additional_charge: item_payload.is_additional_charge,
         });
     }
 
@@ -1445,7 +1447,7 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
     let mut stmt = conn
         .prepare(
             "SELECT id, invoice_id, item_id, item_name, quantity, unit,
-                    unit_price, discount_percent, tax_rate, line_total
+                    unit_price, discount_percent, tax_rate, line_total, is_additional_charge
              FROM invoice_items WHERE invoice_id = ?1",
         )
         .map_err(|e| e.to_string())?;
@@ -1463,6 +1465,7 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
                 discount_percent: row.get(7)?,
                 tax_rate: row.get(8)?,
                 line_total: row.get(9)?,
+                is_additional_charge: row.get(10)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -1634,7 +1637,8 @@ pub fn generate_native_invoice_pdf(
     current.push_str(&table_header(y));
     y -= 18.0;
 
-    for (idx, it) in detail.items.iter().enumerate() {
+    let charge_items: Vec<&InvoiceItem> = detail.items.iter().filter(|it| it.is_additional_charge).collect();
+    for (idx, it) in detail.items.iter().filter(|it| !it.is_additional_charge).enumerate() {
         if y < 140.0 {
             pages_content.push(current.clone());
             current.clear();
@@ -1667,7 +1671,7 @@ pub fn generate_native_invoice_pdf(
         y -= 18.0;
     }
 
-    if y < 140.0 {
+    if y < 140.0 + 14.0 * (charge_items.len() as f64 + if charge_items.is_empty() { 0.0 } else { 2.0 }) {
         pages_content.push(current.clone());
         current.clear();
         y = 790.0;
@@ -1684,50 +1688,76 @@ pub fn generate_native_invoice_pdf(
     ));
 
     let has_gross_discount = detail.invoice.gross_discount_amount >= 0.005;
-    let subtotal_shown = if has_gross_discount {
+    let has_charges = !charge_items.is_empty();
+    let subtotal_shown = if has_gross_discount || has_charges {
         detail.invoice.total_amount + detail.invoice.gross_discount_amount
     } else {
         detail.invoice.subtotal
     };
-    let subtotal_str = format!("{:.*}", dec, subtotal_shown);
+    let scale = 10_f64.powi(dec as i32);
+    let charge_amounts: Vec<f64> = charge_items.iter().map(|it| {
+        let amount = it.unit_price * it.quantity;
+        let gross = if settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE") { amount } else { amount * (1.0 + it.tax_rate / 100.0) };
+        (gross * scale).round() / scale
+    }).collect();
+    let items_total = (subtotal_shown - charge_amounts.iter().sum::<f64>()).max(0.0);
     let discount_shown = if has_gross_discount { detail.invoice.gross_discount_amount } else { detail.invoice.discount_amount };
     let discount_str = format!("{:.*}", dec, discount_shown);
     let tax_str = format!("{:.*}", dec, detail.invoice.tax_amount);
     let total_str = format!("{:.*}", dec, detail.invoice.total_amount);
     let paid_str = format!("{:.*}", dec, detail.invoice.paid_amount);
 
+    let mut row_y = y - 14.0;
     current.push_str(&format!(
-        "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {:.1} Td ({}{}) Tj ET\n",
-        y - 14.0, if has_gross_discount { "Before Discount" } else { "Subtotal" },
-        y - 14.0, escape_pdf_str(currency_sym), subtotal_str
+        "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{:.*}) Tj ET\n",
+        if has_charges { "Items Total" } else if has_gross_discount { "Before Discount" } else { "Subtotal" },
+        escape_pdf_str(currency_sym), dec, if has_charges { items_total } else { subtotal_shown }
     ));
+    row_y -= 14.0;
+    for (it, amount) in charge_items.iter().zip(charge_amounts.iter()) {
+        let label: String = it.item_name.chars().take(19).collect();
+        current.push_str(&format!(
+            "BT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td (+{}{:.*}) Tj ET\n",
+            escape_pdf_str(&label), escape_pdf_str(currency_sym), dec, amount
+        ));
+        row_y -= 14.0;
+    }
+    if has_charges {
+        current.push_str(&format!(
+            "BT /F1 9 Tf 360 {row_y:.1} Td (Before Discount:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{:.*}) Tj ET\n",
+            escape_pdf_str(currency_sym), dec, subtotal_shown
+        ));
+        row_y -= 14.0;
+    }
     if discount_shown >= 0.005 {
         let discount_label = if has_gross_discount { format!("Discount ({:.2}%):", detail.invoice.discount_percent) } else { "Discount:".into() };
         current.push_str(&format!(
-            "BT /F1 9 Tf 360 {:.1} Td ({}) Tj ET\nBT /F1 9 Tf 480 {:.1} Td (-{}{}) Tj ET\n",
-            y - 28.0, discount_label, y - 28.0, escape_pdf_str(currency_sym), discount_str
+            "BT /F1 9 Tf 360 {row_y:.1} Td ({}) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td (-{}{}) Tj ET\n",
+            discount_label, escape_pdf_str(currency_sym), discount_str
         ));
+        row_y -= 14.0;
     }
     current.push_str(&format!(
-        "BT /F1 9 Tf 360 {:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {:.1} Td ({}{}) Tj ET\n",
-        y - 42.0, if has_gross_discount { format!("{} included", escape_pdf_str(&settings.tax_name)) } else { escape_pdf_str(&settings.tax_name) },
-        y - 42.0, escape_pdf_str(currency_sym), tax_str
+        "BT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{}) Tj ET\n",
+        if has_gross_discount || has_charges { format!("{} included", escape_pdf_str(&settings.tax_name)) } else { escape_pdf_str(&settings.tax_name) },
+        escape_pdf_str(currency_sym), tax_str
     ));
+    row_y -= 14.0;
     current.push_str(&format!(
         "0.88 0.88 0.89 RG 0.5 w\n360 {:.1} m 555 {:.1} l S\n",
-        y - 48.0, y - 48.0
+        row_y + 8.0, row_y + 8.0
     ));
     current.push_str(&format!(
         "0 0 0 rg\nBT /F2 12 Tf 360 {:.1} Td (Grand Total:) Tj ET\n0 0.44 0.89 rg\nBT /F2 14 Tf 475 {:.1} Td ({}{}) Tj ET\n",
-        y - 62.0, y - 62.0, escape_pdf_str(currency_sym), total_str
+        row_y - 6.0, row_y - 6.0, escape_pdf_str(currency_sym), total_str
     ));
     current.push_str(&format!(
         "0.4 0.4 0.4 rg\nBT /F1 9 Tf 360 {:.1} Td (Amount Paid:) Tj ET\nBT /F1 9 Tf 480 {:.1} Td ({}{}) Tj ET\n",
-        y - 76.0, y - 76.0, escape_pdf_str(currency_sym), paid_str
+        row_y - 20.0, row_y - 20.0, escape_pdf_str(currency_sym), paid_str
     ));
     current.push_str(&format!(
         "0.8 0.8 0.8 RG 0.75 w\n440 {:.1} m 555 {:.1} l S\n0.4 0.4 0.4 rg\nBT /F2 8 Tf 445 {:.1} Td (AUTHORIZED SIGNATORY) Tj ET\n",
-        y - 95.0, y - 95.0, y - 105.0
+        row_y - 39.0, row_y - 39.0, row_y - 49.0
     ));
 
     pages_content.push(current);
@@ -1996,7 +2026,7 @@ pub fn export_invoice_pdf(
     let mut stmt = conn
         .prepare(
             "SELECT id, invoice_id, item_id, item_name, quantity, unit,
-                    unit_price, discount_percent, tax_rate, line_total
+                    unit_price, discount_percent, tax_rate, line_total, is_additional_charge
              FROM invoice_items WHERE invoice_id = ?1",
         )
         .map_err(|e| e.to_string())?;
@@ -2014,6 +2044,7 @@ pub fn export_invoice_pdf(
                 discount_percent: row.get(7)?,
                 tax_rate: row.get(8)?,
                 line_total: row.get(9)?,
+                is_additional_charge: row.get(10)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -4891,8 +4922,8 @@ fn issue_sales_credit_note(
         params![id, number, date, reason, timestamp, source_id],
     ).map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total)
-         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total
+        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge)
+         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge
          FROM invoice_items WHERE invoice_id = ?2 ORDER BY rowid",
         params![id, source_id],
     ).map_err(|e| e.to_string())?;

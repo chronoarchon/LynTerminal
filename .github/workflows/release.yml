@@ -10,6 +10,7 @@ on:
       - '!v1.7.11' # Windows-only invoice display release; preserve Linux v1.7.6 artifacts.
       - '!v1.7.12' # Local Windows-only discount, GST and loan fixes; preserve Linux v1.7.6 artifacts.
       - '!v1.7.13' # Windows-only billing controls; preserve Linux v1.7.6 artifacts.
+      - '!v1.7.14' # Windows-only invoice layout; preserve Linux v1.7.6 artifacts.
   workflow_dispatch:
 
 permissions:
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    if: github.ref != 'refs/tags/v1.7.8' && github.ref != 'refs/tags/v1.7.9' && github.ref != 'refs/tags/v1.7.10' && github.ref != 'refs/tags/v1.7.11' && github.ref != 'refs/tags/v1.7.12' && github.ref != 'refs/tags/v1.7.13'
+    if: github.ref != 'refs/tags/v1.7.8' && github.ref != 'refs/tags/v1.7.9' && github.ref != 'refs/tags/v1.7.10' && github.ref != 'refs/tags/v1.7.11' && github.ref != 'refs/tags/v1.7.12' && github.ref != 'refs/tags/v1.7.13' && github.ref != 'refs/tags/v1.7.14'
     name: Build & Test (${{ matrix.platform }})
     permissions:
       contents: write

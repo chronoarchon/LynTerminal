@@ -113,6 +113,7 @@ export interface CreateGstItemPayload {
   cess_rate: number;
   cess_amount: number;
   line_total: number;
+  is_additional_charge?: boolean;
 }
 
 export interface CreateGstInvoicePayload {

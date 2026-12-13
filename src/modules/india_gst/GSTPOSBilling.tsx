@@ -559,6 +559,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         cess_rate: l.cess_rate || 0,
         cess_amount: l.cessAmount || 0,
         line_total: l.lineTotal,
+        is_additional_charge: Boolean(l.is_service && !l.item_id),
       }));
 
       const payload: CreateGstInvoicePayload = {
