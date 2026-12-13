@@ -9,20 +9,20 @@
   Pop $0
   Sleep 400
 
-  ; Snapshot live SQLite database (+ WAL/SHM) into %APPDATA%\lynterminal\backups\ before upgrade overwrites binaries
-  ${If} ${FileExists} "$APPDATA\lynterminal\lynterminal.db"
-    CreateDirectory "$APPDATA\lynterminal\backups"
-    ClearErrors
-    nsExec::Exec "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command $\"$$dir = Join-Path $$env:APPDATA 'lynterminal'; $$db = Join-Path $$dir 'lynterminal.db'; $$bkDir = Join-Path $$dir 'backups'; New-Item -ItemType Directory -Force -Path $$bkDir | Out-Null; $$ts = Get-Date -Format 'yyyyMMdd_HHmmss'; $$dst = Join-Path $$bkDir ('lynterminal_preinstall_' + $$ts + '.db'); if (Test-Path -LiteralPath $$db) { Copy-Item -LiteralPath $$db -Destination $$dst -Force }; if (Test-Path -LiteralPath ($$db + '-wal')) { Copy-Item -LiteralPath ($$db + '-wal') -Destination ($$dst + '-wal') -Force }; if (Test-Path -LiteralPath ($$db + '-shm')) { Copy-Item -LiteralPath ($$db + '-shm') -Destination ($$dst + '-shm') -Force }$\""
-    Pop $0
-    ${If} $0 != "0"
-      CopyFiles /SILENT "$APPDATA\lynterminal\lynterminal.db" "$APPDATA\lynterminal\backups\lynterminal_preinstall_latest.db"
-      ${If} ${FileExists} "$APPDATA\lynterminal\lynterminal.db-wal"
-        CopyFiles /SILENT "$APPDATA\lynterminal\lynterminal.db-wal" "$APPDATA\lynterminal\backups\lynterminal_preinstall_latest.db-wal"
-      ${EndIf}
-      ${If} ${FileExists} "$APPDATA\lynterminal\lynterminal.db-shm"
-        CopyFiles /SILENT "$APPDATA\lynterminal\lynterminal.db-shm" "$APPDATA\lynterminal\backups\lynterminal_preinstall_latest.db-shm"
-      ${EndIf}
+  ; Snapshot the current standard data directory, or the old custom directory
+  ; when upgrading from <= 1.7.18, before the app data migration runs.
+  StrCpy $R0 "$APPDATA\com.lynterminal.app"
+  ${IfNot} ${FileExists} "$R0\lynterminal.db"
+    StrCpy $R0 "$APPDATA\lynterminal"
+  ${EndIf}
+  ${If} ${FileExists} "$R0\lynterminal.db"
+    CreateDirectory "$R0\backups"
+    CopyFiles /SILENT "$R0\lynterminal.db" "$R0\backups\lynterminal_preinstall_latest.db"
+    ${If} ${FileExists} "$R0\lynterminal.db-wal"
+      CopyFiles /SILENT "$R0\lynterminal.db-wal" "$R0\backups\lynterminal_preinstall_latest.db-wal"
+    ${EndIf}
+    ${If} ${FileExists} "$R0\lynterminal.db-shm"
+      CopyFiles /SILENT "$R0\lynterminal.db-shm" "$R0\backups\lynterminal_preinstall_latest.db-shm"
     ${EndIf}
   ${EndIf}
 !macroend
@@ -33,9 +33,9 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  ; Tauri's built-in "Delete the application data" checkbox only removes folders
-  ; named after the bundle identifier. LynTerminal's SQLite database and backups
-  ; live in %APPDATA%\lynterminal, so include them in the same explicit purge.
+  ; Remove legacy locations when the built-in purge checkbox is selected.
+  ; Current database/backups now live in %APPDATA%\com.lynterminal.app, which
+  ; the built-in Tauri checkbox removes directly.
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     SetShellVarContext current

@@ -3,7 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 describe("Windows installer data purge", () => {
-  test("the NSIS purge checkbox also removes the real SQLite and legacy migration folders", () => {
+  test("the app stores persistent state under Tauri's bundle-id purge root", () => {
+    const db = readFileSync(join(import.meta.dir, "../src-tauri/src/db.rs"), "utf8");
+    expect(db).toContain('appdata.join("com.lynterminal.app")');
+    expect(db).toMatch(/\.join\("com\.lynterminal\.app"\)\s*\.join\("lynterminal\.db"\)/);
+    expect(db).toContain('let previous_lynterminal_dir = app_data.join("lynterminal")');
+  });
+
+  test("the NSIS purge checkbox cleans legacy Windows data after migration", () => {
     const hooks = readFileSync(join(import.meta.dir, "../src-tauri/nsis/hooks.nsh"), "utf8");
     expect(hooks).toContain("$DeleteAppDataCheckboxState = 1");
     expect(hooks).toContain('$APPDATA\\lynterminal');

@@ -10,6 +10,26 @@ use crate::models::LicenseStatus;
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
 pub const CURRENT_SCHEMA_VERSION: i32 = 180;
 
+fn move_missing_data(source: &Path, destination: &Path) -> std::io::Result<()> {
+    if !source.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = destination.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            move_missing_data(&from, &to)?;
+            let _ = fs::remove_dir(&from);
+        } else if !to.exists() {
+            fs::rename(&from, &to)?;
+        }
+    }
+    let _ = fs::remove_dir(source);
+    Ok(())
+}
+
 // Authoritative Ed25519 Public Key for WinterShogun WSACT2 Activation Certificates (32 bytes, non-secret).
 const LICENSE_CERT_PUBLIC_KEY: [u8; 32] = [
     0x18, 0x15, 0x71, 0xcd, 0x0e, 0x9f, 0x2f, 0x4f,
@@ -452,7 +472,9 @@ impl DatabaseManager {
                         .map(|p| PathBuf::from(p).join("AppData").join("Roaming"))
                 })
                 .unwrap_or_else(|| std::env::temp_dir().join("lynterminal_appdata"));
-            let root = appdata.join("lynterminal");
+            // Keep persistent state under the Tauri bundle ID so its native
+            // Windows uninstall purge option removes the whole data set.
+            let root = appdata.join("com.lynterminal.app");
             (root.join("backups"), root.join("vault"))
         }
         #[cfg(target_os = "macos")]
@@ -539,7 +561,7 @@ impl DatabaseManager {
             }
         }
         if let Some(app_data) = Self::nonempty_env_path("APPDATA") {
-            app_data.join("lynterminal").join("lynterminal.db")
+            app_data.join("com.lynterminal.app").join("lynterminal.db")
         } else if let Some(xdg) = Self::nonempty_env_path("XDG_DATA_HOME") {
             xdg.join("com.lynterminal.app").join("lynterminal.db")
         } else if let Some(home) = Self::nonempty_env_path("HOME") {
@@ -835,11 +857,80 @@ impl DatabaseManager {
         }
 
         let (target_db, old_db) = if let Some(app_data) = Self::nonempty_env_path("APPDATA") {
-            // Windows AppData
-            (
-                app_data.join("lynterminal").join("lynterminal.db"),
-                app_data.join("lyndesk").join("lyndesk.db"),
-            )
+            // Windows: use Tauri's bundle-ID folder so the NSIS purge option
+            // removes the database, backups, and vault together.
+            let app_dir = app_data.join("com.lynterminal.app");
+            let target = app_dir.join("lynterminal.db");
+            let previous_lynterminal_dir = app_data.join("lynterminal");
+            let legacy_lyndesk_dir = app_data.join("lyndesk");
+
+            // Migrate the old custom folder on the first launch after upgrade.
+            // Keeping DB, WAL/SHM, backups, and vault together preserves the
+            // user's latest transactions and settings.
+            if !target.exists() && previous_lynterminal_dir.exists() {
+                if let Some(parent) = target.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let migration = if !app_dir.exists() {
+                    fs::rename(&previous_lynterminal_dir, &app_dir)
+                } else {
+                    move_missing_data(&previous_lynterminal_dir, &app_dir)
+                };
+                if let Err(error) = migration {
+                    eprintln!(
+                        "[LynTerminal Migration] Could not move {:?} to {:?}: {}",
+                        previous_lynterminal_dir, app_dir, error
+                    );
+                }
+            }
+
+            let previous_lynterminal_db = previous_lynterminal_dir.join("lynterminal.db");
+            if !target.exists() && previous_lynterminal_db.exists() {
+                // Do not silently start an empty database if migration failed.
+                eprintln!(
+                    "[LynTerminal Migration] Keeping the existing database at {:?} because it could not be moved.",
+                    previous_lynterminal_db
+                );
+                return previous_lynterminal_db;
+            }
+
+            let old_db = legacy_lyndesk_dir.join("lyndesk.db");
+            if !target.exists() && old_db.exists() {
+                if let Some(parent) = target.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let migration = if !app_dir.exists() {
+                    fs::rename(&legacy_lyndesk_dir, &app_dir)
+                } else {
+                    move_missing_data(&legacy_lyndesk_dir, &app_dir)
+                };
+                match migration {
+                    Ok(()) => {
+                        let old_name = app_dir.join("lyndesk.db");
+                        if let Err(error) = fs::rename(&old_name, &target) {
+                            eprintln!(
+                                "[LynTerminal Migration] Could not rename legacy database {:?}: {}",
+                                old_name, error
+                            );
+                            return old_name;
+                        }
+                        for suffix in ["-wal", "-shm"] {
+                            let old_sidecar = app_dir.join(format!("lyndesk.db{}", suffix));
+                            let new_sidecar = app_dir.join(format!("lynterminal.db{}", suffix));
+                            let _ = fs::rename(old_sidecar, new_sidecar);
+                        }
+                        eprintln!(
+                            "[LynTerminal Migration] Moved legacy Lyndesk data into the Tauri purgeable folder: {:?}",
+                            app_dir
+                        );
+                    }
+                    Err(error) => eprintln!(
+                        "[LynTerminal Migration] Could not move legacy Lyndesk data into {:?}: {}",
+                        app_dir, error
+                    ),
+                }
+            }
+            (target, old_db)
         } else if let Some(xdg) = Self::nonempty_env_path("XDG_DATA_HOME") {
             // Linux XDG standard
             (
@@ -2242,6 +2333,35 @@ pub fn handle_fatal_startup_db_error(err: &rusqlite::Error) {
 #[cfg(test)]
 mod db_unit_tests {
     use super::*;
+
+    #[test]
+    fn windows_data_migration_preserves_database_sidecars_backups_and_vault() {
+        let base = std::env::temp_dir().join(format!(
+            "lynterminal_data_migration_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let source = base.join("Roaming").join("lynterminal");
+        let destination = base.join("Roaming").join("com.lynterminal.app");
+        fs::create_dir_all(source.join("backups")).unwrap();
+        fs::create_dir_all(source.join("vault")).unwrap();
+        fs::create_dir_all(destination.join("backups")).unwrap();
+        fs::write(source.join("lynterminal.db"), b"database").unwrap();
+        fs::write(source.join("lynterminal.db-wal"), b"wal").unwrap();
+        fs::write(source.join("backups").join("snapshot.db"), b"backup").unwrap();
+        fs::write(source.join("vault").join("license.dat"), b"vault").unwrap();
+        fs::write(destination.join("backups").join("existing.db"), b"keep").unwrap();
+
+        move_missing_data(&source, &destination).unwrap();
+
+        assert!(!source.exists());
+        assert_eq!(fs::read(destination.join("lynterminal.db")).unwrap(), b"database");
+        assert_eq!(fs::read(destination.join("lynterminal.db-wal")).unwrap(), b"wal");
+        assert_eq!(fs::read(destination.join("backups").join("snapshot.db")).unwrap(), b"backup");
+        assert_eq!(fs::read(destination.join("backups").join("existing.db")).unwrap(), b"keep");
+        assert_eq!(fs::read(destination.join("vault").join("license.dat")).unwrap(), b"vault");
+
+        let _ = fs::remove_dir_all(base);
+    }
 
     #[test]
     fn test_release_test_keygen_roundtrip_and_verification() {
