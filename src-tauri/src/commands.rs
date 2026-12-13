@@ -1712,12 +1712,14 @@ pub fn generate_native_invoice_pdf(
     let paid_str = format!("{:.*}", dec, detail.invoice.paid_amount);
 
     let mut row_y = y - 14.0;
-    current.push_str(&format!(
-        "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{:.*}) Tj ET\n",
-        if has_charges { "Items Total" } else if has_gross_discount { "Before Discount" } else { "Subtotal" },
-        escape_pdf_str(currency_sym), dec, if has_charges { items_total } else { subtotal_shown }
-    ));
-    row_y -= 14.0;
+    if settings.show_tax_on_invoice {
+        current.push_str(&format!(
+            "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{:.*}) Tj ET\n",
+            if has_charges { "Items Total" } else if has_gross_discount { "Before Discount" } else { "Subtotal" },
+            escape_pdf_str(currency_sym), dec, if has_charges { items_total } else { subtotal_shown }
+        ));
+        row_y -= 14.0;
+    }
     for (it, amount) in charge_items.iter().zip(charge_amounts.iter()) {
         let label: String = it.item_name.chars().take(19).collect();
         current.push_str(&format!(
@@ -1741,12 +1743,11 @@ pub fn generate_native_invoice_pdf(
         ));
         row_y -= 14.0;
     }
-    current.push_str(&format!(
+    if settings.show_tax_on_invoice { current.push_str(&format!(
         "BT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{}) Tj ET\n",
         if has_gross_discount || has_charges { format!("{} included", escape_pdf_str(&settings.tax_name)) } else { escape_pdf_str(&settings.tax_name) },
         escape_pdf_str(currency_sym), tax_str
-    ));
-    row_y -= 14.0;
+    )); row_y -= 14.0; }
     current.push_str(&format!(
         "0.88 0.88 0.89 RG 0.5 w\n360 {:.1} m 555 {:.1} l S\n",
         row_y + 8.0, row_y + 8.0

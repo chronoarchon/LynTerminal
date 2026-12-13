@@ -29,16 +29,16 @@ echo [*] Target Platform: Windows 64-bit (x86_64)
 echo [*] Fetching latest release binary from GitHub Releases...
 
 :: 2. Download Installer using PowerShell with TLS 1.2+
-set "ASSET_NAME=lynterminal_1.7.15_x64-setup.exe"
-set "INSTALLER_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.15/%ASSET_NAME%"
-set "CHECKSUMS_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.15/SHA256SUMS.txt"
-set "DEST_FILE=%TEMP%\lynterminal_1.7.15_setup.exe"
+set "ASSET_NAME=lynterminal_1.7.16_x64-setup.exe"
+set "INSTALLER_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.16/%ASSET_NAME%"
+set "CHECKSUMS_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.16/SHA256SUMS.txt"
+set "DEST_FILE=%TEMP%\lynterminal_1.7.16_setup.exe"
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13; " ^
     "$wc = New-Object System.Net.WebClient; " ^
     "$wc.Headers.Add('User-Agent', 'LynTerminal-Installer'); " ^
-    "Write-Host '[*] Downloading LynTerminal v1.7.15...'; " ^
+    "Write-Host '[*] Downloading LynTerminal v1.7.16...'; " ^
     "$dest = $env:DEST_FILE; " ^
     "$wc.DownloadFile($env:INSTALLER_URL, $dest); " ^
     "if (-not (Test-Path $dest) -or (Get-Item $dest).Length -lt 1048576) { exit 1 } " ^
