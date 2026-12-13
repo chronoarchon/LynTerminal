@@ -262,7 +262,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         buf.push(b'\n');
     }
     if payload.tax_amount.abs() >= 0.005 {
-        let tax_lbl = if has_gross_discount { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
+        let tax_lbl = if has_gross_discount || has_charges { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
         buf.extend_from_slice(
             pad_two_col(&tax_lbl, &format!("{}{:.prec$}", cur, payload.tax_amount, prec = dec), cols).as_bytes(),
         );

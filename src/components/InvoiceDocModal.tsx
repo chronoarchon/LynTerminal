@@ -517,9 +517,9 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   </div>
                 )}
                 <div className="flex justify-between text-neutral-600">
-                  <span>{hasGrossDiscount ? `${settings.tax_name || "GST"} in final total:` : isInclusiveSale ? `${settings.tax_name || "GST"} included:` : `${settings.tax_name || "Sales Tax"}:`}</span>
+                  <span>{hasGrossDiscount || chargeRows.length ? `${settings.tax_name || "GST"} in final total:` : isInclusiveSale ? `${settings.tax_name || "GST"} included:` : `${settings.tax_name || "Sales Tax"}:`}</span>
                   <span className="font-mono">
-                    {hasGrossDiscount ? "" : "+"}{formatCurrency(invoice.tax_amount)}
+                    {hasGrossDiscount || chargeRows.length ? "" : "+"}{formatCurrency(invoice.tax_amount)}
                   </span>
                 </div>
                 <div className="flex justify-between font-bold text-sm text-black pt-1 border-t border-solid border-black/20">
@@ -714,9 +714,9 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                     </div>
                   )}
                   <div className="flex justify-between text-[#6E6E73]">
-                    <span>{hasGrossDiscount ? `${settings.tax_name || "GST"} in final total` : isInclusiveSale ? `${settings.tax_name || "GST"} included` : settings.tax_name || "Tax"}</span>
+                    <span>{hasGrossDiscount || chargeRows.length ? `${settings.tax_name || "GST"} in final total` : isInclusiveSale ? `${settings.tax_name || "GST"} included` : settings.tax_name || "Tax"}</span>
                     <span className="font-mono">
-                      {hasGrossDiscount ? "" : "+"}{formatCurrency(invoice.tax_amount)}
+                      {hasGrossDiscount || chargeRows.length ? "" : "+"}{formatCurrency(invoice.tax_amount)}
                     </span>
                   </div>
                   <div className="flex justify-between items-baseline pt-2 border-t border-black/[0.08] text-sm font-bold text-[#1D1D1F]">
