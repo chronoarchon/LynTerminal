@@ -55,6 +55,16 @@ describe("Indian GST Frontend Math & Portal JSON", () => {
     expect(inter.lineTotal).toBe(50);
   });
 
+    test("₹120 inclusive GST bill less ₹20 has exact ₹100 taxable-plus-tax total", () => {
+      for (const placeOfSupplyStateCode of ["29", "27"]) {
+        const line = calculateGstPosLine({ grossAmount: 120, itemDiscount: 0, billDiscountFactor: 100 / 120, taxRate: 18, cessRate: 0, taxInclusive: true, supplierStateCode: "29", placeOfSupplyStateCode });
+        expect(line.taxableAmount).toBe(84.75);
+        expect(line.totalTax).toBe(15.25);
+        expect(line.cgstAmount + line.sgstAmount + line.igstAmount).toBe(15.25);
+        expect(line.lineTotal).toBe(100);
+      }
+    });
+
   test("generateGstr1PortalJson preserves fractional tax rates and 0% slabs", () => {
     const report: Gstr1ReportData = {
       gstin: "27AABCU9603R1ZN",

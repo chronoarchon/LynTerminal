@@ -339,6 +339,24 @@ export function calculateGstPosLine(input: {
     ? Math.round((netLine / (1 + combinedRate / 100)) * 100) / 100
     : Math.round(netLine * 100) / 100;
   const { taxableAmount: _breakdownTaxableAmount, ...tax } = calculateGstBreakdown(taxableAmount, input.taxRate, input.supplierStateCode, input.placeOfSupplyStateCode);
+  if (input.taxInclusive && combinedRate > 0) {
+    const roundedGross = Math.round(netLine * 100) / 100;
+    const inclusiveTax = Math.max(0, Math.round((roundedGross - taxableAmount) * 100) / 100);
+    const gstTax = Math.round(inclusiveTax * input.taxRate / combinedRate * 100) / 100;
+    const cessAmount = Math.round((inclusiveTax - gstTax) * 100) / 100;
+    const cgstAmount = tax.isInterstate ? 0 : Math.round(gstTax / 2 * 100) / 100;
+    const sgstAmount = tax.isInterstate ? 0 : Math.round((gstTax - cgstAmount) * 100) / 100;
+    return {
+      taxableAmount,
+      cessAmount,
+      ...tax,
+      cgstAmount,
+      sgstAmount,
+      igstAmount: tax.isInterstate ? gstTax : 0,
+      totalTax: gstTax,
+      lineTotal: roundedGross,
+    };
+  }
   const cessAmount = Math.round((taxableAmount * (input.cessRate / 100)) * 100) / 100;
   const lineTotal = Math.round((taxableAmount + tax.totalTax + cessAmount) * 100) / 100;
   return { taxableAmount, cessAmount, ...tax, lineTotal };
