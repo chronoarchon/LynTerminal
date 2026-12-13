@@ -11,10 +11,6 @@ on:
       - '!v1.7.12' # Local Windows-only discount, GST and loan fixes; preserve Linux v1.7.6 artifacts.
       - '!v1.7.13' # Windows-only billing controls; preserve Linux v1.7.6 artifacts.
       - '!v1.7.14' # Windows-only invoice layout; preserve Linux v1.7.6 artifacts.
-      - '!v1.7.17' # Windows-only setup and billing release; preserve Linux v1.7.6 artifacts.
-      - '!v1.7.18' # Windows-only uninstaller purge release; preserve Linux v1.7.6 artifacts.
-      - '!v1.7.19' # Windows-only data migration and purge fix; preserve Linux v1.7.6 artifacts.
-      - '!v1.7.20' # Windows-only receipt wording update; preserve Linux v1.7.6 artifacts.
   workflow_dispatch:
 
 permissions:
