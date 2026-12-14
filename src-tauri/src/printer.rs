@@ -160,7 +160,19 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         buf.extend_from_slice(ph.as_bytes());
         buf.push(b'\n');
     }
-    if settings.tax_preset != "NO_TAX" {
+    let eff_preset = payload
+        .tax_preset
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.tax_preset);
+    let eff_mode = payload
+        .tax_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&settings.tax_mode);
+    if eff_preset != "NO_TAX" || payload.tax_amount > 0.001 {
     if let Some(ref g) = payload.gstin {
         if !g.trim().is_empty() {
             let gst_line = format!("GSTIN: {}", sanitize_escpos_text(g));
@@ -181,7 +193,9 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
 
     let doc_label = if payload.invoice_type.eq_ignore_ascii_case("PURCHASE") {
         "PURCHASE BILL"
-    } else if settings.tax_preset == "NO_TAX" || payload.tax_amount <= 0.0 {
+    } else if payload.tax_amount <= 0.001 && eff_preset == "NO_TAX" {
+        "BILL OF SUPPLY / POS RECEIPT"
+    } else if payload.tax_amount <= 0.001 {
         "BILL OF SUPPLY / POS RECEIPT"
     } else {
         "TAX / POS RECEIPT"
@@ -232,7 +246,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     let has_gross_discount = payload.gross_discount_amount >= 0.005;
     let charge_items: Vec<&ReceiptPrintLine> = payload.items.iter().filter(|item| item.is_additional_charge).collect();
     let has_charges = !charge_items.is_empty();
-    let tax_inclusive = settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE");
+    let tax_inclusive = eff_mode.eq_ignore_ascii_case("INCLUSIVE");
     let scale = 10_f64.powi(dec as i32);
     let charge_amounts: Vec<f64> = charge_items.iter().map(|item| {
         let amount = item.unit_price * item.quantity;
@@ -265,7 +279,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         );
         buf.push(b'\n');
     }
-    if (settings.show_tax_on_invoice || payload.force_show_tax || payload.invoice_type.eq_ignore_ascii_case("PURCHASE")) && payload.tax_amount.abs() >= 0.005 {
+    if (settings.show_tax_on_invoice || payload.force_show_tax || payload.invoice_type.eq_ignore_ascii_case("PURCHASE")) && payload.tax_amount.abs() > 0.001 {
         let tax_lbl = if has_gross_discount || has_charges { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
         buf.extend_from_slice(
             pad_two_col(&tax_lbl, &format!("{}{:.prec$}", cur, payload.tax_amount, prec = dec), cols).as_bytes(),
@@ -323,9 +337,9 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
             buf.push(b'\n');
         }
     }
-    if payload.invoice_type.eq_ignore_ascii_case("SALE") && settings.tax_preset == "NO_TAX" {
-        buf.extend_from_slice(b"Taxes are included in item prices.\n");
-    } else if payload.invoice_type.eq_ignore_ascii_case("SALE") && !settings.show_tax_on_invoice && settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE") && settings.default_tax_rate > 0.0 {
+    if payload.invoice_type.eq_ignore_ascii_case("SALE") && payload.tax_amount <= 0.001 && eff_preset == "NO_TAX" {
+        buf.extend_from_slice(b"No tax charged (Unregistered / Tax-Exempt bill).\n");
+    } else if payload.invoice_type.eq_ignore_ascii_case("SALE") && !settings.show_tax_on_invoice && eff_mode.eq_ignore_ascii_case("INCLUSIVE") && payload.tax_amount > 0.001 {
         buf.extend_from_slice(b"Applicable taxes included in item prices.\n");
     }
     buf.extend_from_slice(b"Thank you! Powered by LynTerminal\n\n\n");
@@ -813,6 +827,7 @@ pub fn print_raw_escpos(
     let settings = {
         let app = state.lock().map_err(|e| e.to_string())?;
         let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+        crate::commands::ensure_app_unlocked(&conn)?;
         get_settings_internal(&conn)?
     };
     let bytes = format_escpos_receipt(&settings, &payload);
@@ -831,6 +846,7 @@ pub fn test_print_receipt(
     let mut settings = {
         let app = state.lock().map_err(|e| e.to_string())?;
         let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+        crate::commands::ensure_app_unlocked(&conn)?;
         get_settings_internal(&conn)?
     };
 
@@ -877,6 +893,8 @@ pub fn test_print_receipt(
         paper_width: Some(settings.paper_width.clone()),
         open_drawer: Some(settings.open_cash_drawer),
         force_show_tax: false,
+        tax_mode: None,
+        tax_preset: None,
     };
 
     let bytes = format_escpos_receipt(&settings, &sample);
@@ -892,6 +910,7 @@ pub fn open_cash_drawer(
     let settings = {
         let app = state.lock().map_err(|e| e.to_string())?;
         let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+        crate::commands::ensure_app_unlocked(&conn)?;
         get_settings_internal(&conn)?
     };
     let p_type = printer_type.unwrap_or(settings.printer_type);

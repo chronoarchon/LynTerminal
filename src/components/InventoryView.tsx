@@ -11,10 +11,12 @@ import {
   ArrowLeftRight,
   Printer,
   Boxes,
+  Download,
 } from "lucide-react";
 import type { Item, Settings, StockMovement, PurchaseOrder } from "../types";
 import { api } from "../services/api";
 import { printSection } from "../utils/printSection";
+import { downloadCsv } from "../utils/csvExport";
 import { useAppleDialog } from "./common/AppleDialog";
 import { AppleSelect } from "./common/AppleSelect";
 import { ResultsPagination, useResultsPage } from "./common/ResultsPagination";
@@ -327,6 +329,34 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              downloadCsv(
+                `inventory-${new Date().toISOString().slice(0, 10)}`,
+                ["Name", "SKU", "Barcode", "Category", "Godown", "Unit", "Purchase Price", "Sale Price", "Tax Rate %", "Stock Qty", "Min Alert"],
+                filteredItems.map((it) => [
+                  it.name,
+                  it.sku,
+                  it.barcode || "",
+                  it.category,
+                  it.godown,
+                  it.unit,
+                  it.purchase_price,
+                  it.sale_price,
+                  it.tax_rate ?? settings.default_tax_rate ?? 0,
+                  it.stock_quantity,
+                  it.min_stock_alert,
+                ])
+              );
+              toast({ message: `Exported ${filteredItems.length} inventory items`, type: "success" });
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+
           <button
             onClick={handleAutoGeneratePO}
             disabled={isGeneratingPO}

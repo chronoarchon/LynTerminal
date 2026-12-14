@@ -589,6 +589,8 @@ fn test_v170_escpos_58mm_80mm_and_settings_defaults() {
         paper_width: Some("58mm".into()),
         open_drawer: Some(true),
         force_show_tax: false,
+        tax_mode: None,
+        tax_preset: None,
     };
 
     let bytes_58 = format_escpos_receipt(&settings, &payload);
@@ -606,7 +608,7 @@ fn test_v170_escpos_58mm_80mm_and_settings_defaults() {
     simple_payload.gstin = None;
     let simple = String::from_utf8_lossy(&format_escpos_receipt(&settings, &simple_payload)).into_owned();
     assert!(simple.contains("BILL OF SUPPLY"));
-    assert!(simple.contains("Taxes are included in item prices."));
+    assert!(simple.contains("No tax charged (Unregistered / Tax-Exempt bill)."));
     assert!(!simple.contains("GST:"));
 
     settings.tax_preset = "INDIA_GST".into();

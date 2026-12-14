@@ -5,6 +5,8 @@ import {
   X,
   Plus,
   ArrowRight,
+  Download,
+  Copy,
 } from "lucide-react";
 import { CurrencyIcon } from "./common/CurrencyIcon";
 import type {
@@ -29,6 +31,8 @@ import { GSTTaxInvoiceModal } from "../modules/india_gst/GSTTaxInvoiceModal";
 import { useAppleDialog } from "./common/AppleDialog";
 import { ResultsPagination, useResultsPage } from "./common/ResultsPagination";
 import { useDesktopTable } from "../hooks/useDesktopTable";
+import { downloadCsv } from "../utils/csvExport";
+import { formatInvoiceShareText, copyShareText } from "../utils/shareSummary";
 
 interface InvoicesViewProps {
   invoices: Invoice[];
@@ -47,7 +51,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   onRefresh,
   showGst = false,
 }) => {
-  const { currencyCode, formatCurrency } = useCurrency();
+  const { currencyCode, currencySymbol, formatCurrency } = useCurrency();
+  const currency = currencySymbol || settings.currency_symbol || "₹";
   const dec = getDefaultCurrencyDecimals(currencyCode);
   const { alert: appleAlert, confirm: appleConfirm, toast } = useAppleDialog();
   const [convertPaymentMethod, setConvertPaymentMethod] = useState<"CASH" | "CARD" | "BANK" | "CREDIT">("CASH");
@@ -421,6 +426,65 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
         {/* Action Button depending on tab */}
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const dateTag = formatLocalDate();
+              if (activeTab === "estimates") {
+                downloadCsv(
+                  `quotations-${dateTag}`,
+                  ["Quotation #", "Party Name", "Date", "Expiry Date", "Total", "Status", "Notes"],
+                  filteredEstimates.map((e) => [
+                    e.estimate_number,
+                    e.party_name,
+                    e.estimate_date,
+                    e.expiry_date,
+                    e.total_amount,
+                    e.status,
+                    e.notes,
+                  ])
+                );
+              } else if (activeTab === "returns") {
+                downloadCsv(
+                  `purchase-returns-${dateTag}`,
+                  ["Return #", "Supplier", "Return Date", "Total", "Reason", "Notes"],
+                  filteredReturns.map((r) => [
+                    r.return_number,
+                    r.party_name,
+                    r.return_date,
+                    r.total_amount,
+                    r.reason,
+                    r.notes,
+                  ])
+                );
+              } else {
+                downloadCsv(
+                  `invoices-${dateTag}`,
+                  ["Invoice #", "Type", "Party Name", "Date", "Due Date", "Subtotal", "Discount", "Tax", "Total", "Paid", "Status", "Payment Method"],
+                  filteredInvoices.map((inv) => [
+                    inv.invoice_number,
+                    inv.invoice_type,
+                    inv.party_name,
+                    inv.invoice_date,
+                    inv.due_date,
+                    inv.subtotal,
+                    inv.discount_amount,
+                    inv.tax_amount,
+                    inv.total_amount,
+                    inv.paid_amount,
+                    inv.status,
+                    inv.payment_method,
+                  ])
+                );
+              }
+              toast({ message: "CSV exported successfully", type: "success" });
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+
           {activeTab === "estimates" && (
             <button
               onClick={() => {
@@ -621,6 +685,32 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                           >
                             Receipt
                           </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const summaryText = formatInvoiceShareText({
+                                businessName: settings.business_name,
+                                phone: settings.phone,
+                                currencySymbol: currency,
+                                invoiceNumber: inv.invoice_number,
+                                invoiceDate: inv.invoice_date,
+                                partyName: inv.party_name,
+                                totalAmount: inv.total_amount,
+                                paidAmount: inv.paid_amount || 0,
+                                status: inv.status,
+                                upiId: gstSettings?.upi_id,
+                              });
+                              const ok = await copyShareText(summaryText);
+                              toast({
+                                message: ok ? `Copied bill summary for ${inv.invoice_number}` : "Clipboard unavailable",
+                                type: ok ? "success" : "error",
+                              });
+                            }}
+                            title="Copy WhatsApp / SMS Bill Summary"
+                            className="p-1 rounded-lg text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.05] cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
                           {remainingDue > 0.009 && inv.invoice_type !== "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
                             <button
                               onClick={() => handleOpenCreditPayModal(inv)}
@@ -695,6 +785,32 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                         className="px-2.5 py-1 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-[10px] font-semibold transition apple-press cursor-pointer"
                       >
                         Receipt
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const summaryText = formatInvoiceShareText({
+                            businessName: settings.business_name,
+                            phone: settings.phone,
+                            currencySymbol: currency,
+                            invoiceNumber: inv.invoice_number,
+                            invoiceDate: inv.invoice_date,
+                            partyName: inv.party_name,
+                            totalAmount: inv.total_amount,
+                            paidAmount: inv.paid_amount || 0,
+                            status: inv.status,
+                            upiId: gstSettings?.upi_id,
+                          });
+                          const ok = await copyShareText(summaryText);
+                          toast({
+                            message: ok ? `Copied summary for ${inv.invoice_number}` : "Clipboard unavailable",
+                            type: ok ? "success" : "error",
+                          });
+                        }}
+                        title="Copy Bill Summary"
+                        className="p-1 rounded-lg text-[#6E6E73] hover:text-[#1D1D1F]"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
                       </button>
                       {remainingDue > 0.009 && inv.invoice_type !== "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
                         <button

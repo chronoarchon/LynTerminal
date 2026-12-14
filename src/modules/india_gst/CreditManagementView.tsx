@@ -11,6 +11,7 @@ import {
   Building,
   RefreshCw,
   Eye,
+  Copy,
 } from "lucide-react";
 import type { PartyCreditAging, PendingBill, BillSettlementPayload } from "./gstTypes";
 import type { Party, Settings, BankAccount, Payment } from "../../types";
@@ -20,6 +21,7 @@ import { useAppleDialog } from "../../components/common/AppleDialog";
 import { formatLocalDate } from "../../utils/dateUtils";
 import { printSection } from "../../utils/printSection";
 import { amountToIndianWords } from "./gstUtils";
+import { formatUdhaarReminderText, copyShareText } from "../../utils/shareSummary";
 
 interface CreditManagementViewProps {
   settings: Settings;
@@ -475,6 +477,30 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
                         >
                           {activeTab === "debtors" ? "Receive Payment" : "Pay Supplier"}
                         </button>
+                        {activeTab === "debtors" && party.total_outstanding > 0 && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const msg = formatUdhaarReminderText({
+                                businessName: settings.business_name,
+                                phone: settings.phone,
+                                currencySymbol: settings.currency_symbol || "₹",
+                                partyName: party.party_name,
+                                balanceDue: party.total_outstanding,
+                                pendingBillsCount: party.pending_bills_count,
+                              });
+                              const ok = await copyShareText(msg);
+                              toast({
+                                message: ok ? `Copied reminder for ${party.party_name}` : "Clipboard unavailable",
+                                type: ok ? "success" : "error",
+                              });
+                            }}
+                            title="Copy Payment Reminder (WhatsApp / SMS)"
+                            className="p-1 rounded-lg border border-black/[0.08] hover:bg-neutral-100 text-neutral-600 transition cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           onClick={() => openStatement(party)}
                           title="View Ledger Statement"

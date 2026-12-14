@@ -32,12 +32,21 @@ export const BusinessLoansView: React.FC<Props> = ({ settings, onRefresh }) => {
       const principal = Number(form.principal_amount), rate = Number(form.interest_rate || 0), emi = Number(form.monthly_emi || 0);
       if (!form.loan_name.trim() || !form.lender_name.trim() || !Number.isFinite(principal) || principal <= 0 || !Number.isFinite(rate) || rate < 0 || !Number.isFinite(emi) || emi < 0) throw new Error("Enter a loan name, lender, positive principal, and valid rate/EMI.");
       if (!fundingAccount) throw new Error("Choose where the loan funds were received.");
-      const created = await api.saveBusinessLoan({ id: "", loan_name: form.loan_name.trim(), lender_name: form.lender_name.trim(), principal_amount: principal, interest_rate: rate, current_balance: 0, monthly_emi: emi, disbursed_date: form.disbursed_date, due_date: form.due_date, status: "ACTIVE", notes: form.notes.trim(), created_at: "" });
+      await api.createBusinessLoanWithDrawdown({
+        loan_name: form.loan_name.trim(),
+        lender_name: form.lender_name.trim(),
+        principal_amount: principal,
+        interest_rate: rate,
+        monthly_emi: emi,
+        disbursed_date: form.disbursed_date,
+        due_date: form.due_date,
+        notes: form.notes.trim(),
+        account_type: fundingAccount === "CASH" ? "CASH" : "BANK",
+        bank_account_id: fundingAccount === "CASH" ? null : fundingAccount,
+      });
       setForm(emptyLoan); setFundingAccount("");
-      setForm(emptyLoan); setFundingAccount("");
-      await api.recordLoanTransaction({ loan_id: created.id, transaction_type: "DRAWDOWN", amount: principal, interest_amount: 0, account_type: fundingAccount === "CASH" ? "CASH" : "BANK", bank_account_id: fundingAccount === "CASH" ? null : fundingAccount, notes: "Initial loan disbursement" });
       await refresh(); onRefresh();
-    } catch (e) { setError(String(e)); await refresh(); } finally { setSaving(false); }
+    } catch (e) { setError(String(e)); } finally { setSaving(false); }
   };
   const postTransaction = async (event: React.FormEvent) => {
     event.preventDefault(); if (!transaction) return; setSaving(true); setError("");

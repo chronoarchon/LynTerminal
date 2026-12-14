@@ -3,11 +3,13 @@ import {
   Printer,
   ClipboardCheck,
   X,
+  Download,
 } from "lucide-react";
 import type { DaybookEntry, DashboardSummary, Item, Settings, CashClosing, CashShift } from "../types";
 import { api } from "../services/api";
 import { getLocalDateString } from "../utils/date";
 import { printSection } from "../utils/printSection";
+import { downloadCsv } from "../utils/csvExport";
 import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
 
 interface ReportsViewProps {
@@ -171,14 +173,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
 
   const unrealizedProfit = totalRetailValuation - totalCostValuation;
 
-  // P&L figures
+  // P&L figures (net of collected tax, matching backend P&L reconciliation)
   const grossSales = summary?.total_sales || 0;
+  const taxCollected = summary?.total_tax_collected || 0;
+  const netSalesExTax = summary?.net_sales_ex_tax ?? Math.max(0, grossSales - taxCollected);
   const cogs = summary?.cogs ?? summary?.total_purchases ?? 0;
-  const grossProfit = grossSales - cogs;
+  const grossProfit = netSalesExTax - cogs;
   const operatingExpenses = summary?.total_expenses || 0;
   const netProfit = summary?.net_profit ?? (grossProfit - operatingExpenses);
-  const grossMargin = grossSales > 0 ? (grossProfit / grossSales) * 100 : 0;
-  const netMargin = grossSales > 0 ? (netProfit / grossSales) * 100 : 0;
+  const grossMargin = netSalesExTax > 0 ? (grossProfit / netSalesExTax) * 100 : 0;
+  const netMargin = netSalesExTax > 0 ? (netProfit / netSalesExTax) * 100 : 0;
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto select-none">
@@ -201,6 +205,80 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
           >
             <ClipboardCheck className="w-3.5 h-3.5" />
             <span>Shift Close (Z-Report)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const dateTag = selectedDate || getLocalDateString();
+              if (activeTab === "pnl") {
+                downloadCsv(
+                  `pnl-summary-${dateTag}`,
+                  ["Metric", "Amount"],
+                  [
+                    ["Gross Sales (Incl. Tax Collected)", grossSales],
+                    ["Less: Output Tax Collected", taxCollected],
+                    ["Net Sales Revenue (Excl. Tax)", netSalesExTax],
+                    ["Less: Cost of Goods Sold (COGS)", cogs],
+                    ["Gross Trading Profit", grossProfit],
+                    ["Operating & Payroll Expenses", operatingExpenses],
+                    ["Net Operating Profit", netProfit],
+                  ]
+                );
+              } else if (activeTab === "stock") {
+                downloadCsv(
+                  `stock-valuation-${dateTag}`,
+                  ["Item", "SKU", "Category", "Godown", "Unit", "Stock Qty", "Cost Price", "Sale Price", "Cost Value", "Retail Value"],
+                  positiveStockItems.map((it) => [
+                    it.name,
+                    it.sku,
+                    it.category,
+                    it.godown,
+                    it.unit,
+                    it.stock_quantity,
+                    it.purchase_price,
+                    it.sale_price,
+                    it.stock_quantity * it.purchase_price,
+                    it.stock_quantity * it.sale_price,
+                  ])
+                );
+              } else if (activeTab === "closings") {
+                downloadCsv(
+                  `shift-closings-${dateTag}`,
+                  ["Shift Date", "Opening Cash", "Expected Cash", "Actual Cash", "Variance", "Notes", "Closed At"],
+                  cashClosings.map((c) => [
+                    c.shift_date,
+                    c.opening_cash,
+                    c.expected_cash,
+                    c.actual_cash,
+                    c.variance,
+                    c.notes,
+                    c.closed_at,
+                  ])
+                );
+              } else {
+                downloadCsv(
+                  `daybook-${selectedDate}`,
+                  ["Date", "Reference", "Particulars", "Type", "Channel", "Cash In", "Cash Out", "Bank In", "Bank Out", "Cash Balance"],
+                  daybookEntries.map((e) => [
+                    e.date,
+                    e.reference,
+                    e.title,
+                    e.entry_type,
+                    e.payment_channel || "",
+                    e.cash_in,
+                    e.cash_out,
+                    e.bank_in || 0,
+                    e.bank_out || 0,
+                    e.balance,
+                  ])
+                );
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
           </button>
 
           <button
@@ -381,9 +459,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
           <div className="space-y-4 text-xs">
             {/* Revenue */}
             <div className="space-y-1.5">
-              <div className="flex justify-between font-bold text-sm text-[#1D1D1F]">
-                <span>1. Net Sales Revenue</span>
+              <div className="flex justify-between font-semibold text-[#1D1D1F]">
+                <span>Gross Sales (Incl. Tax Collected)</span>
                 <span className="font-mono">{formatCurrency(grossSales)}</span>
+              </div>
+              {taxCollected > 0 && (
+                <div className="flex justify-between text-[#6E6E73] pl-3">
+                  <span>Less: Output Tax Collected (Payable to Govt.)</span>
+                  <span className="font-mono">-{formatCurrency(taxCollected)}</span>
+                </div>
+              )}
+              <div className="flex justify-between font-bold text-sm text-[#1D1D1F] pt-1 border-t border-black/[0.04]">
+                <span>1. Net Sales Revenue (Excl. Tax)</span>
+                <span className="font-mono">{formatCurrency(netSalesExTax)}</span>
               </div>
               <div className="flex justify-between text-[#6E6E73] pl-3">
                 <span>Less: Cost of Goods Sold (COGS)</span>

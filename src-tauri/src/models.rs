@@ -245,6 +245,10 @@ pub struct Invoice {
     pub notes: String,
     pub created_at: String,
     pub reference: Option<String>,
+    #[serde(default)]
+    pub tax_mode: String,
+    #[serde(default)]
+    pub tax_preset: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -360,6 +364,10 @@ pub struct AuditLog {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardSummary {
     pub total_sales: f64,
+    #[serde(default)]
+    pub net_sales_ex_tax: f64,
+    #[serde(default)]
+    pub total_tax_collected: f64,
     pub total_purchases: f64,
     #[serde(default)]
     pub cogs: f64,
@@ -631,6 +639,23 @@ pub struct LoanTransactionPayload {
     pub account_type: String,     // "BANK" | "CASH"
     pub bank_account_id: Option<String>,
     pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateBusinessLoanPayload {
+    pub loan_name: String,
+    pub lender_name: String,
+    pub principal_amount: f64,
+    #[serde(default)]
+    pub interest_rate: f64,
+    #[serde(default)]
+    pub monthly_emi: f64,
+    pub disbursed_date: String,
+    pub due_date: String,
+    #[serde(default)]
+    pub notes: String,
+    pub account_type: String, // "CASH" | "BANK"
+    pub bank_account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -933,6 +958,10 @@ pub struct ReceiptPrintPayload {
     pub open_drawer: Option<bool>,
     #[serde(default)]
     pub force_show_tax: bool,
+    #[serde(default)]
+    pub tax_mode: Option<String>,
+    #[serde(default)]
+    pub tax_preset: Option<String>,
 }
 
 

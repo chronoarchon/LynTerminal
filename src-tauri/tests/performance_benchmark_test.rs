@@ -256,6 +256,8 @@ fn test_comprehensive_performance_and_windows_readiness() {
                         notes: row.get(14)?,
                         created_at: row.get(15)?,
                         reference: row.get(16)?,
+                        tax_mode: "EXCLUSIVE".into(),
+                        tax_preset: "INDIA_GST".into(),
                     })
                 },
             )

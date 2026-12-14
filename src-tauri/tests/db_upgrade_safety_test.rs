@@ -566,6 +566,8 @@ fn test_generate_and_save_invoice_pdf_sanitizes_slash_prefix() {
             notes: "".into(),
             created_at: "2026-12-08T00:00:00Z".into(),
             reference: None,
+            tax_mode: "EXCLUSIVE".into(),
+            tax_preset: "INDIA_GST".into(),
         },
         items: vec![],
     };

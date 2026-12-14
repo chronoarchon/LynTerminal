@@ -5,11 +5,40 @@ use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Emitter, State};
 use uuid::Uuid;
 
 pub struct AppState {
     pub db: DatabaseManager,
+}
+
+pub fn ensure_app_unlocked(conn: &Connection) -> Result<(), String> {
+    let is_locked: bool = conn
+        .query_row(
+            "SELECT COALESCE(is_locked, 0) FROM app_auth WHERE id = 1",
+            [],
+            |r| Ok(r.get::<_, i32>(0)? != 0),
+        )
+        .unwrap_or(false);
+    if is_locked {
+        return Err("Application is locked. Unlock LynTerminal before performing sensitive actions.".into());
+    }
+    Ok(())
+}
+
+pub fn run_post_mutation_auto_backup(
+    conn: &Connection,
+    app_handle: Option<&tauri::AppHandle>,
+    context: &str,
+) {
+    if let Err(err) = create_database_backup_internal(conn) {
+        let msg = format!("{} saved, but automatic backup failed: {}", context, err);
+        eprintln!("[LynTerminal Backup Warning] {}", msg);
+        let _ = DatabaseManager::log_audit(conn, "AUTO_BACKUP_FAILED", "BACKUP", context, &msg);
+        if let Some(app) = app_handle {
+            let _ = app.emit("backup-warning", msg);
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -275,6 +304,7 @@ pub fn save_settings(
 ) -> Result<Settings, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     save_settings_internal(&conn, settings)
 }
 
@@ -361,6 +391,7 @@ pub fn list_items(
 pub fn save_item(mut item: Item, state: State<'_, Mutex<AppState>>) -> Result<Item, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     if item.id.is_empty() {
         item.id = Uuid::new_v4().to_string();
@@ -571,6 +602,7 @@ pub fn delete_item_internal(conn: &Connection, id: &str) -> Result<bool, String>
 pub fn delete_item(id: String, state: State<'_, Mutex<AppState>>) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     delete_item_internal(&conn, &id)
 }
 
@@ -583,6 +615,7 @@ pub fn adjust_stock(
 ) -> Result<Item, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     let (name, current_stock): (String, f64) = tx
@@ -782,6 +815,7 @@ pub fn list_parties(
 pub fn save_party(mut party: Party, state: State<'_, Mutex<AppState>>) -> Result<Party, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     if party.id.is_empty() {
         party.id = Uuid::new_v4().to_string();
@@ -863,6 +897,7 @@ pub fn save_party(mut party: Party, state: State<'_, Mutex<AppState>>) -> Result
 pub fn delete_party(id: String, state: State<'_, Mutex<AppState>>) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let has_history: bool = conn
         .query_row(
@@ -922,6 +957,14 @@ pub fn next_sequence_number(conn: &rusqlite::Connection, table: &str, col: &str,
 pub fn create_invoice_internal(
     conn: &mut rusqlite::Connection,
     payload: InvoicePayload,
+) -> Result<InvoiceDetail, String> {
+    create_invoice_with_handle_internal(conn, payload, None)
+}
+
+fn create_invoice_with_handle_internal(
+    conn: &mut rusqlite::Connection,
+    payload: InvoicePayload,
+    app_handle: Option<&tauri::AppHandle>,
 ) -> Result<InvoiceDetail, String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
@@ -986,13 +1029,21 @@ pub fn create_invoice_internal(
         String::new()
     };
 
+    let (inv_tax_mode, inv_tax_preset): (String, String) = tx
+        .query_row(
+            "SELECT COALESCE(tax_mode, 'EXCLUSIVE'), COALESCE(tax_preset, 'CUSTOM') FROM settings WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or_else(|_| ("EXCLUSIVE".into(), "CUSTOM".into()));
+
     tx.execute(
         "INSERT INTO invoices (id, invoice_number, invoice_type, party_id,
                               party_name, invoice_date, due_date, subtotal,
                               discount_amount, tax_amount, total_amount, paid_amount,
                               status, payment_method, notes, created_at, reference, bank_account_id,
-                              gross_discount_amount, discount_percent)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                              gross_discount_amount, discount_percent, tax_mode, tax_preset)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             invoice_id,
             invoice_number,
@@ -1014,6 +1065,8 @@ pub fn create_invoice_internal(
             effective_bank_id,
             payload.gross_discount_amount,
             payload.discount_percent,
+            inv_tax_mode,
+            inv_tax_preset,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -1070,7 +1123,7 @@ pub fn create_invoice_internal(
                     "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
 
                 let current: f64 = tx
                     .query_row(
@@ -1078,7 +1131,7 @@ pub fn create_invoice_internal(
                         params![it_id],
                         |r| r.get(0),
                     )
-                    .unwrap_or(0.0);
+                    .map_err(|e| e.to_string())?;
 
                 tx.execute(
                     "INSERT INTO stock_movements (id, item_id, item_name, change_quantity,
@@ -1097,13 +1150,13 @@ pub fn create_invoice_internal(
                         format!("Invoice #{}", invoice_number),
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             } else if payload.invoice_type == "PURCHASE" {
                 tx.execute(
                     "UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
 
                 let current: f64 = tx
                     .query_row(
@@ -1111,7 +1164,7 @@ pub fn create_invoice_internal(
                         params![it_id],
                         |r| r.get(0),
                     )
-                    .unwrap_or(0.0);
+                    .map_err(|e| e.to_string())?;
 
                 tx.execute(
                     "INSERT INTO stock_movements (id, item_id, item_name, change_quantity,
@@ -1130,7 +1183,7 @@ pub fn create_invoice_internal(
                         format!("Bill #{}", invoice_number),
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         }
 
@@ -1158,7 +1211,7 @@ pub fn create_invoice_internal(
                 "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
                 params![unpaid, p_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
 
             if payload.paid_amount > 0.0 {
                 tx.execute(
@@ -1180,7 +1233,7 @@ pub fn create_invoice_internal(
                         effective_bank_id,
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         } else if payload.invoice_type == "PURCHASE" {
             // We owe vendor unpaid portion
@@ -1188,7 +1241,7 @@ pub fn create_invoice_internal(
                 "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![unpaid, p_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
 
             if payload.paid_amount > 0.0 {
                 tx.execute(
@@ -1210,7 +1263,7 @@ pub fn create_invoice_internal(
                         effective_bank_id,
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         }
     }
@@ -1219,33 +1272,29 @@ pub fn create_invoice_internal(
     if payload.paid_amount > 0.0 {
         let (_, bank_part) = parse_payment_liquidity(&payload.payment_method, payload.paid_amount);
         if bank_part > 0.0 {
-            if payload.invoice_type == "SALE" {
-                if !effective_bank_id.is_empty() {
+            let bank_delta = if payload.invoice_type == "SALE" {
+                bank_part
+            } else if payload.invoice_type == "PURCHASE" {
+                -bank_part
+            } else {
+                0.0
+            };
+            if bank_delta != 0.0 {
+                let updated = if !effective_bank_id.is_empty() {
                     tx.execute(
                         "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                        params![bank_part, effective_bank_id],
+                        params![bank_delta, effective_bank_id],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?
                 } else {
                     tx.execute(
                         "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                        params![bank_part],
+                        params![bank_delta],
                     )
-                    .ok();
-                }
-            } else if payload.invoice_type == "PURCHASE" {
-                if !effective_bank_id.is_empty() {
-                    tx.execute(
-                        "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
-                        params![bank_part, effective_bank_id],
-                    )
-                    .ok();
-                } else {
-                    tx.execute(
-                        "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE is_primary = 1",
-                        params![bank_part],
-                    )
-                    .ok();
+                    .map_err(|e| e.to_string())?
+                };
+                if !effective_bank_id.is_empty() && updated != 1 {
+                    return Err("Selected bank account does not exist".into());
                 }
             }
         }
@@ -1287,6 +1336,8 @@ pub fn create_invoice_internal(
             notes: payload.notes,
             created_at: now,
             reference: payload.reference,
+            tax_mode: inv_tax_mode,
+            tax_preset: inv_tax_preset,
         },
         items: created_items,
     };
@@ -1310,7 +1361,7 @@ pub fn create_invoice_internal(
     }
 
     // Atomic auto-backup after sale
-    let _ = create_database_backup_internal(&conn);
+    run_post_mutation_auto_backup(conn, app_handle, "Invoice");
 
     Ok(invoice_detail)
 }
@@ -1318,6 +1369,7 @@ pub fn create_invoice_internal(
 #[tauri::command]
 pub fn create_invoice(
     payload: InvoicePayload,
+    app_handle: tauri::AppHandle,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<InvoiceDetail, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
@@ -1325,7 +1377,8 @@ pub fn create_invoice(
         return Err("7-Day Free Trial has expired. Please acquire and activate a perpetual commercial license to issue new sales and invoices.".into());
     }
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-    create_invoice_internal(&mut conn, payload)
+    ensure_app_unlocked(&conn)?;
+    create_invoice_with_handle_internal(&mut conn, payload, Some(&app_handle))
 }
 
 #[tauri::command]
@@ -1342,7 +1395,8 @@ pub fn list_invoices(
                             invoice_date, due_date, subtotal, discount_amount,
                             tax_amount, total_amount, paid_amount, status,
                             payment_method, notes, created_at, reference,
-                            gross_discount_amount, discount_percent
+                            gross_discount_amount, discount_percent,
+                            COALESCE(tax_mode, ''), COALESCE(tax_preset, '')
                      FROM invoices WHERE 1=1".to_string();
 
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -1397,6 +1451,8 @@ pub fn list_invoices(
                 reference: row.get::<_, Option<String>>(16).unwrap_or(None),
                 gross_discount_amount: row.get(17)?,
                 discount_percent: row.get(18)?,
+                tax_mode: row.get(19)?,
+                tax_preset: row.get(20)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -1419,7 +1475,8 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
                     invoice_date, due_date, subtotal, discount_amount,
                     tax_amount, total_amount, paid_amount, status,
                     payment_method, notes, created_at, reference,
-                    gross_discount_amount, discount_percent
+                    gross_discount_amount, discount_percent,
+                    COALESCE(tax_mode, ''), COALESCE(tax_preset, '')
              FROM invoices WHERE id = ?1",
             params![id],
             |row| {
@@ -1443,6 +1500,8 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
                     reference: row.get::<_, Option<String>>(16).unwrap_or(None),
                     gross_discount_amount: row.get(17)?,
                     discount_percent: row.get(18)?,
+                    tax_mode: row.get(19)?,
+                    tax_preset: row.get(20)?,
                 })
             },
         )
@@ -1486,6 +1545,7 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
 pub fn delete_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     void_or_delete_invoice_internal(
         &mut conn,
         id,
@@ -1562,7 +1622,7 @@ pub fn generate_native_invoice_pdf(
     let invoice_title = match detail.invoice.invoice_type.as_str() {
         "PURCHASE" => "PURCHASE BILL",
         "RETURN" => "CREDIT NOTE",
-        _ if detail.invoice.tax_amount <= 0.0 => "BILL OF SUPPLY",
+        _ if detail.invoice.tax_amount <= 0.001 => "BILL OF SUPPLY",
         _ => "TAX INVOICE",
     };
 
@@ -1693,9 +1753,19 @@ pub fn generate_native_invoice_pdf(
         y, y
     ));
     let show_tax_breakdown = detail.invoice.invoice_type != "SALE" || settings.show_tax_on_invoice;
-    let tax_note = if detail.invoice.invoice_type == "SALE" && settings.tax_preset == "NO_TAX" {
-        "Taxes are included in item prices."
-    } else if detail.invoice.invoice_type == "SALE" && !settings.show_tax_on_invoice && settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE") && settings.default_tax_rate > 0.0 {
+    let eff_preset = if detail.invoice.tax_preset.trim().is_empty() {
+        settings.tax_preset.as_str()
+    } else {
+        detail.invoice.tax_preset.as_str()
+    };
+    let eff_mode = if detail.invoice.tax_mode.trim().is_empty() {
+        settings.tax_mode.as_str()
+    } else {
+        detail.invoice.tax_mode.as_str()
+    };
+    let tax_note = if detail.invoice.invoice_type == "SALE" && detail.invoice.tax_amount <= 0.001 && eff_preset == "NO_TAX" {
+        "No tax charged (Unregistered / Tax-Exempt bill)."
+    } else if detail.invoice.invoice_type == "SALE" && !settings.show_tax_on_invoice && eff_mode.eq_ignore_ascii_case("INCLUSIVE") && detail.invoice.tax_amount > 0.001 {
         "Applicable taxes included in item prices."
     } else { "" };
     current.push_str(&format!(
@@ -1713,7 +1783,7 @@ pub fn generate_native_invoice_pdf(
     let scale = 10_f64.powi(dec as i32);
     let charge_amounts: Vec<f64> = charge_items.iter().map(|it| {
         let amount = it.unit_price * it.quantity;
-        let gross = if settings.tax_mode.eq_ignore_ascii_case("INCLUSIVE") { amount } else { amount * (1.0 + it.tax_rate / 100.0) };
+        let gross = if eff_mode.eq_ignore_ascii_case("INCLUSIVE") { amount } else { amount * (1.0 + it.tax_rate / 100.0) };
         (gross * scale).round() / scale
     }).collect();
     let items_total = (subtotal_shown - charge_amounts.iter().sum::<f64>()).max(0.0);
@@ -1960,7 +2030,13 @@ pub fn save_invoice_pdf_file(
     invoice_number: String,
     bytes: Option<Vec<u8>>,
     base64_data: Option<String>,
+    state: State<'_, Mutex<AppState>>,
 ) -> Result<String, String> {
+    {
+        let app = state.lock().map_err(|e| e.to_string())?;
+        let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+        ensure_app_unlocked(&conn)?;
+    }
     let bills_dir = get_bills_storage_dir();
 
     std::fs::create_dir_all(&bills_dir)
@@ -2004,6 +2080,7 @@ pub fn export_invoice_pdf(
 ) -> Result<String, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let invoice = conn
         .query_row(
@@ -2011,7 +2088,8 @@ pub fn export_invoice_pdf(
                     invoice_date, due_date, subtotal, discount_amount,
                     tax_amount, total_amount, paid_amount, status,
                     payment_method, notes, created_at, reference,
-                    gross_discount_amount, discount_percent
+                    gross_discount_amount, discount_percent,
+                    COALESCE(tax_mode, ''), COALESCE(tax_preset, '')
              FROM invoices WHERE id = ?1",
             params![invoice_id],
             |row| {
@@ -2035,6 +2113,8 @@ pub fn export_invoice_pdf(
                     reference: row.get::<_, Option<String>>(16).unwrap_or(None),
                     gross_discount_amount: row.get(17)?,
                     discount_percent: row.get(18)?,
+                    tax_mode: row.get(19)?,
+                    tax_preset: row.get(20)?,
                 })
             },
         )
@@ -2484,6 +2564,7 @@ pub fn record_payment(
 ) -> Result<Payment, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     record_payment_internal(&mut conn, payment)
 }
 
@@ -2606,6 +2687,7 @@ pub fn save_expense(
 
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     if expense.id.is_empty() {
@@ -2707,6 +2789,7 @@ pub fn delete_expense(id: String, state: State<'_, Mutex<AppState>>) -> Result<b
     }
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     let old_row: Option<(f64, String)> = tx
@@ -3093,6 +3176,27 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
 
     let total_sales = ((gross_sales - sales_returns) * 100.0).round() / 100.0;
 
+    let gross_tax_collected: f64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(tax_amount), 0.0) FROM invoices i
+             WHERE invoice_type = 'SALE' AND status != 'CANCELLED'
+               AND (status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0.0);
+
+    let returned_tax_collected: f64 = conn
+        .query_row(
+            "SELECT COALESCE(SUM(tax_amount), 0.0) FROM invoices WHERE invoice_type = 'RETURN' AND status NOT IN ('RETURNED', 'CANCELLED')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0.0);
+
+    let total_tax_collected = ((gross_tax_collected - returned_tax_collected) * 100.0).round() / 100.0;
+    let net_sales_ex_tax = ((total_sales - total_tax_collected) * 100.0).round() / 100.0;
+
     // 2. Total Purchases (Gross Purchases - Purchase Returns)
     let gross_purchases: f64 = conn
         .query_row(
@@ -3214,7 +3318,7 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
     } else {
         (sold_cogs * 100.0).round() / 100.0
     };
-    let net_profit = ((total_sales - cogs - total_expenses) * 100.0).round() / 100.0;
+    let net_profit = ((net_sales_ex_tax - cogs - total_expenses) * 100.0).round() / 100.0;
 
     // 9. Fetch Opening Capital & Base Float
     let (opening_cash, opening_bank, capital_cash, capital_bank): (f64, f64, f64, f64) = conn
@@ -3271,7 +3375,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
                     invoice_date, due_date, subtotal, discount_amount,
                     tax_amount, total_amount, paid_amount, status,
                     payment_method, notes, created_at, reference,
-                    gross_discount_amount, discount_percent
+                    gross_discount_amount, discount_percent,
+                    COALESCE(tax_mode, ''), COALESCE(tax_preset, '')
              FROM invoices ORDER BY created_at DESC LIMIT 6",
         )
         .map_err(|e| e.to_string())?;
@@ -3298,6 +3403,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
                 reference: row.get::<_, Option<String>>(16).unwrap_or(None),
                 gross_discount_amount: row.get(17)?,
                 discount_percent: row.get(18)?,
+                tax_mode: row.get(19)?,
+                tax_preset: row.get(20)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -3351,6 +3458,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
 
     Ok(DashboardSummary {
         total_sales,
+        net_sales_ex_tax,
+        total_tax_collected,
         total_purchases,
         cogs,
         total_receivables,
@@ -3966,6 +4075,7 @@ pub fn get_audit_logs(
 pub fn seed_demo_data(days: i32, state: State<'_, Mutex<AppState>>) -> Result<String, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     seed_demo_data_conn(&mut conn, days)
 }
 
@@ -4337,6 +4447,7 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
 pub fn clear_all_data(state: State<'_, Mutex<AppState>>) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let now = Local::now().to_rfc3339();
 
     conn.execute_batch("PRAGMA foreign_keys = OFF;")
@@ -4509,6 +4620,7 @@ pub fn create_pre_update_backup_internal(conn: &Connection, version: &str) -> Re
 pub fn create_database_backup(state: State<'_, Mutex<AppState>>) -> Result<String, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     create_database_backup_internal(&conn)
 }
 
@@ -4559,6 +4671,7 @@ pub fn restore_database_backup(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     restore_database_backup_conn(&backup_path, &mut conn)
 }
 
@@ -4820,6 +4933,7 @@ pub fn quick_create_product(
 ) -> Result<Item, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let id = Uuid::new_v4().to_string();
     let now = Local::now().to_rfc3339();
@@ -4932,9 +5046,11 @@ fn issue_sales_credit_note(
     conn.execute(
         "INSERT INTO invoices (id, invoice_number, invoice_type, party_id, party_name, invoice_date, due_date,
                                subtotal, discount_amount, tax_amount, total_amount, paid_amount,
-                               status, payment_method, notes, created_at, reference, return_of_invoice_id)
+                               status, payment_method, notes, created_at, reference, return_of_invoice_id,
+                               tax_mode, tax_preset)
          SELECT ?1, ?2, 'RETURN', party_id, party_name, ?3, ?3, subtotal, discount_amount, tax_amount,
-                total_amount, 0.0, 'PAID', 'Credit Note', ?4, ?5, invoice_number, id
+                total_amount, 0.0, 'PAID', 'Credit Note', ?4, ?5, invoice_number, id,
+                tax_mode, tax_preset
          FROM invoices WHERE id = ?6",
         params![id, number, date, reason, timestamp, source_id],
     ).map_err(|e| e.to_string())?;
@@ -5408,14 +5524,16 @@ pub fn void_or_delete_invoice(
     invoice_id: String,
     action: String, // "RETURN" | "CANCEL"
     reason: String,
+    app_handle: tauri::AppHandle,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let res = void_or_delete_invoice_internal(&mut conn, invoice_id, action, reason)?;
 
     // Auto-backup triggered after vital inventory mutation
-    let _ = create_database_backup_internal(&conn);
+    run_post_mutation_auto_backup(&conn, Some(&app_handle), "Invoice reversal");
 
     Ok(res)
 }
@@ -5431,6 +5549,7 @@ pub fn generate_low_stock_po(
 ) -> Result<PurchaseOrder, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM items WHERE stock_quantity <= min_stock_alert",
@@ -5523,6 +5642,7 @@ pub fn record_cash_closing(
 ) -> Result<CashClosing, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let closing = record_cash_closing_internal(&conn, closing)?;
     let _ = create_database_backup_internal(&conn);
     Ok(closing)
@@ -5798,12 +5918,9 @@ pub fn transfer_godown_stock(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     transfer_godown_stock_internal(&mut conn, payload)
 }
-
-// ----------------------------------------------------------------------------
-// FEATURE 2: ESTIMATES & QUOTATIONS
-// ----------------------------------------------------------------------------
 
 fn validate_quotation_or_debit_note_items(items: &[InvoiceItemPayload]) -> Result<(), String> {
     if items.is_empty() {
@@ -5833,6 +5950,7 @@ pub fn create_estimate(
 
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     let estimate_id = Uuid::new_v4().to_string();
@@ -6186,6 +6304,14 @@ pub fn convert_estimate_to_invoice_internal(
         let paid_amount = if is_paid { total_amount } else { 0.0 };
         let status = if is_paid { "PAID" } else { "CREDIT" };
 
+        let (inv_tax_mode, inv_tax_preset): (String, String) = tx
+            .query_row(
+                "SELECT COALESCE(tax_mode, 'EXCLUSIVE'), COALESCE(tax_preset, 'CUSTOM') FROM settings WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or_else(|_| ("EXCLUSIVE".into(), "CUSTOM".into()));
+
         let new_inv = Invoice {
             id: inv_id.clone(),
             invoice_number: invoice_number.clone(),
@@ -6206,6 +6332,8 @@ pub fn convert_estimate_to_invoice_internal(
             notes: format!("Converted from Quote #{}", estimate.estimate_number),
             created_at: now.clone(),
             reference: Some(format!("QUOTE:{}", estimate.estimate_number)),
+            tax_mode: inv_tax_mode.clone(),
+            tax_preset: inv_tax_preset.clone(),
         };
 
         let effective_bank_id: String = if is_paid && paid_amount > 0.0 {
@@ -6223,8 +6351,9 @@ pub fn convert_estimate_to_invoice_internal(
             "INSERT INTO invoices (id, invoice_number, invoice_type, party_id, party_name,
                                   invoice_date, due_date, subtotal, discount_amount,
                                   tax_amount, total_amount, paid_amount, status,
-                                  payment_method, notes, created_at, reference, bank_account_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                                  payment_method, notes, created_at, reference, bank_account_id,
+                                  tax_mode, tax_preset)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 new_inv.id,
                 new_inv.invoice_number,
@@ -6244,6 +6373,8 @@ pub fn convert_estimate_to_invoice_internal(
                 new_inv.created_at,
                 new_inv.reference,
                 effective_bank_id,
+                inv_tax_mode,
+                inv_tax_preset,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -6502,6 +6633,7 @@ pub fn convert_estimate_to_invoice(
         return Err("7-Day Free Trial has expired. Please acquire and activate a perpetual commercial license to issue new sales and invoices.".into());
     }
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let created_invoice = convert_estimate_to_invoice_internal(&mut conn, estimate_id, payment_method)?;
     let _ = create_database_backup_internal(&conn);
     Ok(created_invoice)
@@ -6854,6 +6986,7 @@ pub fn create_purchase_return(
 ) -> Result<PurchaseReturn, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let ret = create_purchase_return_internal(&mut conn, payload)?;
     let _ = create_database_backup_internal(&conn);
     Ok(ret)
@@ -7064,6 +7197,7 @@ pub fn save_bank_account(
 ) -> Result<BankAccount, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     save_bank_account_internal(&conn, account)
 }
 
@@ -7120,6 +7254,7 @@ pub fn delete_bank_account(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     delete_bank_account_internal(&conn, id.trim())
 }
 
@@ -7246,6 +7381,7 @@ pub fn transfer_cash_bank(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     transfer_cash_bank_internal(&conn, &direction, &bank_account_id, amount, &notes)
 }
 
@@ -7456,6 +7592,7 @@ pub fn record_deposit(
 ) -> Result<(f64, f64), String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     record_deposit_internal(&conn, &payload)
 }
 
@@ -7546,6 +7683,7 @@ pub fn save_business_loan(
 ) -> Result<BusinessLoan, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     if loan.id.is_empty() {
         loan.id = format!("LOAN-{}", Uuid::new_v4().to_string()[..8].to_uppercase());
@@ -7596,15 +7734,141 @@ pub fn save_business_loan(
     Ok(loan)
 }
 
+pub fn create_business_loan_with_drawdown_internal(
+    conn: &mut Connection,
+    payload: CreateBusinessLoanPayload,
+) -> Result<BusinessLoan, String> {
+    let loan_name = payload.loan_name.trim().to_string();
+    let lender_name = payload.lender_name.trim().to_string();
+    if loan_name.is_empty() || lender_name.is_empty() {
+        return Err("Loan name and lender name are required".into());
+    }
+    let principal_paisa = (payload.principal_amount * 100.0).round();
+    if !principal_paisa.is_finite() || principal_paisa < 1.0 {
+        return Err("Loan principal amount must be at least 0.01".into());
+    }
+    if !payload.interest_rate.is_finite() || payload.interest_rate < 0.0 {
+        return Err("Interest rate cannot be negative".into());
+    }
+    if !payload.monthly_emi.is_finite() || payload.monthly_emi < 0.0 {
+        return Err("Monthly EMI cannot be negative".into());
+    }
+    let principal = principal_paisa / 100.0;
+    let is_cash = payload.account_type.trim().eq_ignore_ascii_case("CASH");
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let loan_id = format!("LOAN-{}", Uuid::new_v4().to_string()[..8].to_uppercase());
+    let now = Local::now().to_rfc3339();
+
+    let bank_id = if is_cash {
+        None
+    } else {
+        let id = payload
+            .bank_account_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| ensure_primary_bank_account(&tx));
+        let updated = tx
+            .execute(
+                "UPDATE bank_accounts SET current_balance = ROUND(current_balance + ?1, 2) WHERE id = ?2",
+                params![principal, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if updated != 1 {
+            return Err("Selected bank account does not exist".into());
+        }
+        Some(id)
+    };
+
+    tx.execute(
+        "INSERT INTO business_loans (id, loan_name, lender_name, principal_amount, interest_rate,
+                                    current_balance, monthly_emi, disbursed_date, due_date, status, notes, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'ACTIVE', ?10, ?11)",
+        params![
+            loan_id,
+            loan_name,
+            lender_name,
+            principal,
+            payload.interest_rate,
+            principal,
+            payload.monthly_emi,
+            payload.disbursed_date,
+            payload.due_date,
+            payload.notes.trim(),
+            now,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    tx.execute(
+        "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp, principal_amount, interest_amount)
+         VALUES (?1, ?2, 'DRAWDOWN', ?3, ?4, ?5, 'Initial loan disbursement', ?6, ?7, 0.0)",
+        params![
+            Uuid::new_v4().to_string(),
+            loan_id,
+            if is_cash { "CASH" } else { "BANK" },
+            bank_id,
+            principal,
+            now,
+            principal,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    DatabaseManager::log_audit(
+        &tx,
+        "CREATE",
+        "BUSINESS_LOAN",
+        &loan_id,
+        &format!("Created loan '{}' from {} with initial disbursement {:.2}", loan_name, lender_name, principal),
+    )
+    .map_err(|e| e.to_string())?;
+
+    tx.commit().map_err(|e| e.to_string())?;
+
+    Ok(BusinessLoan {
+        id: loan_id,
+        loan_name,
+        lender_name,
+        principal_amount: principal,
+        interest_rate: payload.interest_rate,
+        current_balance: principal,
+        monthly_emi: payload.monthly_emi,
+        disbursed_date: payload.disbursed_date,
+        due_date: payload.due_date,
+        status: "ACTIVE".into(),
+        notes: payload.notes.trim().to_string(),
+        created_at: now,
+    })
+}
+
+#[tauri::command]
+pub fn create_business_loan_with_drawdown(
+    payload: CreateBusinessLoanPayload,
+    app_handle: tauri::AppHandle,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<BusinessLoan, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
+    let res = create_business_loan_with_drawdown_internal(&mut conn, payload)?;
+    run_post_mutation_auto_backup(&conn, Some(&app_handle), "Business Loan");
+    Ok(res)
+}
+
 #[tauri::command]
 pub fn record_loan_transaction(
     payload: LoanTransactionPayload,
+    app_handle: tauri::AppHandle,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     record_loan_transaction_internal(&mut conn, payload)?;
-    let _ = create_database_backup_internal(&conn);
+    run_post_mutation_auto_backup(&conn, Some(&app_handle), "Loan Transaction");
     Ok(true)
 }
 
@@ -7955,6 +8219,7 @@ pub fn pay_supplier_bill(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let res = pay_supplier_bill_internal(&mut conn, payload)?;
     let _ = create_database_backup_internal(&conn);
     Ok(res)
@@ -8021,6 +8286,7 @@ pub fn save_recurring_bill(
 ) -> Result<RecurringBill, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let id = match bill.id {
         Some(ref existing_id) if !existing_id.trim().is_empty() => existing_id.clone(),
@@ -8094,6 +8360,7 @@ pub fn delete_recurring_bill(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     conn.execute("DELETE FROM recurring_bills WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
@@ -8113,6 +8380,7 @@ pub fn pay_recurring_bill(
 
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     // 1. Fetch the recurring bill details & enforce single payment per billing cycle
@@ -8279,6 +8547,7 @@ pub fn save_employee(
 ) -> Result<Employee, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     if employee.name.trim().is_empty() {
         return Err("Employee name is required.".into());
@@ -8362,6 +8631,7 @@ pub fn delete_employee(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let sal_count: i64 = conn
         .query_row(
@@ -8392,6 +8662,7 @@ pub fn record_attendance(
 ) -> Result<EmployeeAttendance, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let (emp_name,): (String,) = conn
         .query_row(
@@ -8489,6 +8760,7 @@ pub fn pay_salary(
 ) -> Result<SalaryPayment, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     pay_salary_internal(&mut conn, payload)
 }
 
@@ -8834,6 +9106,7 @@ pub fn update_opening_capital(
 ) -> Result<Settings, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     update_opening_capital_internal(&conn, payload)
 }
 
@@ -8944,6 +9217,7 @@ pub fn switch_currency_and_reset_data(
 ) -> Result<Settings, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     // 1. Perform automated safety backup before clearing anything
     let _ = create_database_backup_internal(&conn);
@@ -9259,6 +9533,17 @@ pub fn get_auth_state(state: State<'_, Mutex<AppState>>) -> Result<AuthState, St
 }
 
 pub fn complete_setup_internal(conn: &Connection, payload: SetupPayload) -> Result<bool, String> {
+    let already_setup: bool = conn
+        .query_row(
+            "SELECT COALESCE(is_setup_completed, 0) FROM app_auth WHERE id = 1",
+            [],
+            |r| Ok(r.get::<_, i32>(0)? == 1),
+        )
+        .unwrap_or(false);
+    if already_setup {
+        return Err("Initial setup has already been completed. Use Settings or Recovery Key to update credentials.".into());
+    }
+
     let raw_username = payload.username.trim();
     let username = if raw_username.is_empty() { "admin" } else { raw_username };
     let pwd = payload.password.trim();
@@ -9601,6 +9886,7 @@ pub fn change_password(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     change_password_internal(&conn, &current_password, &new_password)
 }
 
@@ -9650,6 +9936,7 @@ pub fn disable_password(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     disable_password_internal(&conn, &current_password)
 }
 
@@ -9693,6 +9980,7 @@ pub fn get_recovery_code(
 ) -> Result<String, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     get_recovery_code_internal(&conn, password.as_deref())
 }
 
@@ -9708,6 +9996,7 @@ pub fn create_pre_update_backup(
 ) -> Result<String, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let path = create_pre_update_backup_internal(&conn, &version)?;
     DatabaseManager::log_audit(
         &conn,

@@ -27,6 +27,7 @@ import type {
   BankAccount,
   BusinessLoan,
   BusinessLoanTransaction,
+  CreateBusinessLoanPayload,
   LoanTransactionPayload,
   SupplierPaymentPayload,
   RecurringBill,
@@ -160,6 +161,8 @@ export const api = {
     invoke<BusinessLoanTransaction[]>("list_business_loan_transactions", { loanId }),
   saveBusinessLoan: (loan: BusinessLoan) =>
     invoke<BusinessLoan>("save_business_loan", { loan }),
+  createBusinessLoanWithDrawdown: (payload: CreateBusinessLoanPayload) =>
+    invoke<BusinessLoan>("create_business_loan_with_drawdown", { payload }),
   recordLoanTransaction: (payload: LoanTransactionPayload) =>
     invoke<boolean>("record_loan_transaction", { payload }),
 

@@ -32,14 +32,16 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
   onClose,
 }) => {
   const { invoice, items } = invoiceDetail;
+  const effTaxPreset = invoice.tax_preset || settings.tax_preset;
+  const effTaxMode = invoice.tax_mode || settings.tax_mode;
   const showTaxBreakdown = invoice.invoice_type !== "SALE" || (settings.show_tax_on_invoice ?? true);
-  const simpleTaxFooter = invoice.invoice_type === "SALE" && settings.tax_preset === "NO_TAX"
-    ? "Taxes are included in item prices."
-    : invoice.invoice_type === "SALE" && !showTaxBreakdown && settings.tax_mode === "INCLUSIVE" && (settings.default_tax_rate ?? 0) > 0
+  const simpleTaxFooter = invoice.invoice_type === "SALE" && (invoice.tax_amount || 0) <= 0.001 && effTaxPreset === "NO_TAX"
+    ? "No tax charged (Unregistered / Tax-Exempt bill)."
+    : invoice.invoice_type === "SALE" && !showTaxBreakdown && effTaxMode === "INCLUSIVE" && (invoice.tax_amount || 0) > 0.001
       ? "Applicable taxes included in item prices."
       : "";
   const { formatCurrency } = useCurrency();
-  const isInclusiveSale = settings.tax_mode === "INCLUSIVE" && invoice.invoice_type === "SALE";
+  const isInclusiveSale = effTaxMode === "INCLUSIVE" && invoice.invoice_type === "SALE";
   const hasGrossDiscount = (invoice.gross_discount_amount || 0) > 0;
   const displayedDiscount = hasGrossDiscount ? invoice.gross_discount_amount! : invoice.discount_amount;
   const totalBeforeDiscount = invoice.total_amount + (invoice.gross_discount_amount || 0);
@@ -336,6 +338,8 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                         notes: invoice.notes,
                         paper_width: docFormat === "58mm" ? "58mm" : "80mm",
                         open_drawer: settings.open_cash_drawer ?? false,
+                        tax_mode: invoice.tax_mode,
+                        tax_preset: invoice.tax_preset,
                       });
                       toast({ message: msg, type: "success" });
                     } catch (err) {
@@ -611,7 +615,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                       ? "CREDIT NOTE"
                       : invoice.invoice_type === "PURCHASE"
                       ? "PURCHASE BILL"
-                      : invoice.tax_amount <= 0
+                      : (invoice.tax_amount || 0) <= 0.001
                       ? "BILL OF SUPPLY"
                       : "TAX INVOICE"}
                   </div>

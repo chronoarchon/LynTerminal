@@ -12,6 +12,7 @@ import {
   Check,
   Copy,
   Users,
+  Download,
 } from "lucide-react";
 import type { Party, Settings, Payment, CustomerAging, BankAccount, Invoice } from "../types";
 import { api } from "../services/api";
@@ -20,6 +21,8 @@ import { AppleSelect } from "./common/AppleSelect";
 import { useCurrency } from "../context/CurrencyContext";
 import { formatLocalDate } from "../utils/dateUtils";
 import { printSection } from "../utils/printSection";
+import { downloadCsv } from "../utils/csvExport";
+import { formatUdhaarReminderText, copyShareText } from "../utils/shareSummary";
 
 interface PartiesViewProps {
   parties: Party[];
@@ -290,13 +293,40 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={openCreateParty}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold shadow-xs transition apple-press cursor-pointer self-start sm:self-auto"
-        >
-          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-          <span>New Contact</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              downloadCsv(
+                `parties-${formatLocalDate()}`,
+                ["Name", "Type", "Phone", "Email", "Address", "Tax/GSTIN", "Opening Balance", "Current Balance"],
+                filteredParties.map((p) => [
+                  p.name,
+                  p.party_type,
+                  p.phone,
+                  p.email,
+                  p.address,
+                  p.tax_number,
+                  p.opening_balance,
+                  p.current_balance,
+                ])
+              );
+              toast({ message: `Exported ${filteredParties.length} contacts`, type: "success" });
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            onClick={openCreateParty}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold shadow-xs transition apple-press cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>New Contact</span>
+          </button>
+        </div>
       </div>
 
       {/* Summary KPI Badges */}
@@ -457,6 +487,30 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
                           className="px-2 py-1 rounded-lg bg-[#0071E3] text-white hover:bg-[#0077ED] text-[11px] font-semibold transition apple-press"
                         >
                           {isCust ? "Collect" : "Pay"}
+                        </button>
+                      )}
+                      {isCust && party.current_balance > 0.005 && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const msg = formatUdhaarReminderText({
+                              businessName: settings.business_name,
+                              phone: settings.phone,
+                              currencySymbol: currency,
+                              partyName: party.name,
+                              balanceDue: party.current_balance,
+                              pendingBillsCount: aging?.overdue_invoices_count,
+                            });
+                            const ok = await copyShareText(msg);
+                            toast({
+                              message: ok ? `Copied payment reminder for ${party.name}` : "Clipboard unavailable",
+                              type: ok ? "success" : "error",
+                            });
+                          }}
+                          title="Copy Payment Reminder (WhatsApp / SMS)"
+                          className="p-1.5 rounded-lg text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.05] cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
                         </button>
                       )}
                       <button

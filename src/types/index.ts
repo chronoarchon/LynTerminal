@@ -80,6 +80,8 @@ export interface ReceiptPrintPayload {
   paper_width?: string | null;
   open_drawer?: boolean | null;
   force_show_tax?: boolean;
+  tax_mode?: string;
+  tax_preset?: string;
 }
 
 export interface Item {
@@ -133,6 +135,8 @@ export interface Invoice {
   notes: string;
   created_at: string;
   reference?: string | null;
+  tax_mode?: string;
+  tax_preset?: string;
 }
 
 export interface InvoiceItem {
@@ -233,6 +237,8 @@ export interface AuditLog {
 
 export interface DashboardSummary {
   total_sales: number;
+  net_sales_ex_tax?: number;
+  total_tax_collected?: number;
   total_purchases: number;
   cogs?: number;
   total_receivables: number;
@@ -465,6 +471,19 @@ export interface LoanTransactionPayload {
   account_type: "BANK" | "CASH";
   bank_account_id?: string | null;
   notes: string;
+}
+
+export interface CreateBusinessLoanPayload {
+  loan_name: string;
+  lender_name: string;
+  principal_amount: number;
+  interest_rate: number;
+  monthly_emi: number;
+  disbursed_date: string;
+  due_date: string;
+  notes: string;
+  account_type: "BANK" | "CASH";
+  bank_account_id?: string | null;
 }
 
 export interface BusinessLoanTransaction {

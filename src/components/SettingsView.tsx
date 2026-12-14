@@ -245,6 +245,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [backupSuccessMessage, setBackupSuccessMessage] = useState("");
   const { alert, confirm, toast } = useAppleDialog();
 
+  // Category navigation & backup pagination (keeps Settings scroll lag-free)
+  type SettingsCategory = "all" | "store" | "tax" | "checkout" | "capital" | "security";
+  const [activeCategory, setActiveCategory] = useState<SettingsCategory>("all");
+  const [showAllBackups, setShowAllBackups] = useState(false);
+  const showSection = (cat: Exclude<SettingsCategory, "all">) =>
+    activeCategory === "all" || activeCategory === cat;
+
   // Security & Master Auth states
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [pwModalMode, setPwModalMode] = useState<"pin" | "forgot">("pin");
@@ -683,14 +690,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {saveSuccess && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200/60 flex items-center gap-2 text-xs text-emerald-700 font-semibold animate-in fade-in duration-150">
+        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200/60 flex items-center gap-2 text-xs text-emerald-700 font-semibold">
           <CheckCircle className="w-4 h-4" />
           <span>Preferences successfully saved to local SQLite database</span>
         </div>
       )}
 
+      {/* Fast Category Filter Bar */}
+      <div className="flex flex-wrap items-center gap-1.5 pb-1">
+        {(
+          [
+            { id: "all", label: "All Sections" },
+            { id: "store", label: "Store & Charges" },
+            { id: "tax", label: "Currency & GST" },
+            { id: "checkout", label: "Checkout & Printers" },
+            { id: "capital", label: "Capital & Liquidity" },
+            { id: "security", label: "Security & Backups" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveCategory(tab.id)}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+              activeCategory === tab.id
+                ? "bg-[#1D1D1F] text-white shadow-2xs"
+                : "bg-white border border-black/[0.08] text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-[#FAFAFC]"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {showSection("store") && (
+        <>
       {/* SECTION 1: Store Branding & Identification */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4">
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
         <div className="flex items-center gap-2 border-b border-black/[0.06] pb-3">
           <Building className="w-4 h-4 text-black" />
           <h2 className="text-sm font-semibold text-[#1D1D1F]">
@@ -891,7 +927,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* SECTION 1.5: POS Additional Charges */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4">
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
         <div className="flex items-center gap-2 border-b border-black/[0.06] pb-3">
           <Receipt className="w-4 h-4 text-black" />
           <div>
@@ -937,9 +973,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
         <p className="text-[10px] text-amber-700">Set the correct GST rate and SAC for each service with your tax adviser. A taxable charge needs a valid six-digit SAC before GST POS can save it.</p>
       </div>
+        </>
+      )}
 
+      {showSection("tax") && (
+        <>
       {/* SECTION 2: Currency & International Tax Presets */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4">
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
         <div className="flex items-center gap-2 border-b border-black/[0.06] pb-3">
           <Globe className="w-4 h-4 text-black" />
           <h2 className="text-sm font-semibold text-[#1D1D1F]">
@@ -1040,7 +1080,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* INDIAN GST & STATUTORY ACCOUNTING (Visible ONLY when active currency is INR) */}
       {formData.currency_code === "INR" && (
-        <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4 border border-[#FF9500]/30 bg-gradient-to-b from-white to-[#FFF9F2]/20">
+        <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4 border border-[#FF9500]/30 bg-white">
           <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-[#FF9500]/10 text-[#FF9500] flex items-center justify-center">
@@ -1105,7 +1145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           {gstForm.is_enabled && (
-            <div className="space-y-4 pt-1 animate-in fade-in duration-200">
+            <div className="space-y-4 pt-1">
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
@@ -1285,9 +1325,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
     </div>
   )}
+        </>
+      )}
 
+      {showSection("checkout") && (
+        <>
       {/* SECTION: Payment Methods & Custom Gateways */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4">
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
         <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-black/5 text-black flex items-center justify-center border border-black/10">
@@ -1443,7 +1487,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* SECTION 3: Receipt Formatting, Printers & Hardware Defaults */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-5">
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] pb-3">
           <div className="flex items-center gap-2">
             <Printer className="w-4 h-4 text-black" />
@@ -1718,9 +1762,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
       </div>
+        </>
+      )}
 
       {/* SECTION: Capital & Liquidity Management */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-6">
+      {showSection("capital") && (
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-6">
         <div className="flex flex-wrap items-center justify-between border-b border-black/[0.06] pb-3 gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-black/5 text-black flex items-center justify-center shrink-0 border border-black/10">
@@ -2009,9 +2056,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+      )}
 
+      {showSection("security") && (
+        <>
       {/* SECTION: Workstation Security & Sovereign Privacy Charter */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4">
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
         <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-black" />
@@ -2118,7 +2168,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {isRecoveryPinPromptOpen && !revealedRecoveryKey && (
           <form
             onSubmit={handleSubmitRecoveryPin}
-            className="p-4 rounded-2xl bg-[#FAFAFC] border border-black/[0.08] space-y-2.5 animate-in fade-in duration-150"
+            className="p-4 rounded-2xl bg-[#FAFAFC] border border-black/[0.08] space-y-2.5"
           >
             <div className="text-xs font-semibold text-[#1D1D1F]">
               Verify Current 4-Digit PIN to View Recovery Key
@@ -2149,7 +2199,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {revealedRecoveryKey && (
-          <div className="p-4 rounded-2xl bg-neutral-900 text-white flex items-center justify-between gap-3 animate-in fade-in duration-150">
+          <div className="p-4 rounded-2xl bg-neutral-900 text-white flex items-center justify-between gap-3">
             <div>
               <div className="text-[10px] font-mono text-neutral-400 uppercase tracking-widest">
                 SOVEREIGN RECOVERY KEY
@@ -2188,7 +2238,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* SECTION 4: Safe Vault & Snapshots */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4">
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
         <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
           <div className="flex items-center gap-2">
             <HardDrive className="w-4 h-4 text-black" />
@@ -2224,26 +2274,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Loading backup snapshots...
             </div>
           ) : (
-            backups.map((b, idx) => (
-              <div
-                key={idx}
-                className="p-3 rounded-xl border border-black/[0.06] bg-[#FBFBFC] flex items-center justify-between text-xs"
-              >
-                <div>
-                  <div className="font-semibold text-[#1D1D1F] font-mono text-[11px]">{b.filename}</div>
-                  <div className="text-[10px] text-[#86868B] mt-0.5">
-                    Size: {(b.size_bytes / 1024).toFixed(1)} KB · Created: {new Date(b.created_at).toLocaleString()}
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => handleRestoreBackup(b.filepath)}
-                  className="px-2.5 py-1 rounded-lg bg-[#F5F5F7] hover:bg-[#EBEBED] text-xs font-medium text-[#1D1D1F] transition"
+            <>
+              {(showAllBackups ? backups : backups.slice(0, 10)).map((b, idx) => (
+                <div
+                  key={b.filepath || idx}
+                  className="p-3 rounded-xl border border-black/[0.06] bg-[#FBFBFC] flex items-center justify-between text-xs"
                 >
-                  Restore
+                  <div>
+                    <div className="font-semibold text-[#1D1D1F] font-mono text-[11px]">{b.filename}</div>
+                    <div className="text-[10px] text-[#86868B] mt-0.5">
+                      Size: {(b.size_bytes / 1024).toFixed(1)} KB · Created: {new Date(b.created_at).toLocaleString()}
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => handleRestoreBackup(b.filepath)}
+                    className="px-2.5 py-1 rounded-lg bg-[#F5F5F7] hover:bg-[#EBEBED] text-xs font-medium text-[#1D1D1F] transition"
+                  >
+                    Restore
+                  </button>
+                </div>
+              ))}
+              {backups.length > 10 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllBackups((prev) => !prev)}
+                  className="w-full py-2 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-xs font-semibold text-[#1D1D1F] transition cursor-pointer"
+                >
+                  {showAllBackups ? "Show Latest 10 Snapshots" : `Show All ${backups.length} Snapshots`}
                 </button>
-              </div>
-            ))
+              )}
+            </>
           )}
 
           {!loadingBackups && backups.length === 0 && (
@@ -2255,7 +2316,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* SECTION: Commercial Licensing */}
-      <div className="apple-card p-5 sm:p-6 rounded-3xl space-y-4">
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
         <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-neutral-800" />
@@ -2339,6 +2400,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {/* CURRENCY SWITCH CONFIRM MODAL */}
       {pendingCurrency && (

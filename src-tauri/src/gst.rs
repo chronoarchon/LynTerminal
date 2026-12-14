@@ -389,11 +389,10 @@ pub struct Gstr1HsnSummary {
 struct OutwardReportLines<'conn> {
     gst: Statement<'conn>,
     core: Statement<'conn>,
-    inclusive: bool,
 }
 
 impl<'conn> OutwardReportLines<'conn> {
-    fn new(conn: &'conn Connection, inclusive: bool) -> rusqlite::Result<Self> {
+    fn new(conn: &'conn Connection) -> rusqlite::Result<Self> {
         Ok(Self {
             gst: conn.prepare(
                 "SELECT gi.hsn_code, COALESCE(ii.item_name, 'Goods / Services'),
@@ -410,16 +409,16 @@ impl<'conn> OutwardReportLines<'conn> {
                  FROM invoice_items ii LEFT JOIN gst_items gi ON ii.item_id = gi.item_id
                  WHERE ii.invoice_id = ?1 ORDER BY ii.rowid",
             )?,
-            inclusive,
         })
     }
 
-    fn for_invoice(
+    fn for_invoice_with_mode(
         &mut self,
         id: &str,
         subtotal: f64,
         taxable: f64,
         tax: (f64, f64, f64, f64),
+        inclusive_mode: bool,
     ) -> rusqlite::Result<Vec<Gstr1HsnSummary>> {
         let rows = self.gst.query_map([id], |r| {
             Ok(Gstr1HsnSummary {
@@ -460,7 +459,7 @@ impl<'conn> OutwardReportLines<'conn> {
             ))
         })?.collect::<rusqlite::Result<Vec<_>>>()?;
         let line_total: f64 = core.iter().map(|(line, _, _)| line.total_value).sum();
-        let inclusive = self.inclusive && subtotal < line_total - 0.005;
+        let inclusive = inclusive_mode && subtotal < line_total - 0.005;
         let mut taxable_weight = 0.0;
         let mut tax_weight = 0.0;
         for (line, unit_price, discount) in &mut core {
@@ -873,13 +872,22 @@ pub fn create_gst_invoice_internal(
         String::new()
     };
 
+    let (inv_tax_mode, inv_tax_preset): (String, String) = tx
+        .query_row(
+            "SELECT COALESCE(tax_mode, 'EXCLUSIVE'), COALESCE(tax_preset, 'CUSTOM') FROM settings WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or_else(|_| ("EXCLUSIVE".into(), "CUSTOM".into()));
+
     tx.execute(
         "INSERT INTO invoices (
             id, invoice_number, invoice_type, party_id, party_name,
             invoice_date, due_date, subtotal, discount_amount, tax_amount,
             total_amount, paid_amount, status, payment_method, notes,
-            created_at, reference, bank_account_id, gross_discount_amount, discount_percent
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+            created_at, reference, bank_account_id, gross_discount_amount, discount_percent,
+            tax_mode, tax_preset
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         params![
             invoice_id,
             invoice_number,
@@ -901,6 +909,8 @@ pub fn create_gst_invoice_internal(
             effective_bank_id,
             payload.gross_discount_amount,
             payload.discount_percent,
+            inv_tax_mode,
+            inv_tax_preset,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -1019,7 +1029,7 @@ pub fn create_gst_invoice_internal(
                     "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
 
                 let current: f64 = tx
                     .query_row(
@@ -1027,7 +1037,7 @@ pub fn create_gst_invoice_internal(
                         params![it_id],
                         |r| r.get(0),
                     )
-                    .unwrap_or(0.0);
+                    .map_err(|e| e.to_string())?;
 
                 tx.execute(
                     "INSERT INTO stock_movements (
@@ -1046,13 +1056,13 @@ pub fn create_gst_invoice_internal(
                         format!("GST Tax Invoice #{}", invoice_number),
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             } else if payload.invoice_type == "PURCHASE" || payload.invoice_type == "RETURN" {
                 tx.execute(
                     "UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
 
                 let current: f64 = tx
                     .query_row(
@@ -1060,7 +1070,7 @@ pub fn create_gst_invoice_internal(
                         params![it_id],
                         |r| r.get(0),
                     )
-                    .unwrap_or(0.0);
+                    .map_err(|e| e.to_string())?;
 
                 let (mov_type, mov_note) = if payload.invoice_type == "RETURN" {
                     ("RETURN", format!("GST Credit Note / Return #{}", invoice_number))
@@ -1085,7 +1095,7 @@ pub fn create_gst_invoice_internal(
                         mov_note,
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         }
 
@@ -1133,7 +1143,7 @@ pub fn create_gst_invoice_internal(
                 "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
                 params![unpaid, p_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
 
             if payload.paid_amount > 0.0 {
                 let payment_id = Uuid::new_v4().to_string();
@@ -1156,7 +1166,7 @@ pub fn create_gst_invoice_internal(
                         effective_bank_id,
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
 
                 tx.execute(
                     "INSERT INTO bill_settlements (
@@ -1172,14 +1182,14 @@ pub fn create_gst_invoice_internal(
                         "Settled at bill generation",
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         } else if payload.invoice_type == "PURCHASE" {
             tx.execute(
                 "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![unpaid, p_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
 
             if payload.paid_amount > 0.0 {
                 let payment_id = Uuid::new_v4().to_string();
@@ -1202,7 +1212,7 @@ pub fn create_gst_invoice_internal(
                         effective_bank_id,
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
 
                 tx.execute(
                     "INSERT INTO bill_settlements (
@@ -1218,14 +1228,14 @@ pub fn create_gst_invoice_internal(
                         "Settled at bill entry",
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         } else if payload.invoice_type == "RETURN" {
             tx.execute(
                 "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![unpaid, p_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
 
             if payload.paid_amount > 0.0 {
                 let payment_id = Uuid::new_v4().to_string();
@@ -1248,7 +1258,7 @@ pub fn create_gst_invoice_internal(
                         effective_bank_id,
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         }
     }
@@ -1265,18 +1275,21 @@ pub fn create_gst_invoice_internal(
                 0.0
             };
             if bank_delta != 0.0 {
-                if !effective_bank_id.is_empty() {
+                let updated = if !effective_bank_id.is_empty() {
                     tx.execute(
                         "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
                         params![bank_delta, effective_bank_id],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?
                 } else {
                     tx.execute(
                         "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
                         params![bank_delta],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?
+                };
+                if !effective_bank_id.is_empty() && updated != 1 {
+                    return Err("Selected bank account does not exist".into());
                 }
             }
         }
@@ -1336,6 +1349,8 @@ pub fn create_gst_invoice_internal(
         notes: payload.notes,
         created_at: now,
         reference: payload.reference,
+        tax_mode: inv_tax_mode,
+        tax_preset: inv_tax_preset,
     };
 
     Ok(CompleteGstInvoice {
@@ -1352,7 +1367,8 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
                 invoice_date, due_date, subtotal, discount_amount,
                 tax_amount, total_amount, paid_amount, status,
                 payment_method, notes, created_at, reference,
-                gross_discount_amount, discount_percent
+                gross_discount_amount, discount_percent,
+                COALESCE(tax_mode, ''), COALESCE(tax_preset, '')
          FROM invoices WHERE id = ?1",
         params![invoice_id],
         |row| {
@@ -1376,6 +1392,8 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
                 reference: row.get(16)?,
                 gross_discount_amount: row.get(17)?,
                 discount_percent: row.get(18)?,
+                tax_mode: row.get(19)?,
+                tax_preset: row.get(20)?,
             })
         },
     )
@@ -2273,7 +2291,8 @@ pub fn get_gstr1_report_internal(
                     COALESCE(g.igst_amount, 0.0),
                     COALESCE(g.cess_amount, 0.0),
                     COALESCE(source.invoice_date, i.invoice_date),
-                    COALESCE(source.total_amount, i.total_amount)
+                    COALESCE(source.total_amount, i.total_amount),
+                    COALESCE(i.tax_mode, '')
              FROM invoices i
              LEFT JOIN invoices source ON i.return_of_invoice_id = source.id
              LEFT JOIN gst_invoices g ON i.id = g.invoice_id
@@ -2282,6 +2301,7 @@ pub fn get_gstr1_report_internal(
              WHERE i.invoice_type IN ('SALE', 'RETURN')
                AND i.status != 'CANCELLED'
                AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
+               AND NOT (UPPER(COALESCE(i.tax_preset, '')) = 'NO_TAX' AND g.invoice_id IS NULL AND ABS(i.tax_amount) <= 0.001)
                AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')
              ORDER BY i.invoice_date ASC, i.invoice_number ASC",
         )
@@ -2342,6 +2362,7 @@ pub fn get_gstr1_report_internal(
                 cess,
                 r.get::<_, String>(20)?,
                 r.get::<_, f64>(21)?,
+                r.get::<_, String>(22)?,
             ))
         })
         .map_err(|e| e.to_string())?;
@@ -2361,7 +2382,7 @@ pub fn get_gstr1_report_internal(
     let mut min_inv = String::new();
     let mut max_inv = String::new();
 
-    let mut report_lines = OutwardReportLines::new(conn, is_tax_inclusive).map_err(|e| e.to_string())?;
+    let mut report_lines = OutwardReportLines::new(conn).map_err(|e| e.to_string())?;
     let mut hsn = std::collections::BTreeMap::<(String, String, i64), Gstr1HsnSummary>::new();
 
     for row in rows {
@@ -2384,7 +2405,13 @@ pub fn get_gstr1_report_internal(
             cess,
             source_date,
             source_total,
+            inv_tax_mode,
         ) = row.map_err(|e| e.to_string())?;
+        let row_inclusive = if inv_tax_mode.trim().is_empty() {
+            is_tax_inclusive
+        } else {
+            inv_tax_mode.eq_ignore_ascii_case("INCLUSIVE")
+        };
 
         let sign = if inv_type == "RETURN" { -1.0 } else { 1.0 };
 
@@ -2404,7 +2431,7 @@ pub fn get_gstr1_report_internal(
         total_cess += sign * cess;
 
         let lines = report_lines
-            .for_invoice(&inv_id, subtotal, taxable, (igst, cgst, sgst, cess))
+            .for_invoice_with_mode(&inv_id, subtotal, taxable, (igst, cgst, sgst, cess), row_inclusive)
             .map_err(|e| e.to_string())?;
         for line in &lines {
             let rate_bps = (line.tax_rate * 100.0).round() as i64;
@@ -2627,7 +2654,8 @@ pub fn get_gstr3b_report_internal(
                         COALESCE(g.cess_amount, 0.0),
                         COALESCE(gp.state_code, ''),
                         COALESCE(NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), ''),
-                        i.tax_amount
+                        i.tax_amount,
+                        COALESCE(i.tax_mode, '')
                  FROM invoices i
                  LEFT JOIN gst_invoices g ON i.id = g.invoice_id
                  LEFT JOIN gst_parties gp ON i.party_id = gp.party_id
@@ -2635,11 +2663,12 @@ pub fn get_gstr3b_report_internal(
                  WHERE i.invoice_type IN ('SALE', 'RETURN')
                    AND i.status != 'CANCELLED'
                    AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
+                   AND NOT (UPPER(COALESCE(i.tax_preset, '')) = 'NO_TAX' AND g.invoice_id IS NULL AND ABS(i.tax_amount) <= 0.001)
                    AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
             )
             .map_err(|e| e.to_string())?;
 
-        let mut report_lines = OutwardReportLines::new(conn, is_tax_inclusive).map_err(|e| e.to_string())?;
+        let mut report_lines = OutwardReportLines::new(conn).map_err(|e| e.to_string())?;
 
         let rows = out_stmt
             .query_map(params![start_date, end_date], |r| {
@@ -2666,6 +2695,7 @@ pub fn get_gstr3b_report_internal(
                     cgst,
                     sgst,
                     r.get::<_, f64>(11)?,
+                    r.get::<_, String>(15)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
@@ -2683,7 +2713,13 @@ pub fn get_gstr3b_report_internal(
                 inv_cgst,
                 inv_sgst,
                 inv_cess,
+                inv_tax_mode,
             ) = row.map_err(|e| e.to_string())?;
+            let row_inclusive = if inv_tax_mode.trim().is_empty() {
+                is_tax_inclusive
+            } else {
+                inv_tax_mode.eq_ignore_ascii_case("INCLUSIVE")
+            };
 
             if is_rcm {
                 // Outward RCM supplies are paid by recipient, not supplier's Table 3.1(a) tax liability
@@ -2706,7 +2742,7 @@ pub fn get_gstr3b_report_internal(
             }
 
             let lines = report_lines
-                .for_invoice(&inv_id, subtotal, taxable, (inv_igst, inv_cgst, inv_sgst, inv_cess))
+                .for_invoice_with_mode(&inv_id, subtotal, taxable, (inv_igst, inv_cgst, inv_sgst, inv_cess), row_inclusive)
                 .map_err(|e| e.to_string())?;
             if lines.is_empty() {
                 if inv_igst + inv_cgst + inv_sgst + inv_cess <= 0.001 {
@@ -2999,6 +3035,7 @@ pub fn save_gst_settings(
 ) -> Result<GstSettings, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    crate::commands::ensure_app_unlocked(&conn)?;
     save_gst_settings_internal(&conn, settings)
 }
 
@@ -3019,6 +3056,7 @@ pub fn save_party_gst_profile(
 ) -> Result<GstPartyProfile, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    crate::commands::ensure_app_unlocked(&conn)?;
     save_party_gst_profile_internal(&conn, profile)
 }
 
@@ -3039,6 +3077,7 @@ pub fn save_item_gst_profile(
 ) -> Result<GstItemProfile, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    crate::commands::ensure_app_unlocked(&conn)?;
     save_item_gst_profile_internal(&conn, profile)
 }
 
@@ -3047,13 +3086,14 @@ pub fn create_gst_invoice_and_backup_internal(
     payload: CreateGstInvoicePayload,
 ) -> Result<CompleteGstInvoice, String> {
     let res = create_gst_invoice_internal(conn, payload)?;
-    let _ = crate::commands::create_database_backup_internal(conn);
+    crate::commands::run_post_mutation_auto_backup(conn, None, "GST Invoice");
     Ok(res)
 }
 
 #[tauri::command]
 pub fn create_gst_invoice(
     payload: CreateGstInvoicePayload,
+    app_handle: tauri::AppHandle,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<CompleteGstInvoice, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
@@ -3061,7 +3101,10 @@ pub fn create_gst_invoice(
         return Err("7-Day Free Trial has expired. Please acquire and activate a perpetual commercial license to issue new sales and invoices.".into());
     }
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-    create_gst_invoice_and_backup_internal(&mut conn, payload)
+    crate::commands::ensure_app_unlocked(&conn)?;
+    let res = create_gst_invoice_internal(&mut conn, payload)?;
+    crate::commands::run_post_mutation_auto_backup(&conn, Some(&app_handle), "GST Invoice");
+    Ok(res)
 }
 
 #[tauri::command]
@@ -3121,6 +3164,7 @@ pub fn settle_bill_by_bill(
 ) -> Result<bool, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    crate::commands::ensure_app_unlocked(&conn)?;
     settle_bill_by_bill_internal(&mut conn, payload)
 }
 

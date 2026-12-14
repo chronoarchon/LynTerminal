@@ -13,6 +13,8 @@ import {
   Building,
   Lock,
   ExternalLink,
+  Pause,
+  Clock,
 } from "lucide-react";
 import type { Item, Party, Settings, LicenseStatus, BankAccount } from "../../types";
 import type {
@@ -43,6 +45,12 @@ import { ResultsPagination, useResultsPage } from "../../components/common/Resul
 import { resolveBillDiscount, type BillDiscountMode } from "../../utils/billDiscount";
 import { calculateChargeAmounts } from "../../utils/chargeMath";
 import {
+  loadHeldBills,
+  saveHeldBill,
+  removeHeldBill,
+  type HeldBillDraft,
+} from "../../utils/heldBills";
+import {
   calculateCounterSplit,
   createInitialSplit,
   formatSplitPaymentDescription,
@@ -56,6 +64,7 @@ interface GSTPOSBillingProps {
   items: Item[];
   parties: Party[];
   licenseStatus?: LicenseStatus | null;
+  isActive?: boolean;
   onInvoiceCreated: () => void;
   onRefreshData: () => void;
   onOpenLicenseModal?: () => void;
@@ -81,6 +90,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   items,
   parties,
   licenseStatus,
+  isActive = true,
   onInvoiceCreated,
   onRefreshData,
   onOpenLicenseModal,
@@ -125,6 +135,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const [completedInvoice, setCompletedInvoice] = useState<CompleteGstInvoice | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mobileView, setMobileView] = useState<"catalog" | "cart">("catalog");
+  const [heldBills, setHeldBills] = useState<HeldBillDraft[]>(() => loadHeldBills("gst_pos"));
+  const [showHeldMenu, setShowHeldMenu] = useState(false);
 
   const { alert, toast } = useAppleDialog();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -228,7 +240,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   };
 
   useBarcodeScanner({
-    enabled: !completedInvoice,
+    enabled: isActive && !completedInvoice,
     onScan: handleScanCode,
   });
 
@@ -641,6 +653,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             notes: result.invoice.notes,
             paper_width: settings.paper_width || "80mm",
             open_drawer: settings.open_cash_drawer ?? false,
+            tax_mode: result.invoice.tax_mode,
+            tax_preset: result.invoice.tax_preset,
           }).catch((e) => console.warn("Auto-print failed:", e));
         } else {
           setCompletedInvoice(result);
@@ -820,16 +834,141 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       >
         
         {/* Register Header */}
-        <div className="p-2.5 bg-[#FAFAFA] border-b border-black/[0.06] space-y-1.5 shrink-0">
-          <div className="flex justify-between items-center">
+        <div className="p-2.5 bg-[#FAFAFA] border-b border-black/[0.06] space-y-1.5 shrink-0 relative">
+          <div className="flex justify-between items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 font-bold text-xs text-black">
               <Receipt className="w-4 h-4 text-black" />
               <span>GST Tax Bill Register</span>
             </div>
-            <div className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#34C759]/10 text-[#34C759]">
-              {isInterstate ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)"}
+            <div className="flex items-center gap-1.5">
+              {heldBills.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHeldMenu((prev) => !prev)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold cursor-pointer hover:bg-amber-100 transition"
+                >
+                  <Clock className="w-3 h-3" />
+                  <span>Held ({heldBills.length})</span>
+                </button>
+              )}
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const customerLabel = selectedPartyId
+                      ? parties.find((p) => p.id === selectedPartyId)?.name || "Customer"
+                      : customCustomerName.trim() || "Walk-in Consumer";
+                    const updated = saveHeldBill("gst_pos", {
+                      label: customerLabel,
+                      partyId: selectedPartyId,
+                      customCustomerName,
+                      notes,
+                      discountValue: billDiscount,
+                      discountMode: billDiscountMode,
+                      deliveryChargeAmount,
+                      customChargeAmount,
+                      cart: cart.map((c) => ({
+                        item_id: c.item_id,
+                        item_name: c.item_name,
+                        hsn_code: c.hsn_code,
+                        quantity: c.quantity,
+                        unit: c.unit,
+                        unit_price: c.rate,
+                        discount_amount: c.discount_amount,
+                        tax_rate: c.tax_rate,
+                        cess_rate: c.cess_rate,
+                        is_service: c.is_service,
+                      })),
+                    });
+                    setHeldBills(updated);
+                    clearCart();
+                    setShowHeldMenu(false);
+                    toast({ message: `Parked GST bill for ${customerLabel}`, type: "info" });
+                  }}
+                  title="Park current GST cart & recall later"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-black/[0.08] hover:bg-neutral-100 text-black text-[10px] font-bold cursor-pointer transition"
+                >
+                  <Pause className="w-3 h-3" />
+                  <span>Park</span>
+                </button>
+              )}
+              <div className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#34C759]/10 text-[#34C759]">
+                {isInterstate ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)"}
+              </div>
             </div>
           </div>
+
+          {showHeldMenu && heldBills.length > 0 && (
+            <div className="absolute right-2 top-11 w-72 bg-white rounded-2xl border border-black/[0.1] shadow-xl z-40 p-2 space-y-1.5 max-h-64 overflow-y-auto">
+              <div className="flex items-center justify-between px-2 py-1 text-[10px] font-bold uppercase text-neutral-500">
+                <span>Parked GST Bills ({heldBills.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setShowHeldMenu(false)}
+                  className="text-neutral-500 hover:text-black"
+                >
+                  Close
+                </button>
+              </div>
+              {heldBills.map((hb) => (
+                <div
+                  key={hb.id}
+                  className="p-2 rounded-xl bg-[#FAFAFC] border border-black/[0.06] flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-black truncate">{hb.label}</div>
+                    <div className="text-[10px] text-neutral-500">
+                      {hb.cart.length} item(s) · {new Date(hb.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCart(
+                          hb.cart.map((line) => ({
+                            item_id: line.item_id,
+                            item_name: line.item_name,
+                            hsn_code: line.hsn_code || "8471",
+                            quantity: line.quantity,
+                            unit: line.unit,
+                            rate: line.unit_price,
+                            discount_amount: line.discount_amount ?? 0,
+                            tax_rate: line.tax_rate,
+                            cess_rate: line.cess_rate ?? 0,
+                            is_service: Boolean(line.is_service),
+                          }))
+                        );
+                        setSelectedPartyId(hb.partyId || "");
+                        setCustomCustomerName(hb.customCustomerName || "");
+                        setNotes(hb.notes || "");
+                        setBillDiscountMode(hb.discountMode || "AMOUNT");
+                        setBillDiscount(hb.discountValue || 0);
+                        setDeliveryChargeAmount(hb.deliveryChargeAmount || 0);
+                        setShowDeliveryChargeInput((hb.deliveryChargeAmount || 0) > 0);
+                        setCustomChargeAmount(hb.customChargeAmount || 0);
+                        setShowCustomChargeInput((hb.customChargeAmount || 0) > 0);
+                        setHeldBills(removeHeldBill("gst_pos", hb.id));
+                        setShowHeldMenu(false);
+                        toast({ message: `Recalled GST bill for ${hb.label}`, type: "success" });
+                      }}
+                      className="px-2 py-1 rounded-lg bg-[#0071E3] text-white text-[10px] font-semibold cursor-pointer"
+                    >
+                      Recall
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeldBills(removeHeldBill("gst_pos", hb.id))}
+                      className="p-1 text-neutral-400 hover:text-[#FF3B30] cursor-pointer"
+                      title="Discard parked bill"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Party Selector & Place of Supply */}
           <div className="grid grid-cols-2 gap-2 pt-1">

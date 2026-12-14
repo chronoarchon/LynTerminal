@@ -47,7 +47,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
     return {
       item,
       gstItem,
-      gross: chargeGrossBeforeDiscount(item.unit_price, item.quantity, gstItem?.tax_rate ?? item.tax_rate, settings.tax_mode === "INCLUSIVE"),
+      gross: chargeGrossBeforeDiscount(item.unit_price, item.quantity, gstItem?.tax_rate ?? item.tax_rate, (invoice.tax_mode || settings.tax_mode) === "INCLUSIVE"),
     };
   });
   const itemsTotalBeforeDiscount = Math.round((totalBeforeDiscount - chargeRows.reduce((sum, row) => sum + row.gross, 0)) * 100) / 100;
@@ -394,6 +394,8 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                         notes: invoice.notes,
                         paper_width: docFormat === "58mm" ? "58mm" : "80mm",
                         open_drawer: settings.open_cash_drawer ?? false,
+                        tax_mode: invoice.tax_mode,
+                        tax_preset: invoice.tax_preset,
                       });
                       toast({ message: msg, type: "success" });
                     } catch (err) {
@@ -469,7 +471,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                     ? "PURCHASE BILL"
                     : !isRegisteredSeller
                     ? "RETAIL INVOICE"
-                    : invoice.tax_amount <= 0 && !effectiveGst.gst_composition
+                    : (invoice.tax_amount || 0) <= 0.001 && !effectiveGst.gst_composition
                     ? "BILL OF SUPPLY"
                     : effectiveGst.gst_composition
                     ? "BILL OF SUPPLY (COMPOSITION)"

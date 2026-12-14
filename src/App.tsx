@@ -3,7 +3,7 @@ import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { MobileNavBar } from "./components/MobileNavBar";
 import { AppLockScreen } from "./components/AppLockScreen";
-import { AppleDialogProvider } from "./components/common/AppleDialog";
+import { AppleDialogProvider, useAppleDialog } from "./components/common/AppleDialog";
 import ErrorBoundary from "./components/common/ErrorBoundary";
 import { CurrencyProvider } from "./context/CurrencyContext";
 import { gstApi } from "./modules/india_gst/gstApi";
@@ -122,6 +122,8 @@ export function AppContent() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
+  const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set([activeTab]));
+  const { toast } = useAppleDialog();
   const [isLicenseModalOpen, setIsLicenseModalOpen] = useState(() => {
     if (typeof window !== "undefined") {
       const p = new URLSearchParams(window.location.search).get("modal");
@@ -228,6 +230,29 @@ export function AppContent() {
     }
   }, [loadDashboardDetails]);
 
+  const refreshOperationalData = useCallback(async () => {
+    const request = ++dataRequest.current;
+    dashboardRequest.current++;
+    try {
+      const refreshDashboard = isDashboardActive.current;
+      dashboardRequested.current = refreshDashboard;
+      const [itemsResult, partiesResult, invoicesResult, summaryResult] = await Promise.allSettled([
+        api.listItems(),
+        api.listParties(),
+        api.listInvoices(),
+        api.getDashboardSummary(),
+        refreshDashboard ? loadDashboardDetails() : Promise.resolve(),
+      ]);
+      if (request !== dataRequest.current) return;
+      if (itemsResult.status === "fulfilled") setItems(itemsResult.value);
+      if (partiesResult.status === "fulfilled") setParties(partiesResult.value);
+      if (invoicesResult.status === "fulfilled") setInvoices(invoicesResult.value);
+      if (summaryResult.status === "fulfilled") setSummary(summaryResult.value);
+    } catch (err) {
+      console.error("Error refreshing operational data:", err);
+    }
+  }, [loadDashboardDetails]);
+
   const handleUnlocked = useCallback(() => {
     setIsLocked(false);
     void loadAllData();
@@ -236,6 +261,37 @@ export function AppContent() {
   useEffect(() => {
     void loadAllData();
   }, [loadAllData]);
+
+  useEffect(() => {
+    setVisitedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      import("@tauri-apps/api/event")
+        .then(({ listen }) =>
+          listen<string>("backup-warning", (event) => {
+            toast({
+              message: String(event.payload || "Automatic database backup failed."),
+              type: "error",
+            });
+          })
+        )
+        .then((fn) => {
+          unlisten = fn;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [toast]);
 
   useEffect(() => {
     isDashboardActive.current = activeTab === "dashboard";
@@ -362,10 +418,11 @@ export function AppContent() {
     );
   }
 
-  const renderContent = () => {
-    switch (activeTab) {
-      case "dashboard":
-        return (
+  const renderCachedViews = () => {
+    const viewConfigs: { id: string; node: React.ReactNode }[] = [
+      {
+        id: "dashboard",
+        node: (
           <DashboardView
             summary={summary}
             settings={settings}
@@ -376,80 +433,101 @@ export function AppContent() {
             expenses={dashboardDetails.expenses}
             gstSettings={gstSettings}
             onNavigate={setActiveTab}
-            onRefresh={loadAllData}
+            onRefresh={refreshOperationalData}
           />
-        );
-      case "pos":
-        return (
+        ),
+      },
+      {
+        id: "pos",
+        node: (
           <POSBilling
             settings={settings}
             items={items}
             parties={parties}
             licenseStatus={licenseStatus}
-            onInvoiceCreated={loadAllData}
-            onRefreshData={loadAllData}
+            isActive={activeTab === "pos"}
+            onInvoiceCreated={refreshOperationalData}
+            onRefreshData={refreshOperationalData}
             onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
           />
-        );
-      case "inventory":
-        return (
+        ),
+      },
+      {
+        id: "inventory",
+        node: (
           <InventoryView
             items={items}
             settings={settings}
-            onRefresh={loadAllData}
+            onRefresh={refreshOperationalData}
           />
-        );
-      case "parties":
-        return (
+        ),
+      },
+      {
+        id: "parties",
+        node: (
           <PartiesView
             parties={parties}
             settings={settings}
-            onRefresh={loadAllData}
+            onRefresh={refreshOperationalData}
           />
-        );
-      case "invoices":
-        return (
+        ),
+      },
+      {
+        id: "invoices",
+        node: (
           <InvoicesView
             invoices={invoices}
             items={items}
             parties={parties}
             settings={settings}
-            onRefresh={loadAllData}
+            onRefresh={refreshOperationalData}
             showGst={isGstActive}
           />
-        );
-      case "expenses":
-        return (
+        ),
+      },
+      {
+        id: "expenses",
+        node: (
           <ExpensesView
             settings={settings}
-            onRefreshSummary={loadAllData}
+            onRefreshSummary={refreshOperationalData}
           />
-        );
-      case "loans":
-        return <BusinessLoansView settings={settings} onRefresh={loadAllData} />;
-      case "staff":
-        return (
+        ),
+      },
+      {
+        id: "loans",
+        node: <BusinessLoansView settings={settings} onRefresh={refreshOperationalData} />,
+      },
+      {
+        id: "staff",
+        node: (
           <StaffView
             settings={settings}
-            onRefreshAll={loadAllData}
+            onRefreshAll={refreshOperationalData}
           />
-        );
-      case "reports":
-        return (
+        ),
+      },
+      {
+        id: "reports",
+        node: (
           <ReportsView
             settings={settings}
             summary={summary}
           />
-        );
-      case "audit":
-        return (
+        ),
+      },
+      {
+        id: "audit",
+        node: (
           <AuditLogView
             settings={settings}
             onRefreshAll={loadAllData}
           />
-        );
-      case "settings":
-        return (
+        ),
+      },
+      {
+        id: "settings",
+        node: (
           <SettingsView
             settings={settings}
             gstSettings={gstSettings}
@@ -458,47 +536,71 @@ export function AppContent() {
             onLockApp={handleLockApp}
             onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
           />
-        );
-      case "gst_hub":
-        return gstSettings ? (
-          <AccountingHub
-            settings={settings}
-            gstSettings={gstSettings}
-            onNavigateTab={setActiveTab}
-          />
-        ) : (
-          <ViewFallback />
-        );
-      case "gst_pos":
-        return gstSettings ? (
-          <GSTPOSBilling
-            settings={settings}
-            gstSettings={gstSettings}
-            items={items}
-            parties={parties}
-            licenseStatus={licenseStatus}
-            onInvoiceCreated={loadAllData}
-            onRefreshData={loadAllData}
-            onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
-          />
-        ) : (
-          <ViewFallback />
-        );
-      case "gst_credit":
-        return (
-          <CreditManagementView
-            settings={settings}
-            parties={parties}
-            onRefresh={loadAllData}
-          />
-        );
-      case "gstr1":
-        return <GSTR1ReportView />;
-      case "gstr3b":
-        return <GSTR3BReportView />;
-      default:
-        return null;
+        ),
+      },
+    ];
+
+    if (gstSettings) {
+      viewConfigs.push(
+        {
+          id: "gst_hub",
+          node: (
+            <AccountingHub
+              settings={settings}
+              gstSettings={gstSettings}
+              onNavigateTab={setActiveTab}
+            />
+          ),
+        },
+        {
+          id: "gst_pos",
+          node: (
+            <GSTPOSBilling
+              settings={settings}
+              gstSettings={gstSettings}
+              items={items}
+              parties={parties}
+              licenseStatus={licenseStatus}
+              isActive={activeTab === "gst_pos"}
+              onInvoiceCreated={refreshOperationalData}
+              onRefreshData={refreshOperationalData}
+              onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
+            />
+          ),
+        },
+        {
+          id: "gst_credit",
+          node: (
+            <CreditManagementView
+              settings={settings}
+              parties={parties}
+              onRefresh={refreshOperationalData}
+            />
+          ),
+        },
+        { id: "gstr1", node: <GSTR1ReportView /> },
+        { id: "gstr3b", node: <GSTR3BReportView /> }
+      );
     }
+
+    return viewConfigs
+      .filter((view) => visitedTabs.has(view.id) || activeTab === view.id)
+      .map((view) => {
+        const isCurrent = activeTab === view.id;
+        return (
+          <div key={view.id} className={isCurrent ? "contents" : "hidden"} aria-hidden={!isCurrent}>
+            <ErrorBoundary
+              resetKey={view.id}
+              fallbackTitle="View failed to load"
+              onReset={refreshOperationalData}
+            >
+              <Suspense fallback={<ViewFallback />}>
+                {view.node}
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+        );
+      });
   };
 
   return (
@@ -539,15 +641,7 @@ export function AppContent() {
                 : "main-scroll-container overflow-y-auto p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8"
             }`}
           >
-            <ErrorBoundary
-              resetKey={activeTab}
-              fallbackTitle="View failed to load"
-              onReset={loadAllData}
-            >
-              <Suspense fallback={<ViewFallback />}>
-                {renderContent()}
-              </Suspense>
-            </ErrorBoundary>
+            {renderCachedViews()}
           </main>
 
           {/* Mobile Bottom Navigation Bar (Shows on screens < lg) */}

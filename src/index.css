@@ -121,9 +121,13 @@
   /* Primary app scroller: GPU-composited, zero-stutter native scroll */
   .main-scroll-container {
     overscroll-behavior-y: contain;
-    will-change: scroll-position;
     -webkit-overflow-scrolling: touch;
     scroll-behavior: auto;
+  }
+
+  .settings-scroll-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 340px;
   }
 
   /* Nested scrollable panels must chain wheel events to parent when reaching bounds */

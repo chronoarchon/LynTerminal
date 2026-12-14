@@ -169,14 +169,21 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
       periodExpenseRows.reduce((sum, exp) => sum + exp.amount, 0) * 100
     ) / 100;
 
+    // Period tax-exclusive revenue calculation (strip collected tax so P&L never overstates profit)
+    const periodTaxCollected = Math.round((
+      periodSaleInvoices.reduce((sum, inv) => sum + (inv.tax_amount || 0), 0) -
+      periodReturns.reduce((sum, inv) => sum + (inv.tax_amount || 0), 0)
+    ) * 100) / 100;
+    const computedNetRevenueExTax = Math.round((computedNetSales - periodTaxCollected) * 100) / 100;
+
     const useBackendAllTotals = selectedTimeRange === "all" && summary !== null;
-    const revenue = useBackendAllTotals ? summary.total_sales : computedNetSales;
+    const revenue = useBackendAllTotals ? (summary.net_sales_ex_tax ?? summary.total_sales) : computedNetRevenueExTax;
     const orderCount = useBackendAllTotals ? summary.sales_count : periodSaleInvoices.length;
     const purchases = useBackendAllTotals ? summary.total_purchases : computedPurchases;
     const operatingExpenses = useBackendAllTotals ? summary.total_expenses : computedExpenses;
     const netProfit = useBackendAllTotals
       ? summary.net_profit
-      : Math.round((revenue - purchases - operatingExpenses) * 100) / 100;
+      : Math.round((computedNetRevenueExTax - purchases - operatingExpenses) * 100) / 100;
 
     const totalOutflows = Math.round((purchases + operatingExpenses) * 100) / 100;
     const marginPercent = revenue > 0 ? Math.round((netProfit / revenue) * 100) : 0;

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 180;
+pub const CURRENT_SCHEMA_VERSION: i32 = 181;
 
 fn move_missing_data(source: &Path, destination: &Path) -> std::io::Result<()> {
     if !source.exists() {
@@ -1539,7 +1539,20 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "invoices", "gross_discount_amount", "REAL NOT NULL DEFAULT 0.0")?;
         Self::add_column_if_missing(conn, "settings", "show_tax_on_invoice", "INTEGER NOT NULL DEFAULT 1")?;
         Self::add_column_if_missing(conn, "invoices", "discount_percent", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "invoices", "tax_mode", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "invoices", "tax_preset", "TEXT NOT NULL DEFAULT ''")?;
         Self::add_column_if_missing(conn, "invoice_items", "is_additional_charge", "INTEGER NOT NULL DEFAULT 0")?;
+        conn.execute(
+            "UPDATE invoices
+             SET tax_mode = COALESCE(NULLIF(TRIM(tax_mode), ''), (SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1)),
+                 tax_preset = COALESCE(NULLIF(TRIM(tax_preset), ''), CASE
+                    WHEN EXISTS (SELECT 1 FROM gst_invoices g WHERE g.invoice_id = invoices.id) OR ABS(COALESCE(tax_amount, 0.0)) > 0.001
+                        THEN (SELECT CASE WHEN UPPER(COALESCE(tax_preset, '')) = 'NO_TAX' THEN 'INDIA_GST' ELSE COALESCE(tax_preset, 'CUSTOM') END FROM settings WHERE id = 1)
+                    ELSE (SELECT COALESCE(tax_preset, 'CUSTOM') FROM settings WHERE id = 1)
+                 END)
+             WHERE TRIM(COALESCE(tax_mode, '')) = '' OR TRIM(COALESCE(tax_preset, '')) = ''",
+            [],
+        )?;
         if old_user_version < 179 {
             // v1.7.13 stored POS charges as uncatalogued Job lines. Preserve their display type.
             conn.execute(

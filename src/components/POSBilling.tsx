@@ -18,6 +18,8 @@ import {
   AlertCircle,
   Lock,
   ExternalLink,
+  Pause,
+  Clock,
 } from "lucide-react";
 import type { Item, Party, Settings, InvoicePayload, InvoiceDetail, LicenseStatus, BankAccount } from "../types";
 import { api } from "../services/api";
@@ -43,12 +45,19 @@ import { openExternalUrl } from "../utils/openExternal";
 import { calculateInclusivePosSummary, effectivePosTaxRate } from "../utils/posMath";
 import { resolveBillDiscount, type BillDiscountMode } from "../utils/billDiscount";
 import { calculateChargeAmounts } from "../utils/chargeMath";
+import {
+  loadHeldBills,
+  saveHeldBill,
+  removeHeldBill,
+  type HeldBillDraft,
+} from "../utils/heldBills";
 
 interface POSBillingProps {
   settings: Settings;
   items: Item[];
   parties: Party[];
   licenseStatus?: LicenseStatus | null;
+  isActive?: boolean;
   onInvoiceCreated: () => void;
   onRefreshData: () => void;
   onOpenLicenseModal?: () => void;
@@ -71,6 +80,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   items,
   parties,
   licenseStatus,
+  isActive = true,
   onInvoiceCreated,
   onRefreshData,
   onOpenLicenseModal,
@@ -106,6 +116,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   const [showCustomChargeInput, setShowCustomChargeInput] = useState(false);
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [heldBills, setHeldBills] = useState<HeldBillDraft[]>(() => loadHeldBills("pos"));
+  const [showHeldMenu, setShowHeldMenu] = useState(false);
 
   // Optional preview modal
   const [previewAfterSale, setPreviewAfterSale] = useState<boolean>(() => {
@@ -224,7 +236,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   };
 
   useBarcodeScanner({
-    enabled: !showQuickAddModal && !showAddCustomerModal && !completedInvoice,
+    enabled: isActive && !showQuickAddModal && !showAddCustomerModal && !completedInvoice,
     onScan: processScannedCode,
   });
 
@@ -759,6 +771,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             notes: invoiceDetail.invoice.notes,
             paper_width: settings.paper_width || "80mm",
             open_drawer: settings.open_cash_drawer ?? false,
+            tax_mode: invoiceDetail.invoice.tax_mode,
+            tax_preset: invoiceDetail.invoice.tax_preset,
           }).catch((e) => console.warn("Auto-print failed:", e));
         } else if (!previewAfterSale) {
           setCompletedInvoice(invoiceDetail);
@@ -1064,7 +1078,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between mb-2 relative">
             <span className="text-xs font-semibold text-[#1D1D1F]">
               {billMode === "PURCHASE"
                 ? "Inward Bill"
@@ -1073,13 +1087,146 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 : "Active Ticket"}{" "}
               <span className="text-[#86868B] font-normal">({cart.length} items)</span>
             </span>
-            {cart.length > 0 && (
-              <button
-                onClick={clearCart}
-                className="text-[11px] text-[#FF3B30] hover:underline font-medium cursor-pointer"
-              >
-                Clear Ticket
-              </button>
+            <div className="flex items-center gap-2">
+              {heldBills.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHeldMenu((prev) => !prev)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold cursor-pointer hover:bg-amber-100 transition"
+                >
+                  <Clock className="w-3 h-3" />
+                  <span>Held ({heldBills.length})</span>
+                </button>
+              )}
+              {cart.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const customerLabel = selectedPartyId
+                        ? parties.find((p) => p.id === selectedPartyId)?.name || "Customer"
+                        : customCustomerName.trim() || "Walk-in Customer";
+                      const updated = saveHeldBill("pos", {
+                        label: customerLabel,
+                        billMode,
+                        partyId: selectedPartyId,
+                        customCustomerName,
+                        notes,
+                        discountValue: discountAmount,
+                        discountMode,
+                        deliveryChargeAmount,
+                        customChargeAmount,
+                        cart: cart.map((c) => ({
+                          item_id: c.item_id,
+                          item_name: c.item_name,
+                          sku: c.sku,
+                          quantity: c.quantity,
+                          unit: c.unit,
+                          unit_price: c.unit_price,
+                          discount_percent: c.discount_percent,
+                          tax_rate: c.tax_rate,
+                        })),
+                      });
+                      setHeldBills(updated);
+                      clearCart();
+                      setShowHeldMenu(false);
+                      appleToast({ message: `Parked bill for ${customerLabel}`, type: "info" });
+                    }}
+                    title="Park current cart & recall later"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F5F5F7] hover:bg-[#EBEBED] text-[#1D1D1F] text-[11px] font-semibold cursor-pointer transition"
+                  >
+                    <Pause className="w-3 h-3" />
+                    <span>Park</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearCart}
+                    className="text-[11px] text-[#FF3B30] hover:underline font-medium cursor-pointer"
+                  >
+                    Clear Ticket
+                  </button>
+                </>
+              )}
+            </div>
+
+            {showHeldMenu && heldBills.length > 0 && (
+              <div className="absolute right-0 top-full mt-1 w-72 bg-white rounded-2xl border border-black/[0.1] shadow-xl z-40 p-2 space-y-1.5 max-h-64 overflow-y-auto">
+                <div className="flex items-center justify-between px-2 py-1 text-[10px] font-bold uppercase text-[#86868B]">
+                  <span>Parked Bills ({heldBills.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowHeldMenu(false)}
+                    className="text-[#86868B] hover:text-black"
+                  >
+                    Close
+                  </button>
+                </div>
+                {heldBills.map((hb) => (
+                  <div
+                    key={hb.id}
+                    className="p-2 rounded-xl bg-[#FAFAFC] border border-black/[0.06] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#1D1D1F] truncate flex items-center gap-1.5">
+                        <span className="truncate">{hb.label}</span>
+                        {hb.billMode && hb.billMode !== "SALE" && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-black/5 text-[#1D1D1F] uppercase shrink-0">
+                            {hb.billMode}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-[#86868B]">
+                        {hb.cart.length} item(s) · {new Date(hb.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCart(
+                            hb.cart.map((line) => ({
+                              item_id: line.item_id || "",
+                              item_name: line.item_name,
+                              sku: line.sku || "",
+                              quantity: line.quantity,
+                              unit: line.unit,
+                              unit_price: line.unit_price,
+                              discount_percent: line.discount_percent ?? 0,
+                              tax_rate: line.tax_rate,
+                            }))
+                          );
+                          if (hb.billMode) {
+                            setBillMode(hb.billMode);
+                          }
+                          setSelectedPartyId(hb.partyId || "");
+                          setCustomCustomerName(hb.customCustomerName || "");
+                          setNotes(hb.notes || "");
+                          setDiscountMode(hb.discountMode || "AMOUNT");
+                          setDiscountAmount(hb.discountValue || 0);
+                          setDeliveryChargeAmount(hb.deliveryChargeAmount || 0);
+                          setShowDeliveryChargeInput((hb.deliveryChargeAmount || 0) > 0);
+                          setCustomChargeAmount(hb.customChargeAmount || 0);
+                          setShowCustomChargeInput((hb.customChargeAmount || 0) > 0);
+                          setHeldBills(removeHeldBill("pos", hb.id));
+                          setShowHeldMenu(false);
+                          appleToast({ message: `Recalled bill for ${hb.label}`, type: "success" });
+                        }}
+                        className="px-2 py-1 rounded-lg bg-[#0071E3] text-white text-[10px] font-semibold cursor-pointer"
+                      >
+                        Recall
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHeldBills(removeHeldBill("pos", hb.id))}
+                        className="p-1 text-[#86868B] hover:text-[#FF3B30] cursor-pointer"
+                        title="Discard parked bill"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
 

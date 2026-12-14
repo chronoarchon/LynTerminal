@@ -131,6 +131,7 @@ pub fn run() {
             commands::list_business_loans,
             commands::list_business_loan_transactions,
             commands::save_business_loan,
+            commands::create_business_loan_with_drawdown,
             commands::record_loan_transaction,
             commands::pay_supplier_bill,
             commands::record_payment,
@@ -739,10 +740,12 @@ mod v170_unit_tests {
         assert_eq!(saved.tax_preset, "INDIA_GST");
         assert_eq!(saved.tax_name, "GST");
 
-        // 4. An unregistered setup selects a genuine no-GST profile and keeps
+        // 4. An unregistered fresh setup selects a genuine no-GST profile and keeps
         // the optional statutory GST screens disabled across startup.
+        let unreg_db = DatabaseManager::in_memory().expect("in_memory unreg db");
+        let unreg_conn = unreg_db.conn.lock().unwrap();
         commands::complete_setup_internal(
-            &conn,
+            &unreg_conn,
             models::SetupPayload {
                 username: "admin".into(), password: "".into(), recovery_code: "".into(),
                 business_name: "Local Shop".into(), tagline: None,
@@ -750,11 +753,12 @@ mod v170_unit_tests {
                 gst_registered: false,
             },
         ).unwrap();
-        let unregistered = commands::get_settings_internal(&conn).unwrap();
+        let unregistered = commands::get_settings_internal(&unreg_conn).unwrap();
         assert_eq!(unregistered.tax_preset, "NO_TAX");
         assert_eq!(unregistered.default_tax_rate, 0.0);
         assert!(!unregistered.show_tax_on_invoice);
-        assert!(!gst::get_gst_settings_internal(&conn).unwrap().is_enabled);
+        assert!(!gst::get_gst_settings_internal(&unreg_conn).unwrap().is_enabled);
+        drop(unreg_conn);
 
         // 5. switch_currency_and_reset_data rejects non-INR currency on Windows
         let switch_res = commands::switch_currency_and_reset_data_internal(

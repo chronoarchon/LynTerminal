@@ -329,6 +329,8 @@ export const mockBankAccounts = [
 
 export const mockSummary = {
   total_sales: 3240.5,
+  net_sales_ex_tax: 3060.5,
+  total_tax_collected: 180.0,
   total_purchases: 1850.0,
   total_receivables: 145.0,
   total_payables: 380.0,
@@ -1154,6 +1156,22 @@ export function initBrowserMock() {
         case "get_party_pending_bills":
           return [];
         case "list_business_loans":
+          return [];
+        case "create_business_loan_with_drawdown":
+          return {
+            id: `LOAN-${Date.now()}`,
+            loan_name: _args?.payload?.loan_name || "Mock Loan",
+            lender_name: _args?.payload?.lender_name || "Mock Bank",
+            principal_amount: Number(_args?.payload?.principal_amount || 0),
+            interest_rate: Number(_args?.payload?.interest_rate || 0),
+            current_balance: Number(_args?.payload?.principal_amount || 0),
+            monthly_emi: Number(_args?.payload?.monthly_emi || 0),
+            disbursed_date: _args?.payload?.disbursed_date || "2026-12-01",
+            due_date: _args?.payload?.due_date || "2027-12-01",
+            status: "ACTIVE",
+            notes: _args?.payload?.notes || "",
+            created_at: new Date().toISOString(),
+          };
         case "list_estimates":
         case "list_purchase_orders":
         case "list_purchase_returns":

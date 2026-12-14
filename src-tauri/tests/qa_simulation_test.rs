@@ -423,6 +423,8 @@ fn test_stage_3_pos_billing_foreign_key_resilience_and_pdf() {
         notes: "Test 40 line items for pagination".to_string(),
         created_at: "2026-11-14T11:00:00".to_string(),
         reference: Some("REF-1234".to_string()),
+        tax_mode: "EXCLUSIVE".to_string(),
+        tax_preset: "CUSTOM".to_string(),
     };
 
     let mut items = Vec::new();
@@ -720,6 +722,8 @@ fn test_sync_local_bills_as_real_pdf() {
                 notes: row.get(14)?,
                 created_at: row.get(15)?,
                 reference: row.get::<_, Option<String>>(16).unwrap_or(None),
+                tax_mode: "EXCLUSIVE".to_string(),
+                tax_preset: "CUSTOM".to_string(),
             })
         })
         .expect("Query map failed")

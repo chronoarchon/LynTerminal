@@ -509,6 +509,8 @@ fn test_multicurrency_switch_reset_and_pdf_winansi() {
             notes: "".into(),
             created_at: "2026-11-26".into(),
             reference: None,
+            tax_mode: "EXCLUSIVE".into(),
+            tax_preset: "INDIA_GST".into(),
         },
         items: vec![InvoiceItem {
             id: "i1".into(),
