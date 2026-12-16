@@ -578,8 +578,8 @@ export function AppContent() {
             />
           ),
         },
-        { id: "gstr1", node: <GSTR1ReportView /> },
-        { id: "gstr3b", node: <GSTR3BReportView /> }
+        { id: "gstr1", node: <GSTR1ReportView isActive={activeTab === "gstr1"} /> },
+        { id: "gstr3b", node: <GSTR3BReportView isActive={activeTab === "gstr3b"} /> }
       );
     }
 

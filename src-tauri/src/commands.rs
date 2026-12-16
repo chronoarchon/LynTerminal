@@ -258,10 +258,6 @@ pub fn save_settings_internal(
         ).ok();
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        conn.execute("UPDATE gst_settings SET is_enabled = 1 WHERE id = 1", []).ok();
-    }
 
     // Sync primary bank balance only when a single bank account exists (avoid clobbering multi-bank balances)
     let (_, cash_in_bank) = calculate_liquidity_internal(&conn).unwrap_or((0.0, 0.0));
@@ -963,9 +959,64 @@ pub fn create_invoice_internal(
 
 fn create_invoice_with_handle_internal(
     conn: &mut rusqlite::Connection,
-    payload: InvoicePayload,
+    mut payload: InvoicePayload,
     app_handle: Option<&tauri::AppHandle>,
 ) -> Result<InvoiceDetail, String> {
+    validate_quotation_or_debit_note_items(&payload.items)?;
+    let valid_money = [payload.subtotal, payload.discount_amount, payload.gross_discount_amount,
+        payload.tax_amount, payload.total_amount]
+        .iter().all(|v| v.is_finite() && *v >= 0.0);
+    if !valid_money || !payload.paid_amount.is_finite() || !payload.discount_percent.is_finite()
+        || !(0.0..=100.0).contains(&payload.discount_percent)
+        || payload.discount_amount > payload.subtotal + 0.01 {
+        return Err("Invoice totals must be finite and nonnegative".into());
+    }
+    payload.paid_amount = payload.paid_amount.max(0.0);
+    if payload.paid_amount > payload.total_amount + 0.01 {
+        return Err("Paid amount exceeds invoice total".into());
+    }
+    validate_explicit_payment_split(&payload.payment_method, payload.paid_amount)?;
+    let tax_mode: String = conn.query_row("SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1", [], |r| r.get(0))
+        .unwrap_or_else(|_| "EXCLUSIVE".into());
+    let exclusive_subtotal: f64 = payload.items.iter().map(|it| it.line_total).sum();
+    let inclusive_subtotal: f64 = payload.items.iter().map(|it| it.line_total / (1.0 + it.tax_rate / 100.0)).sum();
+    let inclusive = payload.invoice_type != "PURCHASE" && if (exclusive_subtotal - inclusive_subtotal).abs() <= 0.01 {
+        tax_mode.eq_ignore_ascii_case("INCLUSIVE")
+    } else {
+        (inclusive_subtotal - payload.subtotal).abs() < (exclusive_subtotal - payload.subtotal).abs()
+    };
+    for it in &payload.items {
+        let expected = it.quantity * it.unit_price * (1.0 - it.discount_percent / 100.0);
+        let taxed = expected * (1.0 + it.tax_rate / 100.0);
+        if (it.line_total - expected).abs() > 0.05 && (it.line_total - taxed).abs() > 0.05 {
+            return Err(format!("Invoice line total does not match quantity and price for {}", it.item_name));
+        }
+    }
+    let base_sum: f64 = payload.items.iter().map(|it| {
+        if inclusive { it.line_total / (1.0 + it.tax_rate / 100.0) } else { it.line_total }
+    }).sum();
+    let tolerance = 0.05 + payload.items.len() as f64 * 0.02;
+    if (base_sum - payload.subtotal).abs() > tolerance
+        || (payload.subtotal - payload.discount_amount + payload.tax_amount - payload.total_amount).abs() > tolerance {
+        return Err("Invoice totals do not match line items".into());
+    }
+    let discount_factor = if payload.subtotal > 0.0 { (payload.subtotal - payload.discount_amount) / payload.subtotal } else { 1.0 };
+    let expected_tax: f64 = payload.items.iter().map(|it| {
+        let base = if inclusive { it.line_total / (1.0 + it.tax_rate / 100.0) } else { it.line_total };
+        base * it.tax_rate / 100.0 * discount_factor
+    }).sum();
+    if (expected_tax - payload.tax_amount).abs() > tolerance {
+        return Err("Invoice tax does not match line items".into());
+    }
+    if payload.gross_discount_amount > 0.0 {
+        let gross_before_bill_discount = base_sum + payload.items.iter().map(|it| {
+            let base = if inclusive { it.line_total / (1.0 + it.tax_rate / 100.0) } else { it.line_total };
+            base * it.tax_rate / 100.0
+        }).sum::<f64>();
+        if (gross_before_bill_discount - payload.total_amount - payload.gross_discount_amount).abs() > tolerance {
+            return Err("Gross discount does not match invoice lines".into());
+        }
+    }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     let invoice_id = Uuid::new_v4().to_string();
@@ -1028,14 +1079,20 @@ fn create_invoice_with_handle_internal(
     } else {
         String::new()
     };
+    if !effective_bank_id.is_empty() && !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bank_accounts WHERE id = ?1)",
+        params![effective_bank_id], |r| r.get::<_, bool>(0)).map_err(|e| e.to_string())? {
+        return Err(format!("Selected bank account {} does not exist", effective_bank_id));
+    }
 
-    let (inv_tax_mode, inv_tax_preset): (String, String) = tx
+    let inv_tax_preset: String = tx
         .query_row(
-            "SELECT COALESCE(tax_mode, 'EXCLUSIVE'), COALESCE(tax_preset, 'CUSTOM') FROM settings WHERE id = 1",
+            "SELECT COALESCE(tax_preset, 'CUSTOM') FROM settings WHERE id = 1",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )
-        .unwrap_or_else(|_| ("EXCLUSIVE".into(), "CUSTOM".into()));
+        .unwrap_or_else(|_| "CUSTOM".into());
+    let inv_tax_mode: String = if inclusive { "INCLUSIVE".into() } else { "EXCLUSIVE".into() };
 
     tx.execute(
         "INSERT INTO invoices (id, invoice_number, invoice_type, party_id,
@@ -1079,27 +1136,26 @@ fn create_invoice_with_handle_internal(
         // Validate item_id against items table to guarantee foreign key integrity
         let valid_item_id: Option<String> = match item_payload.item_id.as_deref().map(str::trim) {
             Some(it_id) if !it_id.is_empty() => {
-                let exists: bool = tx
-                    .query_row(
-                        "SELECT 1 FROM items WHERE id = ?1",
-                        params![it_id],
-                        |_| Ok(true),
-                    )
-                    .unwrap_or(false);
-                if exists {
-                    Some(it_id.to_string())
-                } else {
-                    None
+                let (stock, is_service): (f64, bool) = tx.query_row(
+                    "SELECT stock_quantity, EXISTS(SELECT 1 FROM gst_items WHERE item_id = items.id AND is_service = 1) FROM items WHERE id = ?1",
+                    params![it_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(|_| format!("Item {} not found", it_id))?;
+                if payload.invoice_type == "SALE" && !is_service && stock + 0.0001 < item_payload.quantity {
+                    return Err(format!("Insufficient stock for {}", item_payload.item_name));
                 }
+                Some(it_id.to_string())
             }
             _ => None,
         };
+        let cost_price: f64 = if let Some(ref it_id) = valid_item_id {
+            tx.query_row("SELECT purchase_price FROM items WHERE id = ?1", params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?
+        } else { 0.0 };
 
         tx.execute(
             "INSERT INTO invoice_items (id, invoice_id, item_id, item_name,
                                         quantity, unit, unit_price, discount_percent,
-                                        tax_rate, line_total, is_additional_charge)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                        tax_rate, line_total, is_additional_charge, cost_price)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 item_line_id,
                 invoice_id,
@@ -1112,13 +1168,17 @@ fn create_invoice_with_handle_internal(
                 item_payload.tax_rate,
                 item_payload.line_total,
                 item_payload.is_additional_charge,
+                cost_price,
             ],
         )
         .map_err(|e| e.to_string())?;
 
         // Update inventory & record stock movements only if item genuinely exists
         if let Some(ref it_id) = valid_item_id {
-            if payload.invoice_type == "SALE" {
+            let is_service: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id = ?1 AND is_service = 1)",
+                params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+            if payload.invoice_type == "SALE" && !is_service {
                 tx.execute(
                     "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
@@ -1352,9 +1412,9 @@ fn create_invoice_with_handle_internal(
                 params![pid],
                 |r| r.get(0),
             )
-            .unwrap_or_else(|_| "123 Street Area, Location".to_string())
+            .unwrap_or_default()
         } else {
-            "123 Street Area, Location".to_string()
+            String::new()
         };
 
         let _ = generate_and_save_invoice_pdf(&invoice_detail, &settings, &party_address);
@@ -1689,9 +1749,14 @@ pub fn generate_native_invoice_pdf(
         "0 0 0 rg\nBT /F2 12 Tf 40 {:.1} Td ({}) Tj ET\n",
         y - 13.0, escape_pdf_str(customer_name)
     ));
+    let address_line = if party_address.trim().is_empty() {
+        format!("Method: {}", detail.invoice.payment_method)
+    } else {
+        format!("{} | Method: {}", party_address.trim(), detail.invoice.payment_method)
+    };
     current.push_str(&format!(
-        "0.5 0.5 0.5 rg\nBT /F1 8 Tf 40 {:.1} Td ({} | Method: {}) Tj ET\n",
-        y - 24.0, escape_pdf_str(party_address), escape_pdf_str(&detail.invoice.payment_method)
+        "0.5 0.5 0.5 rg\nBT /F1 8 Tf 40 {:.1} Td ({}) Tj ET\n",
+        y - 24.0, escape_pdf_str(&address_line)
     ));
     y -= 38.0;
 
@@ -2161,9 +2226,9 @@ pub fn export_invoice_pdf(
             params![pid],
             |r| r.get(0),
         )
-        .unwrap_or_else(|_| "123 Street Area, Location".to_string())
+        .unwrap_or_default()
     } else {
-        "123 Street Area, Location".to_string()
+        String::new()
     };
 
     generate_and_save_invoice_pdf(&detail, &settings, &party_address)
@@ -2258,6 +2323,7 @@ pub fn record_payment_internal(
     if payment.amount <= 0.0 || !payment.amount.is_finite() {
         return Err("Payment amount must be greater than zero".into());
     }
+    validate_explicit_payment_split(&payment.payment_method, payment.amount)?;
 
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
@@ -2274,6 +2340,24 @@ pub fn record_payment_internal(
     if let Some(ref bid) = payment.bank_account_id {
         if bid.trim().is_empty() {
             payment.bank_account_id = None;
+        }
+    }
+    if let Some(ref inv_id) = payment.invoice_id {
+        let (invoice_party, invoice_type, invoice_status, total, paid): (Option<String>, String, String, f64, f64) = tx
+            .query_row("SELECT party_id, invoice_type, status, total_amount, paid_amount FROM invoices WHERE id = ?1", params![inv_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .map_err(|_| format!("Invoice {} not found", inv_id))?;
+        if payment.party_id.trim().is_empty() {
+            payment.party_id = invoice_party.clone().unwrap_or_default();
+        }
+        if invoice_party.as_deref() != Some(payment.party_id.trim()) {
+            return Err("Payment party does not match invoice party".into());
+        }
+        if !matches!((payment.payment_type.as_str(), invoice_type.as_str()), ("IN", "SALE") | ("OUT", "PURCHASE")) {
+            return Err("Payment direction does not match invoice type".into());
+        }
+        if matches!(invoice_status.as_str(), "CANCELLED" | "RETURNED") || payment.amount > total - paid + 0.01 {
+            return Err("Invoice is closed or payment exceeds the outstanding amount".into());
         }
     }
 
@@ -2357,20 +2441,12 @@ pub fn record_payment_internal(
     // Update bank account balance when tender goes through bank/digital channels
     if bank_part > 0.0 {
         let delta = if payment.payment_type == "IN" { bank_part } else { -bank_part };
-        if let Some(ref bid) = payment.bank_account_id {
-            tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                params![delta, bid],
-            )
-            .ok();
-        } else {
-            let primary_id = ensure_primary_bank_account(&tx);
-            tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                params![delta, primary_id],
-            )
-            .ok();
-        }
+        let bid = payment.bank_account_id.as_ref().ok_or("Bank account is required")?;
+        let updated = tx.execute(
+            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+            params![delta, bid],
+        ).map_err(|e| e.to_string())?;
+        if updated != 1 { return Err(format!("Bank account {} not found", bid)); }
     }
 
     // If attached to an invoice, update paid_amount & status (capped at due, excess spills FIFO); otherwise FIFO-allocate across open bills
@@ -2684,6 +2760,7 @@ pub fn save_expense(
     if expense.amount <= 0.0 || !expense.amount.is_finite() {
         return Err("Expense amount must be greater than zero".to_string());
     }
+    validate_explicit_payment_split(&expense.payment_method, expense.amount)?;
 
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
@@ -2846,6 +2923,29 @@ fn is_bank_tender(tender_str: &str) -> bool {
     // Any explicit non-cash, non-credit tender label (Card, UPI, Bank, Wise, SEPA, Revolut, PayPay, Custom 1/2, etc.)
     // routes through digital/bank liquidity rather than physical cash drawer.
     true
+}
+
+pub(crate) fn validate_explicit_payment_split(method: &str, amount: f64) -> Result<(), String> {
+    let upper = method.to_uppercase();
+    if !upper.starts_with("SPLIT (") && !upper.starts_with("PARTIAL CREDIT (") {
+        return Ok(());
+    }
+    let inside = upper.split_once('(').and_then(|(_, tail)| tail.split_once(')')).map(|(s, _)| s)
+        .ok_or("Invalid split payment description")?;
+    let mut sum = 0.0;
+    for part in inside.split('+') {
+        if is_credit_tender_token(part) { continue; }
+        let numeric: String = part.chars().skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+            .filter(|c| *c != ',').collect();
+        let value: f64 = numeric.parse().map_err(|_| "Invalid split payment amount")?;
+        if !value.is_finite() || value < 0.0 { return Err("Invalid split payment amount".into()); }
+        sum += value;
+    }
+    if (sum - amount).abs() > 0.01 {
+        return Err("Split tender parts do not match paid amount".into());
+    }
+    Ok(())
 }
 
 pub fn parse_payment_liquidity(method: &str, amount: f64) -> (f64, f64) {
@@ -3299,8 +3399,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
         .query_row(
             "SELECT COALESCE(SUM(
                 CASE
-                    WHEN inv.invoice_type = 'SALE' THEN ii.quantity * COALESCE(it.purchase_price, 0.0)
-                    WHEN inv.invoice_type = 'RETURN' THEN -ii.quantity * COALESCE(it.purchase_price, 0.0)
+                    WHEN inv.invoice_type = 'SALE' THEN ii.quantity * CASE WHEN ii.cost_price > 0 THEN ii.cost_price ELSE COALESCE(it.purchase_price, 0.0) END
+                    WHEN inv.invoice_type = 'RETURN' THEN -ii.quantity * CASE WHEN ii.cost_price > 0 THEN ii.cost_price ELSE COALESCE(it.purchase_price, 0.0) END
                     ELSE 0.0
                 END
              ), 0.0)
@@ -4751,7 +4851,8 @@ pub fn restore_database_backup_conn(
              DELETE FROM business_loans;
              DELETE FROM employees;
              DELETE FROM settings;
-             DELETE FROM schema_migrations;"
+             DELETE FROM schema_migrations;
+             DELETE FROM audit_logs;"
         )
         .map_err(|e| e.to_string())?;
 
@@ -4786,6 +4887,7 @@ pub fn restore_database_backup_conn(
             "cash_closings",
             "purchase_orders",
             "schema_migrations",
+            "audit_logs",
         ];
         for table in tables {
             let exists_in_src: bool = restore_conn
@@ -5055,8 +5157,8 @@ fn issue_sales_credit_note(
         params![id, number, date, reason, timestamp, source_id],
     ).map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge)
-         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge
+        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price)
+         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price
          FROM invoice_items WHERE invoice_id = ?2 ORDER BY rowid",
         params![id, source_id],
     ).map_err(|e| e.to_string())?;
@@ -5071,10 +5173,10 @@ fn issue_sales_credit_note(
     conn.execute(
         "INSERT INTO gst_invoice_items (id, invoice_id, item_id, hsn_code, quantity, unit, rate, discount_amount,
                                         taxable_amount, tax_rate, cgst_rate, cgst_amount, sgst_rate, sgst_amount,
-                                        igst_rate, igst_amount, cess_rate, cess_amount, line_total)
+                                        igst_rate, igst_amount, cess_rate, cess_amount, line_total, cost_price)
          SELECT ?1 || ':' || id, ?1, item_id, hsn_code, quantity, unit, rate, discount_amount,
                 taxable_amount, tax_rate, cgst_rate, cgst_amount, sgst_rate, sgst_amount,
-                igst_rate, igst_amount, cess_rate, cess_amount, line_total
+                igst_rate, igst_amount, cess_rate, cess_amount, line_total, cost_price
          FROM gst_invoice_items WHERE invoice_id = ?2 ORDER BY rowid",
         params![id, source_id],
     ).map_err(|e| e.to_string())?;
@@ -5652,6 +5754,9 @@ pub fn record_cash_closing_internal(conn: &Connection, mut closing: CashClosing)
     if !closing.actual_cash.is_finite() || closing.actual_cash < 0.0 {
         return Err("Counted cash must be zero or greater".into());
     }
+    if conn.query_row("SELECT EXISTS(SELECT 1 FROM cash_closings WHERE shift_date = ?1)", params![closing.shift_date], |r| r.get::<_, bool>(0)).map_err(|e| e.to_string())? {
+        return Err(format!("Shift cash closing already recorded for {}", closing.shift_date));
+    }
     let shift = get_cash_shift_internal(conn, &closing.shift_date)?;
     closing.opening_cash = shift.opening_cash;
     closing.sales_cash = shift.net_cash;
@@ -5749,6 +5854,11 @@ pub fn transfer_godown_stock_internal(
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?)),
     ).map_err(|e| format!("Item not found: {}", e))?;
 
+    if let Some(requested_from) = Some(payload.from_godown.trim()).filter(|s| !s.is_empty()) {
+        if !from_godown.trim().eq_ignore_ascii_case(requested_from) {
+            return Err(format!("Item is in '{}', not '{}'.", from_godown, requested_from));
+        }
+    }
     if from_godown.trim().eq_ignore_ascii_case(to_godown) {
         return Err(format!("'{}' is already located in '{}'.", item_name, to_godown));
     }
@@ -5770,10 +5880,10 @@ pub fn transfer_godown_stock_internal(
                AND (
                    (TRIM(?3) != '' AND sku = ?3)
                    OR (TRIM(?4) != '' AND barcode = ?4)
-                   OR LOWER(TRIM(name)) = LOWER(TRIM(?5))
+                   OR (TRIM(?3) = '' AND TRIM(?4) = '' AND LOWER(TRIM(name)) = LOWER(TRIM(?5)) AND LOWER(TRIM(unit)) = LOWER(TRIM(?6)))
                )
              LIMIT 1",
-            params![to_godown, payload.item_id, sku, barcode, item_name],
+            params![to_godown, payload.item_id, sku, barcode, item_name, unit],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok();
@@ -5931,9 +6041,12 @@ fn validate_quotation_or_debit_note_items(items: &[InvoiceItemPayload]) -> Resul
             || item.quantity <= 0.0
             || !item.unit_price.is_finite()
             || item.unit_price < 0.0
+            || !item.discount_percent.is_finite()
             || !(0.0..=100.0).contains(&item.discount_percent)
             || !item.tax_rate.is_finite()
             || item.tax_rate < 0.0
+            || !item.line_total.is_finite()
+            || item.line_total < 0.0
     }) {
         return Err("Enter a positive quantity, valid price and tax rate, and a discount between 0 and 100%.".into());
     }
@@ -6297,11 +6410,27 @@ pub fn convert_estimate_to_invoice_internal(
         let subtotal = estimate.subtotal;
         let tax_amount = estimate.tax_amount;
         let total_amount = estimate.total_amount;
+        let original_lines_total: f64 = items.iter().map(|it| it.line_total).sum();
+        if original_lines_total <= 0.0 || !original_lines_total.is_finite() {
+            return Err("Quotation lines have no valid total".into());
+        }
+        let discount_scale = (total_amount / original_lines_total).clamp(0.0, 1.0);
+        let mut allocated_remaining = total_amount;
+        let allocated_line_totals: Vec<f64> = items.iter().enumerate().map(|(index, it)| {
+            let allocated = if index + 1 == items.len() {
+                allocated_remaining
+            } else {
+                ((it.line_total * discount_scale * 100.0).round() / 100.0).min(allocated_remaining.max(0.0))
+            };
+            allocated_remaining -= allocated;
+            allocated
+        }).collect();
         let upper_pm = payment_method.to_uppercase();
         let is_paid = !((upper_pm.contains("CREDIT") && !upper_pm.contains("CREDIT CARD"))
             || upper_pm.contains("UDHAAR")
             || upper_pm.contains("UDHAR"));
         let paid_amount = if is_paid { total_amount } else { 0.0 };
+        validate_explicit_payment_split(&payment_method, paid_amount)?;
         let status = if is_paid { "PAID" } else { "CREDIT" };
 
         let (inv_tax_mode, inv_tax_preset): (String, String) = tx
@@ -6447,12 +6576,26 @@ pub fn convert_estimate_to_invoice_internal(
         }
 
         // Deduct items from stock & create invoice_items (+ gst_invoice_items if GST active)
-        for item in &items {
+        for (line_index, item) in items.iter().enumerate() {
             let line_id = Uuid::new_v4().to_string();
+            if !item.quantity.is_finite() || item.quantity <= 0.0 {
+                return Err(format!("Invalid quotation quantity for {}", item.item_name));
+            }
+            let cost_price: f64 = if let Some(ref it_id) = item.item_id {
+                let (cost, stock, is_service): (f64, f64, bool) = tx.query_row(
+                    "SELECT purchase_price, stock_quantity, EXISTS(SELECT 1 FROM gst_items WHERE item_id = items.id AND is_service = 1) FROM items WHERE id = ?1", params![it_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                    .map_err(|_| format!("Item {} not found", it_id))?;
+                if !is_service && stock + 0.0001 < item.quantity { return Err(format!("Insufficient stock for {}", item.item_name)); }
+                cost
+            } else { 0.0 };
+            let line_total = allocated_line_totals[line_index];
+            let line_scale = if item.line_total > 0.0 { line_total / item.line_total } else { 1.0 };
+            let discount_percent = (100.0 * (1.0 - (1.0 - item.discount_percent / 100.0) * line_scale)).clamp(0.0, 100.0);
             tx.execute(
                 "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit,
-                                           unit_price, discount_percent, tax_rate, line_total)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                           unit_price, discount_percent, tax_rate, line_total, cost_price)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     line_id,
                     inv_id,
@@ -6461,22 +6604,24 @@ pub fn convert_estimate_to_invoice_internal(
                     item.quantity,
                     item.unit,
                     item.unit_price,
-                    item.discount_percent,
+                    discount_percent,
                     item.tax_rate,
-                    item.line_total,
+                    line_total,
+                    cost_price,
                 ],
             )
             .map_err(|e| e.to_string())?;
 
             if gst_meta.is_some() {
-                let line_disc = item.unit_price * item.quantity * (item.discount_percent / 100.0);
-                let after_disc = (item.unit_price * item.quantity) - line_disc;
-                let (taxable, line_tax) = if is_inclusive && item.tax_rate > 0.0 {
-                    let ex_base = after_disc / (1.0 + item.tax_rate / 100.0);
-                    (ex_base, after_disc - ex_base)
+                let after_disc = if is_inclusive { line_total } else { line_total / (1.0 + item.tax_rate / 100.0) };
+                let line_disc = (item.unit_price * item.quantity - after_disc).max(0.0);
+                let taxable = if is_inclusive && item.tax_rate > 0.0 {
+                    after_disc / (1.0 + item.tax_rate / 100.0)
                 } else {
-                    (after_disc, after_disc * (item.tax_rate / 100.0))
+                    after_disc
                 };
+                let taxable = (taxable * 100.0).round() / 100.0;
+                let line_tax = ((line_total - taxable) * 100.0).round() / 100.0;
                 let hsn: String = if let Some(ref it_id) = item.item_id {
                     tx.query_row("SELECT hsn_code FROM gst_items WHERE item_id = ?1", params![it_id], |r| r.get(0))
                         .unwrap_or_else(|_| "8471".into())
@@ -6486,15 +6631,16 @@ pub fn convert_estimate_to_invoice_internal(
                 let (cg_r, sg_r, ig_r, cg_a, sg_a, ig_a) = if is_interstate {
                     (0.0, 0.0, item.tax_rate, 0.0, 0.0, line_tax)
                 } else {
-                    (item.tax_rate / 2.0, item.tax_rate / 2.0, 0.0, line_tax / 2.0, line_tax / 2.0, 0.0)
+                    let half = (line_tax / 2.0 * 100.0).round() / 100.0;
+                    (item.tax_rate / 2.0, item.tax_rate / 2.0, 0.0, half, line_tax - half, 0.0)
                 };
                 let _ = tx.execute(
                     "INSERT INTO gst_invoice_items (
                         id, invoice_id, item_id, hsn_code, quantity, unit, rate,
                         discount_amount, taxable_amount, tax_rate,
                         cgst_rate, cgst_amount, sgst_rate, sgst_amount, igst_rate, igst_amount,
-                        cess_rate, cess_amount, line_total
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0.0, 0.0, ?17)",
+                        cess_rate, cess_amount, line_total, cost_price
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0.0, 0.0, ?17, ?18)",
                     params![
                         line_id,
                         inv_id,
@@ -6512,12 +6658,17 @@ pub fn convert_estimate_to_invoice_internal(
                         (sg_a * 100.0).round() / 100.0,
                         ig_r,
                         (ig_a * 100.0).round() / 100.0,
-                        ((taxable + line_tax) * 100.0).round() / 100.0,
+                        line_total,
+                        cost_price,
                     ],
                 );
             }
 
             if let Some(ref it_id) = item.item_id {
+                let is_service: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id = ?1 AND is_service = 1)",
+                    params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+                if is_service { continue; }
                 tx.execute(
                     "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2",
                     params![item.quantity, it_id],
@@ -6767,13 +6918,16 @@ pub fn create_purchase_return_internal(
     let now = Local::now().to_rfc3339();
 
     let mut total_amount = 0.0;
+    let tax_mode: String = tx.query_row("SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1", [], |r| r.get(0))
+        .unwrap_or_else(|_| "EXCLUSIVE".into());
+    let is_inclusive = tax_mode.eq_ignore_ascii_case("INCLUSIVE");
     let mut line_totals: Vec<f64> = Vec::with_capacity(payload.items.len());
     for it in &payload.items {
         let gross = it.unit_price * it.quantity;
         let disc = gross * (it.discount_percent / 100.0);
         let taxable = gross - disc;
-        let tax = taxable * (it.tax_rate / 100.0);
-        let line_tot = ((taxable + tax) * 100.0).round() / 100.0;
+        let line_tot = if is_inclusive { taxable } else { taxable * (1.0 + it.tax_rate / 100.0) };
+        let line_tot = (line_tot * 100.0).round() / 100.0;
         line_totals.push(line_tot);
         total_amount += line_tot;
     }
@@ -6868,11 +7022,11 @@ pub fn create_purchase_return_internal(
 
         // Deduct from inventory only if item exists
         if let Some(ref it_id) = valid_item_id {
-            tx.execute(
-                "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2",
+            let updated = tx.execute(
+                "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2 AND stock_quantity + 0.0001 >= ?1",
                 params![it.quantity, it_id],
-            )
-            .ok();
+            ).map_err(|e| e.to_string())?;
+            if updated != 1 { return Err(format!("Insufficient stock for purchase return: {}", it.item_name)); }
 
             let current_stock: f64 = tx
                 .query_row("SELECT stock_quantity FROM items WHERE id = ?1", params![it_id], |r| r.get(0))
@@ -7265,109 +7419,36 @@ pub fn transfer_cash_bank_internal(
     amount: f64,
     notes: &str,
 ) -> Result<bool, String> {
+    if !matches!(direction, "CASH_TO_BANK" | "BANK_TO_CASH") {
+        return Err("Direction must be CASH_TO_BANK or BANK_TO_CASH".into());
+    }
     if amount <= 0.0 || !amount.is_finite() {
         return Err("Transfer amount must be greater than zero".to_string());
     }
-
-    let trimmed_bid = bank_account_id.trim();
-    let resolved_primary_id: Option<String> = conn
-        .query_row(
-            "SELECT id FROM bank_accounts WHERE is_primary = 1 ORDER BY created_at ASC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .ok();
-    let target_acct_owned: String = if trimmed_bid.is_empty() {
-        resolved_primary_id.unwrap_or_else(|| "BANK-PRIMARY".to_string())
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let target_acct: String = if bank_account_id.trim().is_empty() {
+        tx.query_row("SELECT id FROM bank_accounts WHERE is_primary = 1 LIMIT 1", [], |r| r.get(0))
+            .map_err(|_| "Primary bank account not found".to_string())?
     } else {
-        trimmed_bid.to_string()
+        bank_account_id.trim().to_string()
     };
-    let target_acct = target_acct_owned.as_str();
-
-    if direction == "CASH_TO_BANK" {
-        // Deposit physical cash drawer to bank account
-        let mut updated = conn.execute(
-            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-            params![amount, target_acct],
-        )
+    let delta = if direction == "CASH_TO_BANK" { amount } else { -amount };
+    let updated = tx.execute(
+        "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+        params![delta, target_acct],
+    ).map_err(|e| e.to_string())?;
+    if updated != 1 { return Err(format!("Bank account {} not found", target_acct)); }
+    let transfer_id = Uuid::new_v4().to_string();
+    tx.execute(
+        "INSERT INTO cash_bank_transfers (id, direction, bank_account_id, amount, notes, timestamp)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![transfer_id, direction, target_acct, amount, notes, Local::now().to_rfc3339()],
+    ).map_err(|e| e.to_string())?;
+    let action = if direction == "CASH_TO_BANK" { "DEPOSIT" } else { "WITHDRAWAL" };
+    DatabaseManager::log_audit(&tx, action, "BANK_ACCOUNT", &target_acct,
+        &format!("{} {:.2} between bank and cash drawer: {}", action, amount, notes))
         .map_err(|e| e.to_string())?;
-
-        if updated == 0 {
-            updated = conn.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                params![amount],
-            )
-            .unwrap_or(0);
-        }
-
-        if updated == 0 {
-            let now = Local::now().to_rfc3339();
-            let _ = conn.execute(
-                "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
-                 VALUES ('BANK-PRIMARY', 'Primary Operating Account', 'Commercial Bank', '0001', ?1, 1, ?2)",
-                params![amount, now],
-            );
-        }
-
-        let tx_id = Uuid::new_v4().to_string();
-        let now = Local::now().to_rfc3339();
-        let _ = conn.execute(
-            "INSERT INTO cash_bank_transfers (id, direction, bank_account_id, amount, notes, timestamp)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![tx_id, direction, target_acct, amount, notes, now],
-        );
-
-        DatabaseManager::log_audit(
-            conn,
-            "DEPOSIT",
-            "BANK_ACCOUNT",
-            target_acct,
-            &format!("Deposited {:.2} from Cash Drawer to Bank: {}", amount, notes),
-        )
-        .ok();
-    } else {
-        // Withdraw bank cash to register drawer float
-        let mut updated = conn.execute(
-            "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
-            params![amount, target_acct],
-        )
-        .map_err(|e| e.to_string())?;
-
-        if updated == 0 {
-            updated = conn.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE is_primary = 1",
-                params![amount],
-            )
-            .unwrap_or(0);
-        }
-
-        if updated == 0 {
-            let now = Local::now().to_rfc3339();
-            let _ = conn.execute(
-                "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
-                 VALUES ('BANK-PRIMARY', 'Primary Operating Account', 'Commercial Bank', '0001', ?1, 1, ?2)",
-                params![-amount, now],
-            );
-        }
-
-        let tx_id = Uuid::new_v4().to_string();
-        let now = Local::now().to_rfc3339();
-        let _ = conn.execute(
-            "INSERT INTO cash_bank_transfers (id, direction, bank_account_id, amount, notes, timestamp)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![tx_id, direction, target_acct, amount, notes, now],
-        );
-
-        DatabaseManager::log_audit(
-            conn,
-            "WITHDRAWAL",
-            "BANK_ACCOUNT",
-            target_acct,
-            &format!("Withdrew {:.2} from Bank to Cash Drawer: {}", amount, notes),
-        )
-        .ok();
-    }
-
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -8430,11 +8511,12 @@ pub fn pay_recurring_bill(
     let (_, bank_part) = parse_payment_liquidity(&payload.payment_source, payload.amount);
     if bank_part > 0.0 {
         if let Some(ref bid) = payload.bank_account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            tx.execute(
+            let updated = tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![bank_part, bid],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
+            if updated != 1 { return Err(format!("Bank account {} not found", bid)); }
         } else {
             let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
@@ -8771,6 +8853,7 @@ pub fn pay_salary_internal(
     if payload.amount <= 0.0 || !payload.amount.is_finite() {
         return Err("Salary payment amount must be greater than zero.".into());
     }
+    validate_explicit_payment_split(&payload.payment_source, payload.amount)?;
     if !payload.days_present.is_finite() || payload.days_present < 0.0 {
         return Err("Days present must be zero or a valid non-negative number.".into());
     }
@@ -9648,7 +9731,8 @@ pub fn complete_setup_internal(conn: &Connection, payload: SetupPayload) -> Resu
                  upi_id = '',
                  updated_at = ?2
              WHERE id = 1
-               AND (gstin IN ('27AABCU9603R1ZN', '27AABCU9603R1ZM')
+               AND (TRIM(COALESCE(legal_name, '')) = ''
+                    OR gstin IN ('27AABCU9603R1ZN', '27AABCU9603R1ZM')
                     OR legal_name = 'LynTerminal India Enterprises Pvt Ltd')",
             params![b_name, now],
         )

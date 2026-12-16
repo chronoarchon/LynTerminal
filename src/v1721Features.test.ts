@@ -71,9 +71,10 @@ describe("v1.7.21 utilities", () => {
       customChargeAmount: 0,
       cart: [{ item_name: "Beans", quantity: 2, unit: "kg", unit_price: 450, tax_rate: 5 }],
     });
-    expect(saved[0].billMode).toBe("PURCHASE");
+    expect(saved.ok).toBe(true);
+    expect(saved.bills[0].billMode).toBe("PURCHASE");
     expect(loadHeldBills("pos").length).toBe(1);
-    expect(removeHeldBill("pos", saved[0].id).length).toBe(0);
+    expect(removeHeldBill("pos", saved.bills[0].id).length).toBe(0);
     delete (globalThis as any).window;
   });
 });

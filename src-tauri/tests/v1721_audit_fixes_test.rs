@@ -133,6 +133,11 @@ fn invoice_and_gst_invoice_roll_back_atomically_on_invalid_bank() {
     .unwrap_err();
     assert!(err1.contains("bank account"));
 
+    conn.execute(
+        "UPDATE gst_settings SET is_enabled = 1, legal_name = 'Rollback Test Store', state_code = '27', state_name = 'Maharashtra' WHERE id = 1",
+        [],
+    )
+    .unwrap();
     let err2 = create_gst_invoice_internal(
         &mut conn,
         CreateGstInvoicePayload {

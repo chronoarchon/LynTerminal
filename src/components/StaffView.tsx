@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Plus,
   Search,
@@ -40,7 +40,9 @@ function daysInPayrollMonth(month: string): number {
 
 export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) => {
   const { currencySymbol, formatCurrency } = useCurrency();
-  const { confirm: appleConfirm } = useAppleDialog();
+  const { confirm: appleConfirm, alert: appleAlert } = useAppleDialog();
+  const paySubmitRef = useRef(false);
+  const [isSubmittingPay, setIsSubmittingPay] = useState(false);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [subTab, setSubTab] = useState<"attendance" | "employees" | "vouchers">("attendance");
 
@@ -91,9 +93,9 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     try {
       setLoading(true);
       const [empData, attData, vouchData, statsData, banks] = await Promise.all([
-        api.listEmployees(true).catch(() => []),
-        api.listAttendance(selectedDate).catch(() => []),
-        api.listSalaryPayments().catch(() => []),
+        api.listEmployees(true),
+        api.listAttendance(selectedDate),
+        api.listSalaryPayments(),
         api.getStaffStats().catch(() => null),
         api.listBankAccounts().catch(() => []),
       ]);
@@ -104,7 +106,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       setStats(statsData);
       setBankAccounts(banks);
     } catch (err) {
-      console.error("Failed to load staff data:", err);
+      appleAlert({ title: "Staff Data Load Failed", message: String(err), type: "error" });
     } finally {
       setLoading(false);
     }
@@ -150,6 +152,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     const activeStaff = employees.filter((e) => e.status === "ACTIVE");
     if (activeStaff.length === 0) return;
 
+    let completed = 0;
     try {
       setLoading(true);
       for (const emp of activeStaff) {
@@ -159,6 +162,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
           status: "PRESENT",
           notes: "Quick Bulk Check-in",
         });
+        completed++;
       }
       const [attData, statsData] = await Promise.all([
         api.listAttendance(selectedDate),
@@ -168,8 +172,14 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       setStats(statsData);
       if (onRefreshAll) onRefreshAll();
     } catch (err) {
-      console.error("Bulk attendance failed:", err);
+      appleAlert({ title: "Bulk Attendance Partially Saved", message: `${completed} of ${activeStaff.length} staff marked present. ${String(err)}`, type: "error" });
     } finally {
+      try {
+        setAttendanceList(await api.listAttendance(selectedDate));
+        setStats(await api.getStaffStats());
+      } catch (error) {
+        appleAlert({ title: "Attendance Reload Failed", message: String(error), type: "error" });
+      }
       setLoading(false);
     }
   };
@@ -268,6 +278,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
 
   const handleConfirmPaySalary = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (paySubmitRef.current) return;
     if (!payForm.employee_id) return;
     const finalAmount = payForm.amount + (payForm.bonus || 0) - (payForm.deductions || 0);
     if (finalAmount <= 0) {
@@ -275,6 +286,8 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       return;
     }
 
+    paySubmitRef.current = true;
+    setIsSubmittingPay(true);
     try {
       const voucher = await api.paySalary({
         ...payForm,
@@ -287,6 +300,9 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       if (onRefreshAll) onRefreshAll();
     } catch (err) {
       alert("Payroll error: " + err);
+    } finally {
+      paySubmitRef.current = false;
+      setIsSubmittingPay(false);
     }
   };
 
@@ -1047,9 +1063,10 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 </button>
                 <button
                   type="submit"
+                  disabled={isSubmittingPay}
                   className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
-                  Issue Voucher
+                  {isSubmittingPay ? "Issuing..." : "Issue Voucher"}
                 </button>
               </div>
             </form>

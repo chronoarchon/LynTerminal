@@ -72,6 +72,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [receiptImage, setReceiptImage] = useState<string | null>(null);
   const [previewReceiptModal, setPreviewReceiptModal] = useState<string | null>(null);
   const receiptInputRef = useRef<HTMLInputElement | null>(null);
+  const expenseSubmitRef = useRef(false);
+  const [isSubmittingExpense, setIsSubmittingExpense] = useState(false);
 
   useEffect(() => {
     const pending = sessionStorage.getItem("lynterminal_pending_receipt");
@@ -206,11 +208,14 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (expenseSubmitRef.current) return;
     if (!formData.title?.trim() || !formData.amount || formData.amount <= 0) {
       alert("Please enter a valid expense title and amount.");
       return;
     }
 
+    expenseSubmitRef.current = true;
+    setIsSubmittingExpense(true);
     try {
       const saved = await api.saveExpense({
         id: editingExpense ? editingExpense.id : "",
@@ -240,6 +245,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       onRefreshSummary();
     } catch (err) {
       alert("Failed to save expense: " + err);
+    } finally {
+      expenseSubmitRef.current = false;
+      setIsSubmittingExpense(false);
     }
   };
 
@@ -881,9 +889,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 </button>
                 <button
                   type="submit"
+                  disabled={isSubmittingExpense}
                   className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
-                  {editingExpense ? "Save Expense" : "Record Expense"}
+                  {isSubmittingExpense ? "Saving..." : editingExpense ? "Save Expense" : "Record Expense"}
                 </button>
               </div>
             </form>

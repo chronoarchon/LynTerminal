@@ -22,6 +22,7 @@ import { AppleSelect } from "./common/AppleSelect";
 import { ResultsPagination, useResultsPage } from "./common/ResultsPagination";
 import { useCurrency } from "../context/CurrencyContext";
 import { useDesktopTable } from "../hooks/useDesktopTable";
+import { getLocalDateString } from "../utils/date";
 import {
   useBarcodeScanner,
   findItemByBarcodeOrSku,
@@ -333,7 +334,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             type="button"
             onClick={() => {
               downloadCsv(
-                `inventory-${new Date().toISOString().slice(0, 10)}`,
+                `inventory-${getLocalDateString()}`,
                 ["Name", "SKU", "Barcode", "Category", "Godown", "Unit", "Purchase Price", "Sale Price", "Tax Rate %", "Stock Qty", "Min Alert"],
                 filteredItems.map((it) => [
                   it.name,
@@ -1088,7 +1089,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <input
                     type="text"
                     value={transferFromGodown}
-                    onChange={(e) => setTransferFromGodown(e.target.value)}
+                    readOnly
                     className="w-full px-3.5 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black"
                   />
                 </div>

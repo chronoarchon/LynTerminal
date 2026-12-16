@@ -3,10 +3,11 @@ import { Landmark, Plus, ArrowDownLeft, ArrowUpRight, RefreshCw } from "lucide-r
 import { api } from "../services/api";
 import type { BankAccount, BusinessLoan, LoanTransactionPayload } from "../types";
 import type { Settings } from "../types";
+import { getLocalDateString } from "../utils/date";
 
 interface Props { settings: Settings; onRefresh: () => void; }
 const money = (value: number, symbol: string) => `${symbol}${(Number.isFinite(value) ? value : 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const emptyLoan = { loan_name: "", lender_name: "", principal_amount: "", interest_rate: "", monthly_emi: "", disbursed_date: new Date().toISOString().slice(0, 10), due_date: "", notes: "" };
+const emptyLoan = { loan_name: "", lender_name: "", principal_amount: "", interest_rate: "", monthly_emi: "", disbursed_date: getLocalDateString(), due_date: "", notes: "" };
 
 export const BusinessLoansView: React.FC<Props> = ({ settings, onRefresh }) => {
   const [loans, setLoans] = useState<BusinessLoan[]>([]);

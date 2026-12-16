@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 181;
+pub const CURRENT_SCHEMA_VERSION: i32 = 182;
 
 fn move_missing_data(source: &Path, destination: &Path) -> std::io::Result<()> {
     if !source.exists() {
@@ -1231,6 +1231,13 @@ impl DatabaseManager {
                 closed_at TEXT NOT NULL
             );
 
+            CREATE TRIGGER IF NOT EXISTS trg_cash_closings_one_per_shift
+            BEFORE INSERT ON cash_closings
+            WHEN EXISTS (SELECT 1 FROM cash_closings WHERE shift_date = NEW.shift_date)
+            BEGIN
+                SELECT RAISE(ABORT, 'Shift cash closing already recorded');
+            END;
+
             CREATE TABLE IF NOT EXISTS purchase_orders (
                 id TEXT PRIMARY KEY,
                 po_number TEXT NOT NULL UNIQUE,
@@ -1542,6 +1549,8 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "invoices", "tax_mode", "TEXT NOT NULL DEFAULT ''")?;
         Self::add_column_if_missing(conn, "invoices", "tax_preset", "TEXT NOT NULL DEFAULT ''")?;
         Self::add_column_if_missing(conn, "invoice_items", "is_additional_charge", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "invoice_items", "cost_price", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "gst_invoice_items", "cost_price", "REAL NOT NULL DEFAULT 0.0")?;
         conn.execute(
             "UPDATE invoices
              SET tax_mode = COALESCE(NULLIF(TRIM(tax_mode), ''), (SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1)),
@@ -2013,10 +2022,10 @@ impl DatabaseManager {
                     pan, gst_composition, einvoice_enabled, eway_bill_threshold,
                     lut_number, bank_name, bank_account_no, bank_ifsc, bank_branch, upi_id, updated_at
                 ) VALUES (
-                    1, 1, '27AABCU9603R1ZN', 'LynTerminal India Enterprises Pvt Ltd',
-                    'LynTerminal Store', '27', 'Maharashtra', 'AABCU9603R',
-                    0, 0, 50000.0, '', 'HDFC Bank', '50200012345678', 'HDFC0000123',
-                    'Fort, Mumbai', 'lynterminal@okhdfcbank', ?1
+                    1, 0, '', '',
+                    '', '', '', '',
+                    0, 0, 50000.0, '', '', '', '',
+                    '', '', ?1
                 )",
                 params![now],
             )?;

@@ -108,7 +108,7 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
         });
       } catch {
         throw new Error(
-          "Could not reach wintershogun.tech. Internet access is needed once to bind your key to this PC; after activation it runs 100% offline forever."
+          "Could not reach wintershogun.tech. Internet access is needed once to bind your key to this PC; after activation billing runs 100% offline on this workstation (hardware or OS changes can unlink & re-activate via wintershogun.tech/account)."
         );
       }
 

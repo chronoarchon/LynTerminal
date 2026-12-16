@@ -138,20 +138,21 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const [heldBills, setHeldBills] = useState<HeldBillDraft[]>(() => loadHeldBills("gst_pos"));
   const [showHeldMenu, setShowHeldMenu] = useState(false);
 
-  const { alert, toast } = useAppleDialog();
+  const { alert, confirm, toast } = useAppleDialog();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const hsnReqSeqRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
+    if (!isActive) return;
     searchInputRef.current?.focus();
     api.listBankAccounts().then((banks) => {
       setBankAccounts(banks);
       if (banks.length > 0) {
         const primary = banks.find((b) => b.is_primary) || banks[0];
-        setSelectedBankId((prev) => prev || primary.id);
+        setSelectedBankId((prev) => banks.some((b) => b.id === prev) ? prev : primary.id);
       }
     }).catch(() => {});
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
     if (!selectedPartyId && !customerGstin && gstSettings?.state_code) {
@@ -472,6 +473,16 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       alert({ title: "Cart Empty", message: "Please add products to the bill", type: "warning" });
       return;
     }
+    const invalidLine = cart.find((line) => !line.item_name.trim() || !Number.isFinite(line.quantity) || line.quantity <= 0 || !Number.isFinite(line.rate) || line.rate < 0 || (line.item_id && !items.some((item) => item.id === line.item_id)));
+    if (invalidLine) {
+      alert({ title: "Invalid GST Item", message: `Check ${invalidLine.item_name || "cart item"}: invalid quantity, price, or missing catalog item.`, type: "warning" });
+      return;
+    }
+    const insufficient = cart.find((line) => line.item_id && !line.is_service && (items.find((item) => item.id === line.item_id)?.stock_quantity ?? 0) < line.quantity);
+    if (insufficient) {
+      alert({ title: "Insufficient Stock", message: `${insufficient.item_name} does not have enough stock. Refresh inventory or reduce its quantity.`, type: "warning" });
+      return;
+    }
 
     if (paymentType === "SPLIT" && !splitValidation.isValid) {
       alert({
@@ -517,7 +528,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
     const supplierGstin = validateGSTIN(gstSettings.gstin);
     if (!gstSettings.is_enabled || gstSettings.gst_composition || !supplierGstin.isValid || isDemoGstin(gstSettings.gstin)) {
-      alert({ title: "GST Registration Required", message: "Set a valid, non-demo GSTIN in Settings. Composition taxpayers should issue a bill of supply rather than a GST tax invoice.", type: "warning" });
+      alert({ title: "GST Registration Required", message: "Open Settings → India GST and enter a valid registered GSTIN. Composition taxpayers should issue a bill of supply.", type: "warning" });
       return;
     }
     if (supplierGstin.stateCode !== gstSettings.state_code) {
@@ -655,7 +666,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             open_drawer: settings.open_cash_drawer ?? false,
             tax_mode: result.invoice.tax_mode,
             tax_preset: result.invoice.tax_preset,
-          }).catch((e) => console.warn("Auto-print failed:", e));
+          }).catch((e) => alert({ title: "Auto-print Failed", message: `${String(e)}. Open the completed invoice and retry printing.`, type: "error" }));
         } else {
           setCompletedInvoice(result);
         }
@@ -880,7 +891,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                         is_service: c.is_service,
                       })),
                     });
-                    setHeldBills(updated);
+                    if (!updated.ok) {
+                      alert({ title: "Could Not Park GST Bill", message: updated.error || "Local storage is unavailable.", type: "error" });
+                      return;
+                    }
+                    setHeldBills(updated.bills);
                     clearCart();
                     setShowHeldMenu(false);
                     toast({ message: `Parked GST bill for ${customerLabel}`, type: "info" });
@@ -924,7 +939,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
+                        if (cart.length > 0 && !await confirm({ title: "Replace Current Cart?", message: "Recalling this GST bill will replace the items currently in your cart.", confirmText: "Replace Cart" })) return;
                         setCart(
                           hb.cart.map((line) => ({
                             item_id: line.item_id,

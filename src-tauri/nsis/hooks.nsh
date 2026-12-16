@@ -1,4 +1,5 @@
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 !macro NSIS_HOOK_PREINSTALL
   ; Gracefully terminate any running LynTerminal process so SQLite flushes & checkpoints WAL before backup/upgrade
@@ -17,11 +18,17 @@
   ${EndIf}
   ${If} ${FileExists} "$R0\lynterminal.db"
     CreateDirectory "$R0\backups"
+    ClearErrors
     CopyFiles /SILENT "$R0\lynterminal.db" "$R0\backups\lynterminal_preinstall_latest.db"
+    ${If} ${Errors}
+      DetailPrint "Warning: could not snapshot lynterminal.db before upgrade"
+    ${EndIf}
     ${If} ${FileExists} "$R0\lynterminal.db-wal"
+      ClearErrors
       CopyFiles /SILENT "$R0\lynterminal.db-wal" "$R0\backups\lynterminal_preinstall_latest.db-wal"
     ${EndIf}
     ${If} ${FileExists} "$R0\lynterminal.db-shm"
+      ClearErrors
       CopyFiles /SILENT "$R0\lynterminal.db-shm" "$R0\backups\lynterminal_preinstall_latest.db-shm"
     ${EndIf}
   ${EndIf}
@@ -33,14 +40,17 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  ; Remove legacy locations when the built-in purge checkbox is selected.
-  ; Current database/backups now live in %APPDATA%\com.lynterminal.app, which
-  ; the built-in Tauri checkbox removes directly.
+  ; Remove app data only when the user explicitly opts in (checkbox or /DELETEAPPDATA).
+  ; Plain silent uninstall (/S) preserves shop databases and backups safely.
   ${If} $UpdateMode <> 1
-    ; Silent uninstall has no interactive checkbox page. Treat it as an explicit
-    ; full uninstall; updates remain protected by the UpdateMode guard above.
     ${If} ${Silent}
-      StrCpy $DeleteAppDataCheckboxState 1
+      StrCpy $DeleteAppDataCheckboxState 0
+      ${GetParameters} $R1
+      ClearErrors
+      ${GetOptions} $R1 "/DELETEAPPDATA" $R2
+      ${IfNot} ${Errors}
+        StrCpy $DeleteAppDataCheckboxState 1
+      ${EndIf}
     ${EndIf}
     ${If} $DeleteAppDataCheckboxState = 1
       ; Use the process APPDATA environment variable and cmd's recursive remove

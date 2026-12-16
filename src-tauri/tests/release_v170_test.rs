@@ -65,7 +65,17 @@ fn test_v170_supplier_payment_fifo_bank_sync_and_credit_aging() {
             notes: "Purchase Bill 1".into(),
             reference: None,
             bank_account_id: None,
-            items: vec![],
+            items: vec![InvoiceItemPayload {
+                item_id: None,
+                item_name: "Wholesale Lot 1".into(),
+                quantity: 1.0,
+                unit: "LOT".into(),
+                unit_price: 3000.0,
+                discount_percent: 0.0,
+                tax_rate: 0.0,
+                line_total: 3000.0,
+                is_additional_charge: false,
+            }],
         },
     )
     .unwrap();
@@ -89,7 +99,17 @@ fn test_v170_supplier_payment_fifo_bank_sync_and_credit_aging() {
             notes: "Purchase Bill 2".into(),
             reference: None,
             bank_account_id: None,
-            items: vec![],
+            items: vec![InvoiceItemPayload {
+                item_id: None,
+                item_name: "Wholesale Lot 2".into(),
+                quantity: 1.0,
+                unit: "LOT".into(),
+                unit_price: 2000.0,
+                discount_percent: 0.0,
+                tax_rate: 0.0,
+                line_total: 2000.0,
+                is_additional_charge: false,
+            }],
         },
     )
     .unwrap();
@@ -277,7 +297,7 @@ fn test_v170_daybook_salary_double_count_and_expenses_created_at() {
     )
     .unwrap();
 
-    // Walk-in POS Sale (1500 Cash) & Walk-in POS UPI Sale (2500 UPI) on 2026-11-17
+    // 1. Walk-in Cash Sale of 1500 & UPI Sale of 2500
     create_invoice_internal(
         &mut conn,
         InvoicePayload {
@@ -297,7 +317,17 @@ fn test_v170_daybook_salary_double_count_and_expenses_created_at() {
             notes: "Walk-in Cash".into(),
             reference: None,
             bank_account_id: None,
-            items: vec![],
+            items: vec![InvoiceItemPayload {
+                item_id: None,
+                item_name: "Retail Goods".into(),
+                quantity: 1.0,
+                unit: "PCS".into(),
+                unit_price: 1500.0,
+                discount_percent: 0.0,
+                tax_rate: 0.0,
+                line_total: 1500.0,
+                is_additional_charge: false,
+            }],
         },
     )
     .unwrap();
@@ -320,7 +350,17 @@ fn test_v170_daybook_salary_double_count_and_expenses_created_at() {
             notes: "Walk-in UPI".into(),
             reference: None,
             bank_account_id: None,
-            items: vec![],
+            items: vec![InvoiceItemPayload {
+                item_id: None,
+                item_name: "UPI Goods".into(),
+                quantity: 1.0,
+                unit: "PCS".into(),
+                unit_price: 2500.0,
+                discount_percent: 0.0,
+                tax_rate: 0.0,
+                line_total: 2500.0,
+                is_additional_charge: false,
+            }],
         },
     )
     .unwrap();
@@ -387,7 +427,17 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
             notes: "".into(),
             reference: None,
             bank_account_id: None,
-            items: vec![],
+            items: vec![InvoiceItemPayload {
+                item_id: None,
+                item_name: "Purchased Stock".into(),
+                quantity: 1.0,
+                unit: "LOT".into(),
+                unit_price: 1000.0,
+                discount_percent: 0.0,
+                tax_rate: 0.0,
+                line_total: 1000.0,
+                is_additional_charge: false,
+            }],
         },
     )
     .unwrap();
@@ -406,7 +456,8 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
         .unwrap();
     assert_eq!(return_count, 0);
 
-    // Purchase return with 10% discount and 18% GST: 2 * 500 = 1000, -10% = 900, +18% = 1062
+    // Test exclusive tax mode purchase return with 10% discount and 18% GST: 2 * 500 = 1000, -10% = 900, +18% = 1062
+    conn.execute("UPDATE settings SET tax_mode = 'EXCLUSIVE' WHERE id = 1", []).unwrap();
     let pr = create_purchase_return_internal(
         &mut conn,
         PurchaseReturnPayload {
@@ -461,7 +512,17 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
             notes: "".into(),
             reference: None,
             bank_account_id: None,
-            items: vec![],
+            items: vec![InvoiceItemPayload {
+                item_id: None,
+                item_name: "Credit Sale Item".into(),
+                quantity: 1.0,
+                unit: "PCS".into(),
+                unit_price: 2000.0,
+                discount_percent: 0.0,
+                tax_rate: 0.0,
+                line_total: 2000.0,
+                is_additional_charge: false,
+            }],
         },
     )
     .unwrap();
@@ -534,6 +595,12 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
         "INSERT INTO estimates (id, estimate_number, party_id, party_name, estimate_date, expiry_date, subtotal, tax_amount, total_amount, status, notes, created_at)
          VALUES (?1, 'EST-00001', ?2, 'Customer One', '2026-11-16', '2026-11-30', 1000.0, 180.0, 1180.0, 'SENT', '', '2026-11-16')",
         params![est_id, cust_id],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO estimate_items (id, estimate_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total)
+         VALUES (?1, ?2, NULL, 'Quoted Unit', 1.0, 'PCS', 1000.0, 0.0, 18.0, 1180.0)",
+        params![Uuid::new_v4().to_string(), est_id],
     )
     .unwrap();
     let conv = convert_estimate_to_invoice_internal(&mut conn, est_id, "UPI".into()).unwrap();

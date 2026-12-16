@@ -220,6 +220,17 @@ export interface Gstr1B2bInvoice {
   cgst_amount: number;
   sgst_amount: number;
   cess_amount: number;
+  rate_items?: Gstr1RateItem[];
+}
+
+// Field names mirror the serialized Gstr1RateItem in Rust gst.rs.
+export interface Gstr1RateItem {
+  tax_rate: number;
+  taxable_value: number;
+  cgst_amount: number;
+  sgst_amount: number;
+  igst_amount: number;
+  cess_amount: number;
 }
 
 export interface Gstr1B2csSummary {

@@ -215,8 +215,8 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
 
   const effectiveGst = sanitizeGstSettings(gstSettings, settings);
   const sellerGstin =
-    effectiveGst.gstin ||
     (!isDemoGstin(gst_info.supplier_gstin) ? gst_info.supplier_gstin : "") ||
+    effectiveGst.gstin ||
     (!isDemoTaxId(settings.tax_id) ? settings.tax_id : "") ||
     "Unregistered";
   const isRegisteredSeller = sellerGstin !== "Unregistered";

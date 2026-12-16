@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Printer,
   Calendar,
@@ -17,7 +17,7 @@ import { printPdfDocument } from "../../utils/printPdf";
 import { formatLocalDate } from "../../utils/dateUtils";
 import { useAppleDialog } from "../../components/common/AppleDialog";
 
-export const GSTR3BReportView: React.FC = () => {
+export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
   const today = new Date();
   const firstDayOfMonth = formatLocalDate(new Date(today.getFullYear(), today.getMonth(), 1));
   const lastDayOfMonth = formatLocalDate(new Date(today.getFullYear(), today.getMonth() + 1, 0));
@@ -26,28 +26,33 @@ export const GSTR3BReportView: React.FC = () => {
   const [endDate, setEndDate] = useState(lastDayOfMonth);
   const [reportData, setReportData] = useState<Gstr3bReportData | null>(null);
   const [loading, setLoading] = useState(false);
+  const reqIdRef = useRef(0);
 
   const { alert, toast } = useAppleDialog();
 
   const loadReport = async () => {
+    const reqId = ++reqIdRef.current;
+    setReportData(null);
     try {
       setLoading(true);
       const data = await gstApi.getGstr3bReport(startDate, endDate);
-      setReportData(data);
+      if (reqId === reqIdRef.current) setReportData(data);
     } catch (err) {
-      alert({
+      if (reqId === reqIdRef.current) alert({
         title: "Report Error",
         message: String(err),
         type: "error",
       });
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadReport();
-  }, [startDate, endDate]);
+    if (isActive) void loadReport();
+    else { ++reqIdRef.current; setReportData(null); setLoading(false); }
+    return () => { ++reqIdRef.current; };
+  }, [startDate, endDate, isActive]);
 
   const handleDownloadCsv = () => {
     if (!reportData) return;

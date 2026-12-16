@@ -1,8 +1,8 @@
 ===============================================================================
 LYNTERMINAL END USER LICENSE AGREEMENT (EULA) & LEGAL TERMS
-Windows Edition (India INR & GST) — Version 1.7.21
-Publisher: WinterShogun Tech (MSME Udyam Reg: UDYAM-KR-12-0076758)
-Maintainer: chronoarchon | Support: support@wintershogun.tech
+Windows Edition (India INR — GST & Non-GST) — Version 1.7.22
+Publisher: WinterShogun Tech (Davangere, Karnataka — 577004, India)
+Maintainer: chronoarchon | Support: support@wintershogun.tech | +91 9482895198
 Website: https://wintershogun.tech | https://lynterminal.wintershogun.tech
 ===============================================================================
 
@@ -16,7 +16,7 @@ and do not install or use the Software.
 
 1. EDITION SCOPE & REGIONAL LOCK (WINDOWS)
    - LynTerminal Windows Edition operates exclusively in Indian Rupees (INR)
-     with Indian GST billing and ledger modules.
+     with selectable Indian GST and No-GST (unregistered shop) billing modes.
    - Commercial activation is hardware-bound to one (1) authorized Windows
      workstation per commercial license key.
    - Linux Community Edition builds remain separate, free, and open-source with

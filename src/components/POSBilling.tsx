@@ -164,19 +164,20 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     address: "",
   });
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
-  const { alert: appleAlert, toast: appleToast } = useAppleDialog();
+  const { alert: appleAlert, confirm: appleConfirm, toast: appleToast } = useAppleDialog();
   const barcodeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (!isActive) return;
     barcodeInputRef.current?.focus();
     api.listBankAccounts().then((banks) => {
       setBankAccounts(banks);
       if (banks.length > 0) {
         const primary = banks.find((b) => b.is_primary) || banks[0];
-        setSelectedBankId((prev) => prev || primary.id);
+        setSelectedBankId((prev) => banks.some((b) => b.id === prev) ? prev : primary.id);
       }
     }).catch(() => {});
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -541,6 +542,16 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;
+    const invalidLine = cart.find((line) => !line.item_id || !items.some((item) => item.id === line.item_id) || !Number.isFinite(line.quantity) || line.quantity <= 0 || !Number.isFinite(line.unit_price) || line.unit_price < 0);
+    if (invalidLine) {
+      appleAlert({ title: "Invalid Cart Item", message: `Check ${invalidLine.item_name}: it is missing from inventory or has an invalid quantity or price.`, type: "warning" });
+      return;
+    }
+    const insufficient = cart.find((line) => billMode === "SALE" && (items.find((item) => item.id === line.item_id)?.stock_quantity ?? 0) < line.quantity);
+    if (insufficient) {
+      appleAlert({ title: "Insufficient Stock", message: `${insufficient.item_name} does not have enough stock for this bill. Refresh inventory or reduce its quantity.`, type: "warning" });
+      return;
+    }
 
     if (licenseStatus?.is_expired && licenseStatus?.platform !== "linux") {
       onOpenLicenseModal?.();
@@ -773,7 +784,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             open_drawer: settings.open_cash_drawer ?? false,
             tax_mode: invoiceDetail.invoice.tax_mode,
             tax_preset: invoiceDetail.invoice.tax_preset,
-          }).catch((e) => console.warn("Auto-print failed:", e));
+          }).catch((e) => appleAlert({ title: "Auto-print Failed", message: `${String(e)}. Open the completed invoice and retry printing.`, type: "error" }));
         } else if (!previewAfterSale) {
           setCompletedInvoice(invoiceDetail);
         }
@@ -1127,7 +1138,11 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                           tax_rate: c.tax_rate,
                         })),
                       });
-                      setHeldBills(updated);
+                      if (!updated.ok) {
+                        appleAlert({ title: "Could Not Park Bill", message: updated.error || "Local storage is unavailable.", type: "error" });
+                        return;
+                      }
+                      setHeldBills(updated.bills);
                       clearCart();
                       setShowHeldMenu(false);
                       appleToast({ message: `Parked bill for ${customerLabel}`, type: "info" });
@@ -1182,7 +1197,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
+                          if (cart.length > 0 && !await appleConfirm({ title: "Replace Current Cart?", message: "Recalling this bill will replace the items currently in your cart.", confirmText: "Replace Cart" })) return;
                           setCart(
                             hb.cart.map((line) => ({
                               item_id: line.item_id || "",

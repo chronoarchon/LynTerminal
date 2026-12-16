@@ -121,22 +121,22 @@ pub struct GstSettings {
 impl Default for GstSettings {
     fn default() -> Self {
         Self {
-            is_enabled: true,
-            gstin: "27AABCU9603R1ZN".into(),
-            legal_name: "LynTerminal India Enterprises Pvt Ltd".into(),
-            trade_name: "LynTerminal Store".into(),
-            state_code: "27".into(),
-            state_name: "Maharashtra".into(),
-            pan: "AABCU9603R".into(),
+            is_enabled: false,
+            gstin: "".into(),
+            legal_name: "".into(),
+            trade_name: "".into(),
+            state_code: "".into(),
+            state_name: "".into(),
+            pan: "".into(),
             gst_composition: false,
             einvoice_enabled: false,
             eway_bill_threshold: 50000.0,
             lut_number: "".into(),
-            bank_name: "HDFC Bank".into(),
-            bank_account_no: "50200012345678".into(),
-            bank_ifsc: "HDFC0000123".into(),
-            bank_branch: "Fort, Mumbai".into(),
-            upi_id: "lynterminal@okhdfcbank".into(),
+            bank_name: "".into(),
+            bank_account_no: "".into(),
+            bank_ifsc: "".into(),
+            bank_branch: "".into(),
+            upi_id: "".into(),
         }
     }
 }
@@ -353,6 +353,17 @@ pub struct Gstr1B2bInvoice {
     pub place_of_supply: String,
     pub reverse_charge: String,
     pub invoice_type: String,
+    pub taxable_value: f64,
+    pub igst_amount: f64,
+    pub cgst_amount: f64,
+    pub sgst_amount: f64,
+    pub cess_amount: f64,
+    pub rate_items: Vec<Gstr1RateItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Gstr1RateItem {
+    pub tax_rate: f64,
     pub taxable_value: f64,
     pub igst_amount: f64,
     pub cgst_amount: f64,
@@ -810,8 +821,92 @@ pub fn save_item_gst_profile_internal(conn: &Connection, profile: GstItemProfile
 
 pub fn create_gst_invoice_internal(
     conn: &mut Connection,
-    payload: CreateGstInvoicePayload,
+    mut payload: CreateGstInvoicePayload,
 ) -> Result<CompleteGstInvoice, String> {
+    if payload.items.is_empty() { return Err("Add at least one GST invoice item".into()); }
+    let amounts = [payload.subtotal, payload.discount_amount, payload.gross_discount_amount,
+        payload.total_tax, payload.cgst_amount, payload.sgst_amount, payload.igst_amount,
+        payload.cess_amount, payload.total_amount];
+    if amounts.iter().any(|v| !v.is_finite() || *v < 0.0) || !payload.paid_amount.is_finite()
+        || !payload.round_off.is_finite() || !payload.discount_percent.is_finite()
+        || !(0.0..=100.0).contains(&payload.discount_percent) {
+        return Err("GST invoice amounts must be finite and nonnegative".into());
+    }
+    payload.paid_amount = payload.paid_amount.max(0.0);
+    if payload.paid_amount > payload.total_amount + 0.01 { return Err("Paid amount exceeds GST invoice total".into()); }
+    crate::commands::validate_explicit_payment_split(&payload.payment_method, payload.paid_amount)?;
+    let tolerance = 0.05 + payload.items.len() as f64 * 0.02;
+    let tax_mode: String = conn.query_row("SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1", [], |r| r.get(0))
+        .unwrap_or_else(|_| "EXCLUSIVE".into());
+    let exclusive_subtotal: f64 = payload.items.iter().map(|it| it.quantity * it.rate - it.discount_amount).sum();
+    let inclusive_subtotal: f64 = payload.items.iter().map(|it| {
+        (it.quantity * it.rate - it.discount_amount) / (1.0 + (it.tax_rate + it.cess_rate) / 100.0)
+    }).sum();
+    let inclusive = if (exclusive_subtotal - inclusive_subtotal).abs() <= 0.01 {
+        tax_mode.eq_ignore_ascii_case("INCLUSIVE")
+    } else {
+        (inclusive_subtotal - payload.subtotal).abs() < (exclusive_subtotal - payload.subtotal).abs()
+    };
+    let pre_taxable: f64 = payload.items.iter().map(|it| {
+        let net = it.quantity * it.rate - it.discount_amount;
+        if inclusive { net / (1.0 + (it.tax_rate + it.cess_rate) / 100.0) } else { net }
+    }).sum();
+    let pre_gross: f64 = payload.items.iter().map(|it| {
+        let net = it.quantity * it.rate - it.discount_amount;
+        if inclusive { net } else { net * (1.0 + (it.tax_rate + it.cess_rate) / 100.0) }
+    }).sum();
+    if payload.discount_amount > payload.subtotal + tolerance
+        || !pre_taxable.is_finite() || !pre_gross.is_finite() || pre_gross < payload.gross_discount_amount - tolerance {
+        return Err("Invalid GST invoice discount".into());
+    }
+    let discount_factor = if pre_gross > 0.0 { (pre_gross - payload.gross_discount_amount) / pre_gross } else { 1.0 };
+    let mut taxable = 0.0;
+    let mut cgst = 0.0;
+    let mut sgst = 0.0;
+    let mut igst = 0.0;
+    let mut cess = 0.0;
+    for it in &payload.items {
+        let values = [it.quantity, it.rate, it.discount_amount, it.taxable_amount, it.tax_rate,
+            it.cgst_rate, it.cgst_amount, it.sgst_rate, it.sgst_amount, it.igst_rate,
+            it.igst_amount, it.cess_rate, it.cess_amount, it.line_total];
+        if values.iter().any(|v| !v.is_finite() || *v < 0.0) || it.quantity <= 0.0 {
+            return Err(format!("Invalid quantity, price, discount or tax for {}", it.item_name));
+        }
+        let gross = it.quantity * it.rate;
+        let before_bill = if inclusive {
+            (gross - it.discount_amount) / (1.0 + (it.tax_rate + it.cess_rate) / 100.0)
+        } else { gross - it.discount_amount };
+        if it.discount_amount > gross + tolerance || it.taxable_amount > gross + tolerance
+            || (it.taxable_amount - before_bill * discount_factor).abs() > tolerance
+            || (it.cgst_rate + it.sgst_rate + it.igst_rate - it.tax_rate).abs() > 0.01
+            || (it.cgst_amount - it.taxable_amount * it.cgst_rate / 100.0).abs() > tolerance
+            || (it.sgst_amount - it.taxable_amount * it.sgst_rate / 100.0).abs() > tolerance
+            || (it.igst_amount - it.taxable_amount * it.igst_rate / 100.0).abs() > tolerance
+            || (it.cess_amount - it.taxable_amount * it.cess_rate / 100.0).abs() > tolerance
+            || (it.line_total - it.taxable_amount - it.cgst_amount - it.sgst_amount - it.igst_amount - it.cess_amount).abs() > tolerance {
+            return Err(format!("GST line amounts do not reconcile for {}", it.item_name));
+        }
+        taxable += it.taxable_amount;
+        cgst += it.cgst_amount;
+        sgst += it.sgst_amount;
+        igst += it.igst_amount;
+        cess += it.cess_amount;
+    }
+    let tax = cgst + sgst + igst + cess;
+    let header_tax = payload.cgst_amount + payload.sgst_amount + payload.igst_amount + payload.cess_amount;
+    let header_taxable = payload.subtotal - payload.discount_amount;
+    let payable_tax = if payload.is_reverse_charge && payload.invoice_type == "PURCHASE" { 0.0 } else { header_tax };
+    if (payload.subtotal - pre_taxable).abs() > tolerance
+        || (header_taxable - taxable).abs() > tolerance
+        || (payload.total_tax - tax).abs() > tolerance
+        || (payload.cgst_amount - cgst).abs() > tolerance
+        || (payload.sgst_amount - sgst).abs() > tolerance
+        || (payload.igst_amount - igst).abs() > tolerance
+        || (payload.cess_amount - cess).abs() > tolerance
+        || (payload.total_tax - header_tax).abs() > tolerance
+        || (payload.total_amount - header_taxable - payable_tax - payload.round_off).abs() > tolerance {
+        return Err("GST invoice totals do not match line items".into());
+    }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     let invoice_id = Uuid::new_v4().to_string();
@@ -828,13 +923,16 @@ pub fn create_gst_invoice_internal(
     let next_num = crate::commands::next_sequence_number(&tx, "invoices", "invoice_number", &prefix);
     let invoice_number = format!("{}{:05}", prefix, next_num);
 
-    let supplier_gstin: String = tx
+    let (gst_enabled, supplier_gstin, legal_name): (bool, String, String) = tx
         .query_row(
-            "SELECT gstin FROM gst_settings WHERE id = 1",
+            "SELECT is_enabled, gstin, legal_name FROM gst_settings WHERE id = 1",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .unwrap_or_else(|_| "27AABCU9603R1ZN".into());
+        .map_err(|_| "GST settings are not configured".to_string())?;
+    if !gst_enabled || legal_name.trim().is_empty() {
+        return Err("GST invoicing requires enabled GST settings and a configured supplier legal name".into());
+    }
 
     let status = invoice_payment_status(
         (payload.paid_amount * 100.0).round() as i64,
@@ -871,14 +969,20 @@ pub fn create_gst_invoice_internal(
     } else {
         String::new()
     };
+    if !effective_bank_id.is_empty() && !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bank_accounts WHERE id = ?1)",
+        params![effective_bank_id], |r| r.get::<_, bool>(0)).map_err(|e| e.to_string())? {
+        return Err(format!("Selected bank account {} does not exist", effective_bank_id));
+    }
 
-    let (inv_tax_mode, inv_tax_preset): (String, String) = tx
+    let inv_tax_preset: String = tx
         .query_row(
-            "SELECT COALESCE(tax_mode, 'EXCLUSIVE'), COALESCE(tax_preset, 'CUSTOM') FROM settings WHERE id = 1",
+            "SELECT COALESCE(tax_preset, 'CUSTOM') FROM settings WHERE id = 1",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )
-        .unwrap_or_else(|_| ("EXCLUSIVE".into(), "CUSTOM".into()));
+        .unwrap_or_else(|_| "CUSTOM".into());
+    let inv_tax_mode: String = if inclusive { "INCLUSIVE".into() } else { "EXCLUSIVE".into() };
 
     tx.execute(
         "INSERT INTO invoices (
@@ -952,17 +1056,20 @@ pub fn create_gst_invoice_internal(
 
         let valid_item_id: Option<String> = match item_payload.item_id.as_deref().map(str::trim) {
             Some(it_id) if !it_id.is_empty() => {
-                let exists: bool = tx
-                    .query_row("SELECT 1 FROM items WHERE id = ?1", params![it_id], |_| Ok(true))
-                    .unwrap_or(false);
-                if exists {
-                    Some(it_id.to_string())
-                } else {
-                    None
+                let (stock, is_service): (f64, bool) = tx.query_row(
+                    "SELECT stock_quantity, EXISTS(SELECT 1 FROM gst_items WHERE item_id = items.id AND is_service = 1) FROM items WHERE id = ?1",
+                    params![it_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(|_| format!("Item {} not found", it_id))?;
+                if payload.invoice_type == "SALE" && !is_service && stock + 0.0001 < item_payload.quantity {
+                    return Err(format!("Insufficient stock for {}", item_payload.item_name));
                 }
+                Some(it_id.to_string())
             }
             _ => None,
         };
+        let cost_price: f64 = if let Some(ref it_id) = valid_item_id {
+            tx.query_row("SELECT purchase_price FROM items WHERE id = ?1", params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?
+        } else { 0.0 };
 
         let gross_line = item_payload.rate * item_payload.quantity;
         let disc_pct = if gross_line > 0.0 && item_payload.discount_amount > 0.0 {
@@ -974,8 +1081,8 @@ pub fn create_gst_invoice_internal(
         tx.execute(
             "INSERT INTO invoice_items (
                 id, invoice_id, item_id, item_name, quantity, unit,
-                unit_price, discount_percent, tax_rate, line_total, is_additional_charge
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 line_id,
                 invoice_id,
@@ -988,6 +1095,7 @@ pub fn create_gst_invoice_internal(
                 item_payload.tax_rate,
                 item_payload.line_total,
                 item_payload.is_additional_charge,
+                cost_price,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -997,8 +1105,8 @@ pub fn create_gst_invoice_internal(
                 id, invoice_id, item_id, hsn_code, quantity, unit, rate,
                 discount_amount, taxable_amount, tax_rate,
                 cgst_rate, cgst_amount, sgst_rate, sgst_amount,
-                igst_rate, igst_amount, cess_rate, cess_amount, line_total
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                igst_rate, igst_amount, cess_rate, cess_amount, line_total, cost_price
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 line_id,
                 invoice_id,
@@ -1019,12 +1127,16 @@ pub fn create_gst_invoice_internal(
                 item_payload.cess_rate,
                 item_payload.cess_amount,
                 item_payload.line_total,
+                cost_price,
             ],
         )
         .map_err(|e| e.to_string())?;
 
         if let Some(ref it_id) = valid_item_id {
-            if payload.invoice_type == "SALE" {
+            let is_service: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id = ?1 AND is_service = 1)",
+                params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+            if payload.invoice_type == "SALE" && !is_service {
                 tx.execute(
                     "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
@@ -1462,7 +1574,7 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
                 [],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
             )
-            .unwrap_or(("27AABCU9603R1ZN".into(), "27".into(), "Maharashtra".into()));
+            .unwrap_or_default();
 
         let (cust_gstin, mut pos_sc, pos_sn) = if let Some(ref pid) = core_invoice.party_id {
             conn.query_row(
@@ -2089,6 +2201,7 @@ pub fn settle_bill_by_bill_internal(
     if !payload.total_amount.is_finite() || payment_paisa <= 0 {
         return Err("Settlement total amount must be at least ?0.01".into());
     }
+    crate::commands::validate_explicit_payment_split(&payload.payment_method, payload.total_amount)?;
     let target_type = match payload.payment_type.as_str() {
         "IN" => "SALE",
         "OUT" => "PURCHASE",
@@ -2254,14 +2367,7 @@ pub fn get_gstr1_report_internal(
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
-        .unwrap_or_else(|_| {
-            (
-                "27AABCU9603R1ZN".into(),
-                "LynTerminal India".into(),
-                "27".into(),
-                "Maharashtra".into(),
-            )
-        });
+        .unwrap_or_default();
 
     let default_pos = format!("{}-{}", state_code.trim(), state_name.trim());
     let tax_mode: String = conn
@@ -2462,6 +2568,27 @@ pub fn get_gstr1_report_internal(
         }
 
         let has_valid_gstin = cust_gstin.trim().len() == 15;
+        let mut by_rate: std::collections::BTreeMap<i64, Gstr1RateItem> = std::collections::BTreeMap::new();
+        for line in &lines {
+            let rate_key = (line.tax_rate * 100.0).round() as i64;
+            let bucket = by_rate.entry(rate_key).or_insert_with(|| Gstr1RateItem {
+                tax_rate: line.tax_rate, taxable_value: 0.0, igst_amount: 0.0,
+                cgst_amount: 0.0, sgst_amount: 0.0, cess_amount: 0.0,
+            });
+            bucket.taxable_value += sign * line.taxable_value;
+            bucket.igst_amount += sign * line.igst_amount;
+            bucket.cgst_amount += sign * line.cgst_amount;
+            bucket.sgst_amount += sign * line.sgst_amount;
+            bucket.cess_amount += sign * line.cess_amount;
+        }
+        if by_rate.is_empty() {
+            let rate = if taxable > 0.0 { (igst + cgst + sgst) * 100.0 / taxable } else { 0.0 };
+            by_rate.insert((rate * 100.0).round() as i64, Gstr1RateItem {
+                tax_rate: rate, taxable_value: sign * taxable, igst_amount: sign * igst,
+                cgst_amount: sign * cgst, sgst_amount: sign * sgst, cess_amount: sign * cess,
+            });
+        }
+        let rate_items: Vec<Gstr1RateItem> = by_rate.into_values().collect();
 
         if has_valid_gstin {
             b2b.push(Gstr1B2bInvoice {
@@ -2478,6 +2605,7 @@ pub fn get_gstr1_report_internal(
                 cgst_amount: sign * cgst,
                 sgst_amount: sign * sgst,
                 cess_amount: sign * cess,
+                rate_items: rate_items.clone(),
             });
         } else if is_interstate && source_total > b2cl_threshold(&source_date) {
             b2cl.push(Gstr1B2bInvoice {
@@ -2494,6 +2622,7 @@ pub fn get_gstr1_report_internal(
                 cgst_amount: sign * cgst,
                 sgst_amount: sign * sgst,
                 cess_amount: sign * cess,
+                rate_items,
             });
         } else {
             if lines.is_empty() {
@@ -2619,7 +2748,7 @@ pub fn get_gstr3b_report_internal(
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i32>(3)? == 1)),
         )
-        .unwrap_or_else(|_| ("27AABCU9603R1ZN".into(), "LynTerminal India".into(), "27".into(), false));
+        .unwrap_or_default();
 
     let tax_mode: String = conn
         .query_row("SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1", [], |r| r.get(0))

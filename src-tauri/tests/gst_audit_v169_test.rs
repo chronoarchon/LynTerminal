@@ -43,46 +43,17 @@ fn test_gstr3b_rule_88a_itc_setoff_and_cess_isolation() {
         params![vendor_id],
     ).unwrap();
 
-    // Purchase with CGST ITC = 500, SGST ITC = 100, IGST ITC = 200, Cess ITC = 50
-    // Notice CGST ITC (500) > CGST Outward (100), SGST Outward = 300.
-    // Rule 88A: Excess CGST ITC (400) CANNOT offset SGST Outward! It can only offset IGST Outward.
-    // Cess ITC (50) can ONLY offset Cess Outward (30), leaving 0 Cess cash, and excess 20 Cess ITC CANNOT offset IGST/CGST/SGST.
-    create_gst_invoice_internal(
-        &mut conn,
-        CreateGstInvoicePayload {
-            invoice_type: "PURCHASE".into(),
-            party_id: Some(vendor_id.clone()),
-            party_name: "Reg Vendor".into(),
-            invoice_date: "2026-11-05".into(),
-            due_date: "2026-12-05".into(),
-            subtotal: 5000.0,
-            discount_amount: 0.0,
-            gross_discount_amount: 0.0,
-            discount_percent: 0.0,
-            total_tax: 850.0,
-            cgst_amount: 500.0,
-            sgst_amount: 100.0,
-            igst_amount: 200.0,
-            cess_amount: 50.0,
-            round_off: 0.0,
-            total_amount: 5850.0,
-            paid_amount: 5850.0,
-            payment_method: "BANK".into(),
-            notes: "".into(),
-            reference: None,
-            place_of_supply: "27-Maharashtra".into(),
-            pos_state_code: "27".into(),
-            pos_state_name: "Maharashtra".into(),
-            customer_gstin: "27AABCV1111V1Z5".into(),
-            is_interstate: false,
-            is_reverse_charge: false,
-            eway_bill_no: None,
-            vehicle_no: None,
-            transporter_name: None,
-            bill_reference_type: "New Ref".into(),
-            bank_account_id: None,
-            items: vec![],
-        },
+    // Insert asymmetric CGST/SGST/IGST/Cess ledger rows directly to isolate Rule 88A ITC set-off math
+    let pur_reg_id = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO invoices (id, invoice_number, invoice_type, party_id, party_name, invoice_date, due_date, subtotal, discount_amount, tax_amount, total_amount, paid_amount, status, payment_method, notes, created_at)
+         VALUES (?1, 'PINV-R88A-1', 'PURCHASE', ?2, 'Reg Vendor', '2026-11-05', '2026-12-05', 5000.0, 0.0, 850.0, 5850.0, 5850.0, 'PAID', 'BANK', '', '2026-11-05')",
+        params![pur_reg_id, vendor_id],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO gst_invoices (invoice_id, place_of_supply, pos_state_code, pos_state_name, supplier_gstin, customer_gstin, is_interstate, is_reverse_charge, cgst_amount, sgst_amount, igst_amount, cess_amount, round_off)
+         VALUES (?1, '27-Maharashtra', '27', 'Maharashtra', '27AABCU9603R1ZN', '27AABCV1111V1Z5', 0, 0, 500.0, 100.0, 200.0, 50.0, 0.0)",
+        params![pur_reg_id],
     ).unwrap();
 
     // Unregistered vendor purchase (NO GSTIN) -> MUST NOT grant ITC!
@@ -126,47 +97,41 @@ fn test_gstr3b_rule_88a_itc_setoff_and_cess_isolation() {
             transporter_name: None,
             bill_reference_type: "New Ref".into(),
             bank_account_id: None,
-            items: vec![],
+            items: vec![CreateGstItemPayload {
+                item_id: None,
+                item_name: "Unreg Item".into(),
+                hsn_code: "8544".into(),
+                quantity: 1.0,
+                unit: "PCS".into(),
+                rate: 1000.0,
+                discount_amount: 0.0,
+                taxable_amount: 1000.0,
+                tax_rate: 18.0,
+                cgst_rate: 9.0,
+                cgst_amount: 90.0,
+                sgst_rate: 9.0,
+                sgst_amount: 90.0,
+                igst_rate: 0.0,
+                igst_amount: 0.0,
+                cess_rate: 0.0,
+                cess_amount: 0.0,
+                line_total: 1180.0,
+                is_additional_charge: false,
+            }],
         },
     ).unwrap();
 
     // Outward Sale: IGST = 300, CGST = 100, SGST = 300, Cess = 30
-    create_gst_invoice_internal(
-        &mut conn,
-        CreateGstInvoicePayload {
-            invoice_type: "SALE".into(),
-            party_id: None,
-            party_name: "Walk-in".into(),
-            invoice_date: "2026-11-10".into(),
-            due_date: "2026-11-10".into(),
-            subtotal: 4000.0,
-            discount_amount: 0.0,
-            gross_discount_amount: 0.0,
-            discount_percent: 0.0,
-            total_tax: 730.0,
-            cgst_amount: 100.0,
-            sgst_amount: 300.0,
-            igst_amount: 300.0,
-            cess_amount: 30.0,
-            round_off: 0.0,
-            total_amount: 4730.0,
-            paid_amount: 4730.0,
-            payment_method: "CASH".into(),
-            notes: "".into(),
-            reference: None,
-            place_of_supply: "27-Maharashtra".into(),
-            pos_state_code: "27".into(),
-            pos_state_name: "Maharashtra".into(),
-            customer_gstin: "".into(),
-            is_interstate: false,
-            is_reverse_charge: false,
-            eway_bill_no: None,
-            vehicle_no: None,
-            transporter_name: None,
-            bill_reference_type: "New Ref".into(),
-            bank_account_id: None,
-            items: vec![],
-        },
+    let sale_r88_id = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO invoices (id, invoice_number, invoice_type, party_id, party_name, invoice_date, due_date, subtotal, discount_amount, tax_amount, total_amount, paid_amount, status, payment_method, notes, created_at)
+         VALUES (?1, 'INV-R88A-2', 'SALE', NULL, 'Walk-in', '2026-11-10', '2026-11-10', 4000.0, 0.0, 730.0, 4730.0, 4730.0, 'PAID', 'CASH', '', '2026-11-10')",
+        params![sale_r88_id],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO gst_invoices (invoice_id, place_of_supply, pos_state_code, pos_state_name, supplier_gstin, customer_gstin, is_interstate, is_reverse_charge, cgst_amount, sgst_amount, igst_amount, cess_amount, round_off)
+         VALUES (?1, '27-Maharashtra', '27', 'Maharashtra', '27AABCU9603R1ZN', '', 0, 0, 100.0, 300.0, 300.0, 30.0, 0.0)",
+        params![sale_r88_id],
     ).unwrap();
 
     let r = get_gstr3b_report_internal(&conn, "2026-11-01", "2026-11-30").unwrap();
@@ -328,7 +293,27 @@ fn test_gstr1_mixed_rate_fractional_slabs_returns_and_cancelled() {
             transporter_name: None,
             bill_reference_type: "New Ref".into(),
             bank_account_id: None,
-            items: vec![],
+            items: vec![CreateGstItemPayload {
+                item_id: None,
+                item_name: "Zero Rated Item".into(),
+                hsn_code: "1001".into(),
+                quantity: 1.0,
+                unit: "PCS".into(),
+                rate: 500.0,
+                discount_amount: 0.0,
+                taxable_amount: 500.0,
+                tax_rate: 0.0,
+                cgst_rate: 0.0,
+                cgst_amount: 0.0,
+                sgst_rate: 0.0,
+                sgst_amount: 0.0,
+                igst_rate: 0.0,
+                igst_amount: 0.0,
+                cess_rate: 0.0,
+                cess_amount: 0.0,
+                line_total: 500.0,
+                is_additional_charge: false,
+            }],
         },
     ).unwrap();
     assert_eq!(inv2.invoice.invoice_number, "INV-00002");

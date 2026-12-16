@@ -11,6 +11,7 @@ import {
 import type { AuditLog, Settings } from "../types";
 import { api } from "../services/api";
 import { useAppleDialog } from "./common/AppleDialog";
+import { clearAllHeldBills } from "../utils/heldBills";
 
 
 interface AuditLogViewProps {
@@ -31,7 +32,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({
   const loadLogs = async () => {
     try {
       setLoading(true);
-      const data = await api.getAuditLogs(200);
+      const data = await api.getAuditLogs(1000);
       setLogs(data);
     } catch (err) {
       console.error("Failed to load audit logs:", err);
@@ -58,6 +59,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({
     if (confirmName === "RESET") {
       try {
         await api.clearAllData();
+        clearAllHeldBills();
         toast({ message: "Database purged and re-indexed successfully", type: "success" });
         await loadLogs();
         onRefreshAll();

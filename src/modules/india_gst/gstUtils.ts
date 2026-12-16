@@ -419,7 +419,6 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
   const cdnrMap = new Map<string, any[]>();
 
   for (const inv of report.b2b) {
-    const invAny = inv as any;
     const isCreditNote = inv.invoice_type === "C" || inv.invoice_value < 0 || inv.taxable_value < 0;
     const datePart = (inv.invoice_date || "").split("T")[0].slice(0, 10);
     const idt = datePart.split("-").reverse().join("-"); // DD-MM-YYYY
@@ -433,16 +432,16 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
       ? Math.round(((absIgst + absCgst + absSgst) / absTaxable) * 10000) / 100
       : 0;
 
-    const itms = Array.isArray(invAny.items) && invAny.items.length > 0
-      ? invAny.items.map((sl: any, idx: number) => ({
+    const itms = inv.rate_items?.length
+      ? inv.rate_items.map((sl, idx) => ({
           num: idx + 1,
           itm_det: {
-            txval: Math.abs(sl.taxable_value ?? 0),
-            rt: sl.tax_rate ?? taxRate,
-            iamt: Math.abs(sl.igst_amount ?? 0),
-            camt: Math.abs(sl.cgst_amount ?? 0),
-            samt: Math.abs(sl.sgst_amount ?? 0),
-            csamt: Math.abs(sl.cess_amount ?? 0),
+            txval: Math.abs(sl.taxable_value),
+            rt: sl.tax_rate,
+            iamt: Math.abs(sl.igst_amount),
+            camt: Math.abs(sl.cgst_amount),
+            samt: Math.abs(sl.sgst_amount),
+            csamt: Math.abs(sl.cess_amount),
           },
         }))
       : [
@@ -513,17 +512,19 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
       ? Math.round(((absIgst + absCgst + absSgst) / absTaxable) * 10000) / 100
       : 0;
 
-    const itms = [
-      {
-        num: 1,
+    const itms = inv.rate_items?.length
+      ? inv.rate_items.map((sl, idx) => ({
+        num: idx + 1,
         itm_det: {
-          txval: absTaxable,
-          rt: taxRate,
-          iamt: absIgst,
-          csamt: absCess,
+          txval: Math.abs(sl.taxable_value),
+          rt: sl.tax_rate,
+          iamt: Math.abs(sl.igst_amount),
+          camt: Math.abs(sl.cgst_amount),
+          samt: Math.abs(sl.sgst_amount),
+          csamt: Math.abs(sl.cess_amount),
         },
-      },
-    ];
+      }))
+      : [{ num: 1, itm_det: { txval: absTaxable, rt: taxRate, iamt: absIgst, camt: absCgst, samt: absSgst, csamt: absCess } }];
 
     if (isCreditNote) {
       cdnurFormatted.push({

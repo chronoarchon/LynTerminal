@@ -180,7 +180,7 @@ export function validateSplitTender(
     };
   }
 
-  const diffTol = decimals === 0 ? 0.001 : Math.pow(10, -decimals) + 1e-9;
+  const diffTol = decimals === 0 ? 0.001 : 0.004;
   if (Math.abs(diff) > diffTol) {
     return {
       cashAmount: cashVal,

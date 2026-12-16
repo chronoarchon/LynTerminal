@@ -5,7 +5,7 @@ use lynterminal_lib::commands::{
     transfer_cash_bank_internal, update_opening_capital_internal,
 };
 use lynterminal_lib::db::DatabaseManager;
-use lynterminal_lib::models::{BankAccount, DepositPayload, InvoicePayload, OpeningCapitalPayload, Payment};
+use lynterminal_lib::models::{BankAccount, DepositPayload, InvoiceItemPayload, InvoicePayload, OpeningCapitalPayload, Payment};
 use rusqlite::params;
 use uuid::Uuid;
 
@@ -73,7 +73,17 @@ fn test_credit_bill_creation_and_partial_and_full_settlement() {
         notes: "Customer Credit / Udhaar Bill".to_string(),
         reference: None,
         bank_account_id: None,
-        items: vec![],
+        items: vec![InvoiceItemPayload {
+            item_id: None,
+            item_name: "Credit Order Item".into(),
+            quantity: 1.0,
+            unit: "PCS".into(),
+            unit_price: 1000.0,
+            discount_percent: 0.0,
+            tax_rate: 0.0,
+            line_total: 1000.0,
+            is_additional_charge: false,
+        }],
     };
 
     let inv_detail = create_invoice_internal(&mut conn, credit_payload).expect("Create credit invoice");
@@ -171,7 +181,17 @@ fn test_credit_bill_creation_and_partial_and_full_settlement() {
         notes: "Customer Credit / Udhaar Bill".to_string(),
         reference: None,
         bank_account_id: None,
-        items: vec![],
+        items: vec![InvoiceItemPayload {
+            item_id: None,
+            item_name: "Half Credit Item".into(),
+            quantity: 1.0,
+            unit: "PCS".into(),
+            unit_price: 500.0,
+            discount_percent: 0.0,
+            tax_rate: 0.0,
+            line_total: 500.0,
+            is_additional_charge: false,
+        }],
     };
 
     let half_inv = create_invoice_internal(&mut conn, half_credit_payload).expect("Create half credit invoice");

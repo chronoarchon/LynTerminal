@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   FileText,
   Download,
@@ -18,7 +18,7 @@ import { printPdfDocument } from "../../utils/printPdf";
 import { formatLocalDate } from "../../utils/dateUtils";
 import { useAppleDialog } from "../../components/common/AppleDialog";
 
-export const GSTR1ReportView: React.FC = () => {
+export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
   const today = new Date();
   const firstDayOfMonth = formatLocalDate(new Date(today.getFullYear(), today.getMonth(), 1));
   const lastDayOfMonth = formatLocalDate(new Date(today.getFullYear(), today.getMonth() + 1, 0));
@@ -27,32 +27,41 @@ export const GSTR1ReportView: React.FC = () => {
   const [endDate, setEndDate] = useState(lastDayOfMonth);
   const [reportData, setReportData] = useState<Gstr1ReportData | null>(null);
   const [loading, setLoading] = useState(false);
+  const reqIdRef = useRef(0);
   const [activeSubTab, setActiveSubTab] = useState<"b2b" | "b2cs" | "b2cl" | "hsn" | "docs">("b2b");
 
   const { alert, toast } = useAppleDialog();
 
   const loadReport = async () => {
+    const reqId = ++reqIdRef.current;
+    setReportData(null);
     try {
       setLoading(true);
       const data = await gstApi.getGstr1Report(startDate, endDate);
-      setReportData(data);
+      if (reqId === reqIdRef.current) setReportData(data);
     } catch (err) {
-      alert({
+      if (reqId === reqIdRef.current) alert({
         title: "Report Load Failed",
         message: String(err),
         type: "error",
       });
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadReport();
-  }, [startDate, endDate]);
+    if (isActive) void loadReport();
+    else { ++reqIdRef.current; setReportData(null); setLoading(false); }
+    return () => { ++reqIdRef.current; };
+  }, [startDate, endDate, isActive]);
 
   const handleDownloadJson = () => {
     if (!reportData) return;
+    if (startDate.slice(0, 7) !== endDate.slice(0, 7)) {
+      alert({ title: "Single Month Required", message: "GST portal JSON needs one filing month. Select dates within the same month.", type: "warning" });
+      return;
+    }
     try {
       const jsonStr = generateGstr1PortalJson(reportData);
       const blob = new Blob([jsonStr], { type: "application/json" });

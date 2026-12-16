@@ -260,6 +260,245 @@ mod v170_unit_tests {
         .unwrap();
     }
 
+    fn gst_test_item(taxable: f64, cgst: f64, sgst: f64) -> gst::CreateGstItemPayload {
+        let rate = (cgst + sgst) * 100.0 / taxable;
+        gst::CreateGstItemPayload {
+            item_id: None, item_name: "Test line".into(), hsn_code: "8471".into(),
+            quantity: 1.0, unit: "pcs".into(), rate: taxable, discount_amount: 0.0,
+            taxable_amount: taxable, tax_rate: rate, cgst_rate: rate / 2.0,
+            cgst_amount: cgst, sgst_rate: rate / 2.0, sgst_amount: sgst,
+            igst_rate: 0.0, igst_amount: 0.0, cess_rate: 0.0, cess_amount: 0.0,
+            line_total: taxable + cgst + sgst, is_additional_charge: false,
+        }
+    }
+
+    fn configure_test_gst(conn: &Connection) {
+        conn.execute("UPDATE gst_settings SET is_enabled = 1, gstin = '27AABCU9603R1ZN', legal_name = 'Test Store', state_code = '27', state_name = 'Maharashtra' WHERE id = 1", []).unwrap();
+        conn.execute("UPDATE settings SET tax_mode = 'EXCLUSIVE' WHERE id = 1", []).unwrap();
+    }
+
+    #[test]
+    fn no_gst_settings_survive_general_save() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+        let settings = commands::get_settings_internal(&conn).unwrap();
+        commands::save_settings_internal(&conn, settings).unwrap();
+        assert!(!gst::get_gst_settings_internal(&conn).unwrap().is_enabled);
+    }
+
+    #[test]
+    fn invoice_rejects_bad_lines_and_snapshots_cost() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let mut conn = db.conn.lock().unwrap();
+        insert_item(&conn, "stock-one", "Stock item", 40.0, 100.0, 0.0);
+        conn.execute("UPDATE items SET stock_quantity = 3 WHERE id = 'stock-one'", []).unwrap();
+        let mut invoice = models::InvoicePayload {
+            invoice_type: "SALE".into(), party_id: None, party_name: "Walk-in".into(),
+            invoice_date: "2026-12-01".into(), due_date: "2026-12-01".into(),
+            subtotal: 200.0, discount_amount: 0.0, gross_discount_amount: 0.0,
+            discount_percent: 0.0, tax_amount: 0.0, total_amount: 200.0,
+            paid_amount: -5.0, payment_method: "Cash".into(), notes: "".into(),
+            items: vec![models::InvoiceItemPayload {
+                item_id: Some("stock-one".into()), item_name: "Stock item".into(),
+                quantity: 2.0, unit: "kg".into(), unit_price: 100.0,
+                discount_percent: 0.0, tax_rate: 0.0, line_total: 200.0,
+                is_additional_charge: false,
+            }], reference: None, bank_account_id: None,
+        };
+        invoice.items[0].quantity = -2.0;
+        assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).is_err());
+        invoice.items[0].quantity = 4.0;
+        invoice.items[0].line_total = 400.0;
+        invoice.subtotal = 400.0;
+        invoice.total_amount = 400.0;
+        assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("stock"));
+        invoice.items[0].quantity = 2.0;
+        invoice.items[0].line_total = 200.0;
+        invoice.subtotal = 200.0;
+        invoice.total_amount = 201.0;
+        assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("totals"));
+        invoice.total_amount = 200.0;
+        invoice.payment_method = "Split (1 Cash + 1 Card)".into();
+        assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("Split tender"));
+        invoice.payment_method = "Cash".into();
+        let created = commands::create_invoice_internal(&mut conn, invoice).unwrap();
+        assert_eq!(created.invoice.paid_amount, 0.0);
+        conn.execute("UPDATE items SET purchase_price = 80 WHERE id = 'stock-one'", []).unwrap();
+        let cost: f64 = conn.query_row("SELECT cost_price FROM invoice_items WHERE invoice_id = ?1", params![created.invoice.id], |r| r.get(0)).unwrap();
+        assert_eq!(cost, 40.0);
+    }
+
+    #[test]
+    fn gst_invoice_requires_enabled_supplier_profile() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let mut conn = db.conn.lock().unwrap();
+        let err = gst::create_gst_invoice_internal(&mut conn, gst::CreateGstInvoicePayload {
+            invoice_type: "SALE".into(), party_id: None, party_name: "Walk-in".into(),
+            invoice_date: "2026-12-01".into(), due_date: "2026-12-01".into(),
+            subtotal: 100.0, discount_amount: 0.0, gross_discount_amount: 0.0,
+            discount_percent: 0.0, total_tax: 0.0, cgst_amount: 0.0, sgst_amount: 0.0,
+            igst_amount: 0.0, cess_amount: 0.0, round_off: 0.0, total_amount: 100.0,
+            paid_amount: 0.0, payment_method: "Cash".into(), notes: "".into(),
+            reference: None, place_of_supply: "".into(), pos_state_code: "".into(),
+            pos_state_name: "".into(), customer_gstin: "".into(), is_interstate: false,
+            is_reverse_charge: false, eway_bill_no: None, vehicle_no: None,
+            transporter_name: None, bill_reference_type: "New Ref".into(),
+            items: vec![gst_test_item(100.0, 0.0, 0.0)], bank_account_id: None,
+        }).unwrap_err();
+        assert!(err.contains("GST invoicing requires enabled"));
+    }
+
+    #[test]
+    fn estimate_discount_is_allocated_to_converted_lines() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let mut conn = db.conn.lock().unwrap();
+        conn.execute("INSERT INTO estimates (id, estimate_number, party_name, estimate_date, expiry_date, subtotal, tax_amount, total_amount, status, notes, created_at)
+            VALUES ('e1', 'EST-00001', 'Walk-in', '2026-12-01', '2026-12-31', 270, 0, 270, 'DRAFT', '', '')", []).unwrap();
+        conn.execute("INSERT INTO estimate_items (id, estimate_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total)
+            VALUES ('ei1', 'e1', 'A', 1, 'pcs', 100, 0, 0, 100), ('ei2', 'e1', 'B', 1, 'pcs', 200, 0, 0, 200)", []).unwrap();
+        let invoice = commands::convert_estimate_to_invoice_internal(&mut conn, "e1".into(), "Credit".into()).unwrap();
+        let (sum, discounts): (f64, f64) = conn.query_row(
+            "SELECT SUM(line_total), SUM(discount_percent) FROM invoice_items WHERE invoice_id = ?1",
+            params![invoice.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert!((sum - 270.0).abs() < 0.01);
+        assert!((discounts - 20.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn estimate_conversion_allocates_discount_across_gst_rates() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let mut conn = db.conn.lock().unwrap();
+        configure_test_gst(&conn);
+        conn.execute("INSERT INTO estimates (id, estimate_number, party_name, estimate_date, expiry_date, subtotal, tax_amount, total_amount, status, notes, created_at)
+            VALUES ('e-gst', 'EST-00001', 'Walk-in', '2026-12-01', '2026-12-31', 270, 36.9, 306.9, 'DRAFT', '', '')", []).unwrap();
+        conn.execute("INSERT INTO estimate_items (id, estimate_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total)
+            VALUES ('eg1', 'e-gst', 'A', 1, 'pcs', 100, 0, 5, 105), ('eg2', 'e-gst', 'B', 1, 'pcs', 200, 0, 18, 236)", []).unwrap();
+        let invoice = commands::convert_estimate_to_invoice_internal(&mut conn, "e-gst".into(), "Credit".into()).unwrap();
+        let (taxable, tax, total): (f64, f64, f64) = conn.query_row(
+            "SELECT SUM(taxable_amount), SUM(cgst_amount + sgst_amount + igst_amount), SUM(line_total) FROM gst_invoice_items WHERE invoice_id = ?1",
+            params![invoice.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert!((taxable - invoice.subtotal).abs() < 0.01);
+        assert!((tax - invoice.tax_amount).abs() < 0.01);
+        assert!((total - invoice.total_amount).abs() < 0.01);
+    }
+
+    #[test]
+    fn inclusive_purchase_return_does_not_add_tax_and_checks_stock() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let mut conn = db.conn.lock().unwrap();
+        conn.execute("UPDATE settings SET tax_mode = 'INCLUSIVE' WHERE id = 1", []).unwrap();
+        insert_item(&conn, "ret-item", "Return item", 80.0, 118.0, 18.0);
+        let payload = models::PurchaseReturnPayload {
+            party_id: None, party_name: "Supplier".into(), return_date: "2026-12-01".into(),
+            reason: "Damaged".into(), notes: "".into(),
+            items: vec![models::InvoiceItemPayload {
+                item_id: Some("ret-item".into()), item_name: "Return item".into(),
+                quantity: 1.0, unit: "kg".into(), unit_price: 118.0,
+                discount_percent: 0.0, tax_rate: 18.0, line_total: 118.0,
+                is_additional_charge: false,
+            }],
+        };
+        let created = commands::create_purchase_return_internal(&mut conn, payload.clone()).unwrap();
+        assert!((created.total_amount - 118.0).abs() < 0.01);
+        let mut overstock = payload;
+        overstock.items[0].quantity = 20.0;
+        assert!(commands::create_purchase_return_internal(&mut conn, overstock).is_err());
+    }
+
+    #[test]
+    fn unknown_transfer_direction_is_rejected_without_mutation() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+        assert!(commands::transfer_cash_bank_internal(&conn, "UNKNOWN", "", 10.0, "").is_err());
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM cash_bank_transfers", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn duplicate_shift_closing_is_rejected() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let conn = db.conn.lock().unwrap();
+        let closing = models::CashClosing {
+            id: "".into(), shift_date: "2026-12-01".into(), opening_cash: 0.0,
+            sales_cash: 0.0, expected_cash: 0.0, actual_cash: 0.0, variance: 0.0,
+            notes: "".into(), closed_at: "".into(),
+        };
+        commands::record_cash_closing_internal(&conn, closing.clone()).unwrap();
+        assert!(commands::record_cash_closing_internal(&conn, closing).unwrap_err().contains("already recorded"));
+    }
+
+    #[test]
+    fn payment_rejects_invoice_from_another_party() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let mut conn = db.conn.lock().unwrap();
+        insert_party(&conn, "pay-a", "A", "CUSTOMER", "", 0.0, 100.0);
+        insert_party(&conn, "pay-b", "B", "CUSTOMER", "", 0.0, 0.0);
+        conn.execute("INSERT INTO invoices (id, invoice_number, invoice_type, party_id, party_name,
+            invoice_date, due_date, subtotal, discount_amount, tax_amount, total_amount,
+            paid_amount, status, payment_method, notes, created_at)
+            VALUES ('inv-pay', 'INV-PAY', 'SALE', 'pay-a', 'A', '2026-12-01', '2026-12-01',
+            100, 0, 0, 100, 0, 'UNPAID', 'Credit', '', '')", []).unwrap();
+        let payment = models::Payment {
+            id: "".into(), invoice_id: Some("inv-pay".into()), party_id: "pay-b".into(),
+            party_name: "B".into(), amount: 50.0, payment_type: "IN".into(),
+            payment_method: "Cash".into(), payment_date: "2026-12-01".into(),
+            reference: "".into(), notes: "".into(), bank_account_id: None,
+        };
+        assert!(commands::record_payment_internal(&mut conn, payment).unwrap_err().contains("party"));
+    }
+
+    #[test]
+    fn godown_transfer_does_not_merge_different_skus_by_name() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let mut conn = db.conn.lock().unwrap();
+        insert_item(&conn, "sku-a", "Shared name", 10.0, 20.0, 0.0);
+        insert_item(&conn, "sku-b", "Shared name", 10.0, 20.0, 0.0);
+        conn.execute("UPDATE items SET godown = 'Second' WHERE id = 'sku-b'", []).unwrap();
+        commands::transfer_godown_stock_internal(&mut conn, models::StockTransferPayload {
+            item_id: "sku-a".into(), from_godown: "Main Store".into(),
+            to_godown: "Second".into(), quantity: 5.0, notes: "".into(),
+        }).unwrap();
+        let other_stock: f64 = conn.query_row("SELECT stock_quantity FROM items WHERE id = 'sku-b'", [], |r| r.get(0)).unwrap();
+        let new_stock: f64 = conn.query_row("SELECT stock_quantity FROM items WHERE sku = 'sku-a' AND godown = 'Second'", [], |r| r.get(0)).unwrap();
+        assert_eq!(other_stock, 20.0);
+        assert_eq!(new_stock, 5.0);
+        assert!(commands::transfer_godown_stock_internal(&mut conn, models::StockTransferPayload {
+            item_id: "sku-a".into(), from_godown: "Wrong".into(),
+            to_godown: "Second".into(), quantity: 1.0, notes: "".into(),
+        }).is_err());
+    }
+
+    #[test]
+    fn gstr1_b2b_preserves_mixed_tax_rate_buckets() {
+        let db = DatabaseManager::in_memory().unwrap();
+        let mut conn = db.conn.lock().unwrap();
+        configure_test_gst(&conn);
+        insert_party(&conn, "mixed-buyer", "Mixed Buyer", "CUSTOMER", "27AABCU9603R1ZN", 0.0, 0.0);
+        gst::create_gst_invoice_internal(&mut conn, gst::CreateGstInvoicePayload {
+            invoice_type: "SALE".into(), party_id: Some("mixed-buyer".into()),
+            party_name: "Mixed Buyer".into(), invoice_date: "2026-12-01".into(),
+            due_date: "2026-12-01".into(), subtotal: 200.0, discount_amount: 0.0,
+            gross_discount_amount: 0.0, discount_percent: 0.0, total_tax: 23.0,
+            cgst_amount: 11.5, sgst_amount: 11.5, igst_amount: 0.0,
+            cess_amount: 0.0, round_off: 0.0, total_amount: 223.0,
+            paid_amount: 0.0, payment_method: "Credit".into(), notes: "".into(),
+            reference: None, place_of_supply: "27-Maharashtra".into(),
+            pos_state_code: "27".into(), pos_state_name: "Maharashtra".into(),
+            customer_gstin: "27AABCU9603R1ZN".into(), is_interstate: false,
+            is_reverse_charge: false, eway_bill_no: None, vehicle_no: None,
+            transporter_name: None, bill_reference_type: "New Ref".into(),
+            items: vec![gst_test_item(100.0, 2.5, 2.5), gst_test_item(100.0, 9.0, 9.0)],
+            bank_account_id: None,
+        }).unwrap();
+        let report = gst::get_gstr1_report_internal(&conn, "2026-12-01", "2026-12-31").unwrap();
+        assert_eq!(report.b2b.len(), 1);
+        let buckets = &report.b2b[0].rate_items;
+        assert_eq!(buckets.len(), 2);
+        assert!((buckets[0].tax_rate - 5.0).abs() < 0.01);
+        assert!((buckets[1].tax_rate - 18.0).abs() < 0.01);
+        assert!((buckets.iter().map(|b| b.taxable_value).sum::<f64>() - 200.0).abs() < 0.01);
+    }
+
     #[test]
     fn test_gst_invoice_synthesis_exclusive_and_interstate_fallback() {
         let db = DatabaseManager::in_memory().expect("in_memory db");
@@ -362,6 +601,7 @@ mod v170_unit_tests {
     fn test_gstr3b_rcm_composition_and_debit_note_itc() {
         let db = DatabaseManager::in_memory().expect("in_memory db");
         let mut conn = db.conn.lock().unwrap();
+        conn.execute("UPDATE settings SET tax_mode = 'EXCLUSIVE' WHERE id = 1", []).unwrap();
 
         gst::save_gst_settings_internal(
             &conn,
@@ -462,7 +702,7 @@ mod v170_unit_tests {
                 transporter_name: None,
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
-                items: vec![],
+                items: vec![gst_test_item(1000.0, 90.0, 90.0)],
             },
         )
         .unwrap();
@@ -502,7 +742,7 @@ mod v170_unit_tests {
                 transporter_name: None,
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
-                items: vec![],
+                items: vec![gst_test_item(500.0, 45.0, 45.0)],
             },
         )
         .unwrap();
@@ -542,7 +782,7 @@ mod v170_unit_tests {
                 transporter_name: None,
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
-                items: vec![],
+                items: vec![gst_test_item(200.0, 18.0, 18.0)],
             },
         )
         .unwrap();
@@ -579,7 +819,7 @@ mod v170_unit_tests {
         // RCM must be paid in cash
         assert!((r3b.net_cash_payable - 90.0).abs() < 0.01);
         // Eligible ITC: Reg (90+90) + RCM (45+45) - DN (45+45) = 90 CGST + 90 SGST = 180 total
-        assert!((r3b.table4_itc.itc_cgst - 90.0).abs() < 0.01);
+        assert!((r3b.table4_itc.itc_cgst - 90.0).abs() < 0.01, "itc_cgst = {}", r3b.table4_itc.itc_cgst);
         assert!((r3b.table4_itc.itc_sgst - 90.0).abs() < 0.01);
         assert!((r3b.table4_itc.itc_ineligible - 36.0).abs() < 0.01);
     }
@@ -588,6 +828,7 @@ mod v170_unit_tests {
     fn test_gstr1_doc_summary_credit_notes_and_aging_opening_balance() {
         let db = DatabaseManager::in_memory().expect("in_memory db");
         let mut conn = db.conn.lock().unwrap();
+        configure_test_gst(&conn);
 
         let cust_id = "cust-aging-1".to_string();
         insert_party(&conn, &cust_id, "Aging Customer", "CUSTOMER", "", 500.0, 500.0);
@@ -627,7 +868,7 @@ mod v170_unit_tests {
                 transporter_name: None,
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
-                items: vec![],
+                items: vec![gst_test_item(1000.0, 0.0, 0.0)],
             },
         )
         .unwrap();
@@ -667,7 +908,7 @@ mod v170_unit_tests {
                 transporter_name: None,
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
-                items: vec![],
+                items: vec![gst_test_item(200.0, 0.0, 0.0)],
             },
         )
         .unwrap();
@@ -757,6 +998,9 @@ mod v170_unit_tests {
         assert_eq!(unregistered.tax_preset, "NO_TAX");
         assert_eq!(unregistered.default_tax_rate, 0.0);
         assert!(!unregistered.show_tax_on_invoice);
+        assert!(!gst::get_gst_settings_internal(&unreg_conn).unwrap().is_enabled);
+        let saved_unregistered = commands::save_settings_internal(&unreg_conn, unregistered).unwrap();
+        assert_eq!(saved_unregistered.tax_preset, "NO_TAX");
         assert!(!gst::get_gst_settings_internal(&unreg_conn).unwrap().is_enabled);
         drop(unreg_conn);
 

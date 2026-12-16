@@ -10,8 +10,9 @@ use lynterminal_lib::commands::{
 };
 use lynterminal_lib::db::DatabaseManager;
 use lynterminal_lib::gst::{
-    create_gst_invoice_and_backup_internal, get_gstr1_report_internal, settle_bill_by_bill_internal,
-    BillSettlementPayload, CreateGstInvoicePayload, CreateGstItemPayload,
+    create_gst_invoice_and_backup_internal, get_gstr1_report_internal, save_gst_settings_internal,
+    settle_bill_by_bill_internal, BillSettlementPayload, CreateGstInvoicePayload,
+    CreateGstItemPayload, GstSettings,
 };
 use lynterminal_lib::models::{
     InvoiceItemPayload, InvoicePayload, PaySalaryPayload, Payment, SetupPayload,
@@ -247,7 +248,17 @@ fn test_switch_currency_clears_deposits_and_reseeds_bank_primary() {
             paid_amount: 1200.0,
             payment_method: "Card".into(),
             notes: "".into(),
-            items: vec![],
+            items: vec![InvoiceItemPayload {
+                item_id: None,
+                item_name: "Card Test Item".into(),
+                quantity: 1.0,
+                unit: "PCS".into(),
+                unit_price: 1200.0,
+                discount_percent: 0.0,
+                tax_rate: 0.0,
+                line_total: 1200.0,
+                is_additional_charge: false,
+            }],
             reference: None,
             bank_account_id: None,
         },
@@ -302,7 +313,17 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
             paid_amount: 500.0,
             payment_method: "UPI".into(),
             notes: "".into(),
-            items: vec![],
+            items: vec![InvoiceItemPayload {
+                item_id: None,
+                item_name: "Registered Bank Item".into(),
+                quantity: 1.0,
+                unit: "PCS".into(),
+                unit_price: 500.0,
+                discount_percent: 0.0,
+                tax_rate: 0.0,
+                line_total: 500.0,
+                is_additional_charge: false,
+            }],
             reference: None,
             bank_account_id: Some("BANK-2".into()),
         },
@@ -337,6 +358,24 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
     assert!((bank_primary_bal - 0.0).abs() < 0.01);
 
     // 2. Walk-in GST invoice into BANK-2 -> CANCEL reverses BANK-2 (NOT BANK-PRIMARY)
+    save_gst_settings_internal(&conn, GstSettings {
+        is_enabled: true,
+        gstin: "27AABCU9603R1ZN".into(),
+        legal_name: "Round2 Audit Store Pvt Ltd".into(),
+        trade_name: "Round2 Audit Store".into(),
+        state_code: "27".into(),
+        state_name: "Maharashtra".into(),
+        pan: "AABCU9603R".into(),
+        gst_composition: false,
+        einvoice_enabled: false,
+        eway_bill_threshold: 50000.0,
+        lut_number: "".into(),
+        bank_name: "".into(),
+        bank_account_no: "".into(),
+        bank_ifsc: "".into(),
+        bank_branch: "".into(),
+        upi_id: "".into(),
+    }).unwrap();
     let gst_inv = lynterminal_lib::gst::create_gst_invoice_internal(
         &mut conn,
         CreateGstInvoicePayload {
@@ -371,7 +410,27 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
             vehicle_no: None,
             transporter_name: None,
             bill_reference_type: "New Ref".into(),
-            items: vec![],
+            items: vec![CreateGstItemPayload {
+                item_id: None,
+                item_name: "Walk-in GST Service".into(),
+                hsn_code: "9983".into(),
+                quantity: 1.0,
+                unit: "NOS".into(),
+                rate: 200.0,
+                discount_amount: 0.0,
+                taxable_amount: 200.0,
+                tax_rate: 18.0,
+                cgst_rate: 9.0,
+                cgst_amount: 18.0,
+                sgst_rate: 9.0,
+                sgst_amount: 18.0,
+                igst_rate: 0.0,
+                igst_amount: 0.0,
+                cess_rate: 0.0,
+                cess_amount: 0.0,
+                line_total: 236.0,
+                is_additional_charge: false,
+            }],
         },
     )
     .expect("create walk-in gst invoice");
@@ -429,7 +488,27 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
             vehicle_no: None,
             transporter_name: None,
             bill_reference_type: "New Ref".into(),
-            items: vec![],
+            items: vec![CreateGstItemPayload {
+                item_id: None,
+                item_name: "B2B GST Service".into(),
+                hsn_code: "9983".into(),
+                quantity: 1.0,
+                unit: "NOS".into(),
+                rate: 100.0,
+                discount_amount: 0.0,
+                taxable_amount: 100.0,
+                tax_rate: 18.0,
+                cgst_rate: 9.0,
+                cgst_amount: 9.0,
+                sgst_rate: 9.0,
+                sgst_amount: 9.0,
+                igst_rate: 0.0,
+                igst_amount: 0.0,
+                cess_rate: 0.0,
+                cess_amount: 0.0,
+                line_total: 118.0,
+                is_additional_charge: false,
+            }],
         },
     )
     .expect("create reg gst invoice");
@@ -567,6 +646,24 @@ fn test_transfer_godown_stock_delete_item_guard_dashboard_cols_and_backup_iso() 
     assert_eq!(it1.tax_rate, Some(18.0));
 
     // 4. create_gst_invoice_and_backup_internal creates an ISO-8601 dated backup
+    save_gst_settings_internal(&conn, GstSettings {
+        is_enabled: true,
+        gstin: "27AABCU9603R1ZN".into(),
+        legal_name: "Walk-in Backup Store".into(),
+        trade_name: "Walk-in Backup Store".into(),
+        state_code: "27".into(),
+        state_name: "Maharashtra".into(),
+        pan: "AABCU9603R".into(),
+        gst_composition: false,
+        einvoice_enabled: false,
+        eway_bill_threshold: 50000.0,
+        lut_number: "".into(),
+        bank_name: "".into(),
+        bank_account_no: "".into(),
+        bank_ifsc: "".into(),
+        bank_branch: "".into(),
+        upi_id: "".into(),
+    }).unwrap();
     let _gst = create_gst_invoice_and_backup_internal(
         &mut conn,
         CreateGstInvoicePayload {

@@ -3,18 +3,39 @@ use lynterminal_lib::gst::*;
 use rusqlite::params;
 use uuid::Uuid;
 
+fn enable_test_gst_maharashtra(conn: &rusqlite::Connection) {
+    save_gst_settings_internal(conn, GstSettings {
+        is_enabled: true,
+        gstin: "27AABCU9603R1ZN".into(),
+        legal_name: "Test Business Pvt Ltd".into(),
+        trade_name: "Test Store".into(),
+        state_code: "27".into(),
+        state_name: "Maharashtra".into(),
+        pan: "AABCU9603R".into(),
+        gst_composition: false,
+        einvoice_enabled: false,
+        eway_bill_threshold: 50000.0,
+        lut_number: "".into(),
+        bank_name: "".into(),
+        bank_account_no: "".into(),
+        bank_ifsc: "".into(),
+        bank_branch: "".into(),
+        upi_id: "".into(),
+    }).unwrap();
+}
+
 #[test]
 fn test_gst_settings_defaults_and_update() {
     let db = DatabaseManager::in_memory().expect("In-memory SQLite DB failed");
     let conn = db.conn.lock().expect("Lock connection failed");
 
-    // 1. Check default settings
+    // 1. Check clean default settings (disabled and no sample GSTIN/bank leaked)
     let settings = get_gst_settings_internal(&conn).expect("get_gst_settings failed");
-    assert_eq!(settings.is_enabled, true);
-    assert_eq!(settings.state_code, "27");
-    assert_eq!(settings.state_name, "Maharashtra");
-    assert_eq!(settings.gstin, "27AABCU9603R1ZN");
-    assert_eq!(settings.bank_name, "HDFC Bank");
+    assert_eq!(settings.is_enabled, false);
+    assert_eq!(settings.state_code, "");
+    assert_eq!(settings.state_name, "");
+    assert_eq!(settings.gstin, "");
+    assert_eq!(settings.bank_name, "");
 
     // 2. Update settings for Karnataka business
     let updated = GstSettings {
@@ -84,6 +105,7 @@ fn test_sundry_debtors_and_creditors_profiles() {
 fn test_gst_invoice_creation_intra_and_inter_state_split() {
     let db = DatabaseManager::in_memory().expect("In-memory SQLite DB failed");
     let mut conn = db.conn.lock().expect("Lock connection failed");
+    enable_test_gst_maharashtra(&conn);
 
     // 1. Seed customer and item
     let cust_id = Uuid::new_v4().to_string();
@@ -186,6 +208,7 @@ fn test_gst_invoice_creation_intra_and_inter_state_split() {
 fn test_bill_by_bill_tracking_and_settlement() {
     let db = DatabaseManager::in_memory().expect("In-memory SQLite DB failed");
     let mut conn = db.conn.lock().expect("Lock connection failed");
+    enable_test_gst_maharashtra(&conn);
 
     let cust_id = Uuid::new_v4().to_string();
     conn.execute(
@@ -227,7 +250,27 @@ fn test_bill_by_bill_tracking_and_settlement() {
         transporter_name: None,
         bill_reference_type: "New Ref".into(),
         bank_account_id: None,
-        items: vec![],
+        items: vec![CreateGstItemPayload {
+            item_id: None,
+            item_name: "Enterprise Annual License".into(),
+            hsn_code: "9983".into(),
+            quantity: 1.0,
+            unit: "NOS".into(),
+            rate: 10000.0,
+            discount_amount: 0.0,
+            taxable_amount: 10000.0,
+            tax_rate: 18.0,
+            cgst_rate: 9.0,
+            cgst_amount: 900.0,
+            sgst_rate: 9.0,
+            sgst_amount: 900.0,
+            igst_rate: 0.0,
+            igst_amount: 0.0,
+            cess_rate: 0.0,
+            cess_amount: 0.0,
+            line_total: 11800.0,
+            is_additional_charge: false,
+        }],
     }).unwrap();
 
     let inv2 = create_gst_invoice_internal(&mut conn, CreateGstInvoicePayload {
@@ -262,7 +305,27 @@ fn test_bill_by_bill_tracking_and_settlement() {
         transporter_name: None,
         bill_reference_type: "New Ref".into(),
         bank_account_id: None,
-        items: vec![],
+        items: vec![CreateGstItemPayload {
+            item_id: None,
+            item_name: "Cloud Consulting Retainer".into(),
+            hsn_code: "9983".into(),
+            quantity: 1.0,
+            unit: "NOS".into(),
+            rate: 20000.0,
+            discount_amount: 0.0,
+            taxable_amount: 20000.0,
+            tax_rate: 18.0,
+            cgst_rate: 9.0,
+            cgst_amount: 1800.0,
+            sgst_rate: 9.0,
+            sgst_amount: 1800.0,
+            igst_rate: 0.0,
+            igst_amount: 0.0,
+            cess_rate: 0.0,
+            cess_amount: 0.0,
+            line_total: 23600.0,
+            is_additional_charge: false,
+        }],
     }).unwrap();
 
     // 1. Check pending bills list
@@ -325,6 +388,7 @@ fn test_bill_by_bill_tracking_and_settlement() {
 fn test_gstr1_and_gstr3b_statutory_reports() {
     let db = DatabaseManager::in_memory().expect("In-memory SQLite DB failed");
     let mut conn = db.conn.lock().expect("Lock connection failed");
+    enable_test_gst_maharashtra(&conn);
 
     let b2b_cust_id = Uuid::new_v4().to_string();
     conn.execute(
@@ -485,7 +549,27 @@ fn test_gstr1_and_gstr3b_statutory_reports() {
         transporter_name: None,
         bill_reference_type: "New Ref".into(),
         bank_account_id: None,
-        items: vec![],
+        items: vec![CreateGstItemPayload {
+            item_id: None,
+            item_name: "Interstate Hardware".into(),
+            hsn_code: "8471".into(),
+            quantity: 1.0,
+            unit: "LOT".into(),
+            rate: 40000.0,
+            discount_amount: 0.0,
+            taxable_amount: 40000.0,
+            tax_rate: 18.0,
+            cgst_rate: 0.0,
+            cgst_amount: 0.0,
+            sgst_rate: 0.0,
+            sgst_amount: 0.0,
+            igst_rate: 18.0,
+            igst_amount: 7200.0,
+            cess_rate: 0.0,
+            cess_amount: 0.0,
+            line_total: 47200.0,
+            is_additional_charge: false,
+        }],
     }).unwrap();
 
     // 4. Test GSTR-1 Report for November 2026
@@ -536,6 +620,7 @@ fn test_gstr1_and_gstr3b_statutory_reports() {
 fn test_bill_settlement_financial_integrity_validation() {
     let db = DatabaseManager::in_memory().expect("In-memory SQLite DB failed");
     let mut conn = db.conn.lock().expect("Lock connection failed");
+    enable_test_gst_maharashtra(&conn);
 
     let party_a = Uuid::new_v4().to_string();
     let party_b = Uuid::new_v4().to_string();
@@ -585,7 +670,27 @@ fn test_bill_settlement_financial_integrity_validation() {
         transporter_name: None,
         bill_reference_type: "New Ref".into(),
         bank_account_id: None,
-        items: vec![],
+        items: vec![CreateGstItemPayload {
+            item_id: None,
+            item_name: "Party A Service".into(),
+            hsn_code: "9983".into(),
+            quantity: 1.0,
+            unit: "NOS".into(),
+            rate: 4237.29,
+            discount_amount: 0.0,
+            taxable_amount: 4237.29,
+            tax_rate: 18.0,
+            cgst_rate: 9.0,
+            cgst_amount: 381.355,
+            sgst_rate: 9.0,
+            sgst_amount: 381.355,
+            igst_rate: 0.0,
+            igst_amount: 0.0,
+            cess_rate: 0.0,
+            cess_amount: 0.0,
+            line_total: 5000.0,
+            is_additional_charge: false,
+        }],
     }).unwrap();
 
     // 1. Validation: Zero or negative settlement amount must fail

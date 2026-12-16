@@ -36,6 +36,7 @@ import { printPdfDocument } from "../utils/printPdf";
 import { printAlignmentTestSlip } from "../utils/printSection";
 import { formatShortcut, isWindowsEdition } from "../utils/platform";
 import { APP_VERSION_TAG } from "../version";
+import { clearAllHeldBills } from "../utils/heldBills";
 
 interface SettingsViewProps {
   settings: Settings | null;
@@ -558,8 +559,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           legal_name: !legalNameDirty ? payload.business_name : gstForm.legal_name,
           trade_name: !tradeNameDirty ? payload.business_name : gstForm.trade_name,
         };
-        await gstApi.saveGstSettings(sanitizeGstSettings(syncedGstForm, updated));
-        setGstForm(sanitizeGstSettings(syncedGstForm, updated));
+        const savedGst = sanitizeGstSettings(syncedGstForm, updated);
+        try {
+          await gstApi.saveGstSettings(savedGst);
+        } catch (error) {
+          window.location.reload();
+          throw new Error(`Store settings saved, but GST settings failed: ${String(error)}`);
+        }
+        setGstForm(savedGst);
         setLegalNameDirty(false);
         setTradeNameDirty(false);
       }
@@ -657,6 +664,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (ok) {
       try {
         await api.restoreBackup(backupPath);
+        clearAllHeldBills();
         toast({ message: "Database restored successfully!", type: "success" });
         window.location.reload();
       } catch (err) {
@@ -1113,9 +1121,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onChange={async (e) => {
                     const val = e.target.checked;
                     const updatedGst = { ...gstForm, is_enabled: val };
-                    setGstForm(updatedGst);
                     try {
-                      await gstApi.saveGstSettings(sanitizeGstSettings(updatedGst));
                       const nextSettings: Settings = val
                         ? {
                             ...formData,
@@ -1125,9 +1131,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             tax_mode: "INCLUSIVE",
                             show_tax_on_invoice: true,
                           }
-                        : { ...formData };
+                        : { ...formData, tax_preset: "NO_TAX", tax_name: "Tax", default_tax_rate: 0, show_tax_on_invoice: false };
                       const savedSettings = await api.saveSettings(nextSettings);
+                      try {
+                        await gstApi.saveGstSettings(sanitizeGstSettings(updatedGst, savedSettings));
+                      } catch (error) {
+                        window.location.reload();
+                        throw new Error(`Tax settings saved, but GST settings failed: ${String(error)}`);
+                      }
                       setFormData(savedSettings);
+                      setGstForm(updatedGst);
                       toast({
                         message: val ? "Indian GST & Statutory Accounting activated" : "Indian GST & Statutory Accounting turned off",
                         type: "info",
@@ -2713,7 +2726,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <section className="pt-3 border-t border-black/[0.08] space-y-2">
                 <div className="text-[11px] font-semibold text-black">
-                  Published by WinterShogun Tech (MSME Reg: UDYAM-KR-12-0076758) &bull; Maintainer: chronoarchon
+                  Published by WinterShogun Tech &bull; Maintainer: chronoarchon &bull; Support: support@wintershogun.tech &bull; +91 9482895198
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button

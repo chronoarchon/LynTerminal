@@ -12,6 +12,12 @@ on:
       - '!v1.7.13' # Windows-only billing controls; preserve Linux v1.7.6 artifacts.
       - '!v1.7.14' # Windows-only invoice layout; preserve Linux v1.7.6 artifacts.
   workflow_dispatch:
+    inputs:
+      build_linux:
+        description: 'Include Linux (.deb/.rpm) build alongside Windows'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -56,7 +62,7 @@ jobs:
           workspaces: './src-tauri -> target'
 
       - name: Install Linux Dependencies
-        if: matrix.platform == 'ubuntu-22.04' && github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18' && github.ref != 'refs/tags/v1.7.19' && github.ref != 'refs/tags/v1.7.20'
+        if: matrix.platform == 'ubuntu-22.04' && (github.event_name == 'workflow_dispatch' && inputs.build_linux == true)
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -78,13 +84,13 @@ jobs:
           bun run release check --skip-rust --skip-build
 
       - name: Run Full Rust Backend & Upgrade Safety Test Suite
-        if: matrix.platform != 'ubuntu-22.04' || (github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18' && github.ref != 'refs/tags/v1.7.19' && github.ref != 'refs/tags/v1.7.20' && github.ref != 'refs/tags/v1.7.21')
+        if: matrix.platform != 'ubuntu-22.04' || (github.event_name == 'workflow_dispatch' && inputs.build_linux == true)
         env:
           RUST_BACKTRACE: 1
         run: cargo test --manifest-path src-tauri/Cargo.toml -- --test-threads=1
 
       - name: Build Tauri Release Bundles
-        if: matrix.platform != 'ubuntu-22.04' || (github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18' && github.ref != 'refs/tags/v1.7.19' && github.ref != 'refs/tags/v1.7.20' && github.ref != 'refs/tags/v1.7.21')
+        if: matrix.platform != 'ubuntu-22.04' || (github.event_name == 'workflow_dispatch' && inputs.build_linux == true)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -95,7 +101,7 @@ jobs:
           args: ${{ matrix.args }}
 
       - name: Verify Release Binary (Keygen Stripped) & Stage OS Packages (Linux)
-        if: matrix.platform == 'ubuntu-22.04' && github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18' && github.ref != 'refs/tags/v1.7.19' && github.ref != 'refs/tags/v1.7.20' && github.ref != 'refs/tags/v1.7.21'
+        if: matrix.platform == 'ubuntu-22.04' && (github.event_name == 'workflow_dispatch' && inputs.build_linux == true)
         run: |
           set -euo pipefail
           bun run release verify-binary src-tauri/target/release/lynterminal
@@ -135,18 +141,25 @@ jobs:
           $purgeRoot = Join-Path $roaming 'com.lynterminal.app'
           $oldRoot = Join-Path $roaming 'lynterminal'
           $oldLegacy = Join-Path $roaming 'lyndesk'
+          $markerFile = Join-Path $purgeRoot 'lynterminal.db'
           foreach ($root in @($purgeRoot, $oldRoot, $oldLegacy)) {
             New-Item -ItemType Directory -Path $root -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $root 'purge-test.marker') -Value 'test'
           }
+          Set-Content -LiteralPath $markerFile -Value 'shop-db-marker'
+          $silentKeep = Start-Process -FilePath $uninstallerPath -ArgumentList '/S' -Wait -PassThru
+          if ($silentKeep.ExitCode -ne 0) { throw "Plain silent NSIS uninstall failed: $($silentKeep.ExitCode)" }
+          if (-not (Test-Path -LiteralPath $markerFile)) { throw "Plain /S uninstall unexpectedly deleted shop database: $markerFile" }
+          $reinstall = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($reinstall.ExitCode -ne 0) { throw "Silent NSIS reinstall failed: $($reinstall.ExitCode)" }
           $uninstall = Start-Process -FilePath $uninstallerPath -ArgumentList '/S /DELETEAPPDATA' -Wait -PassThru
-          if ($uninstall.ExitCode -ne 0) { throw "Silent NSIS uninstall failed: $($uninstall.ExitCode)" }
+          if ($uninstall.ExitCode -ne 0) { throw "Silent NSIS uninstall purge failed: $($uninstall.ExitCode)" }
           foreach ($root in @($purgeRoot, $oldRoot, $oldLegacy)) {
             if (Test-Path -LiteralPath $root) { throw "Purge left app data behind: $root" }
           }
 
       - name: Upload Platform Packages Artifact
-        if: matrix.platform != 'ubuntu-22.04' || (github.ref != 'refs/tags/v1.7.17' && github.ref != 'refs/tags/v1.7.18' && github.ref != 'refs/tags/v1.7.19' && github.ref != 'refs/tags/v1.7.20')
+        if: matrix.platform != 'ubuntu-22.04' || (github.event_name == 'workflow_dispatch' && inputs.build_linux == true)
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
@@ -190,16 +203,14 @@ jobs:
           set -euo pipefail
           VERSION_NUM="${TAG_NAME#v}"
           NOTES_FILE="$(mktemp)"
-          if [ "$VERSION_NUM" = "1.7.17" ] || [ "$VERSION_NUM" = "1.7.18" ] || [ "$VERSION_NUM" = "1.7.19" ] || [ "$VERSION_NUM" = "1.7.20" ] || [ "$VERSION_NUM" = "1.7.21" ]; then
+          if [[ "$VERSION_NUM" == 1.7.* ]]; then
             cat > "$NOTES_FILE" << EOF
-          ## LynTerminal v${VERSION_NUM} - Windows release
+          ## LynTerminal v${VERSION_NUM} - Windows Commercial Release
 
-          Windows v1.7.21 adds Hold/Park & Recall Bills in POS, 1-click formula-safe Excel/CA CSV Exports, 1-click Udhaar Payment Reminders & Bill Summaries, eliminates Settings scroll jitter and tab-switching lag, enforces backend App Lock across all mutating commands, reconciles ex-tax P&L & historical GST snapshots accurately, and ensures atomic invoice/loan rollbacks. Linux v1.7.6 remains unchanged and is not included in this release.
+          Windows (x64): NSIS \`.exe\` and \`.msi\` installers.
+          Linux Community v1.7.6 remains unchanged and is not overwritten by this release.
 
-          Windows (x64): NSIS .exe and MSI installers.
-          Linux v1.7.6 remains unchanged and is not included in this release.
-
-          Verify the Windows installers against SHA256SUMS.txt.
+          Verify Windows installers against \`SHA256SUMS.txt\`.
           EOF
           else
           cat << EOF > "$NOTES_FILE"
