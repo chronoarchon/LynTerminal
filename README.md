@@ -178,7 +178,7 @@ Database files are stored locally at:
 
 ## License & Legal Disclaimer
 
-LynTerminal is published by **WinterShogun Tech** (MSME Udyam Reg: `UDYAM-KR-12-0076758`, Maintainer: `@chronoarchon`) under the **LynTerminal Software License** & NSIS [EULA](src-tauri/nsis/EULA.txt):
+LynTerminal is published by **WinterShogun-Tech** (MSME Udyam Reg: `UDYAM-KR-12-0076758`, Maintainer: `@chronoarchon`) under the **LynTerminal Software License** & NSIS [EULA](src-tauri/nsis/EULA.txt):
 - **Linux (`v1.7.6`):** Free Community Edition for personal, retail, and commercial operations with multi-currency support.
 - **Windows (`v1.7.21` — India Only):** Includes a 7-day evaluation trial, followed by a single-PC perpetual commercial license (`₹1,999 INR`, Non-GST commercial receipt) from [wintershogun.tech/pricing](https://wintershogun.tech/pricing), locked strictly to INR (`₹`) and India GST ledgers. The software prepares invoices and reports but does not generate IRNs or file GST returns.
 - **"AS IS" & Limitation of Liability:** The software is provided strictly **"AS IS" and "AS AVAILABLE"** without warranties of any kind. WinterShogun Tech is not liable for software bugs, local SQLite corruption/data loss, hardware/printer failures, business losses, or statutory/GST penalties. Users bear **100% sole responsibility** for off-device database backups and CA/tax verification prior to filing statutory returns.
