@@ -50,6 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       count: lowStockCount > 0 ? lowStockCount : undefined,
     },
     { id: "parties", label: "Customers & Vendors", icon: Users, key: "4" },
+    { id: "credit_ledger", label: "Creditors & Receipts", icon: ReceiptText, key: "" },
     { id: "invoices", label: "Sales & Invoices", icon: Receipt, key: "5" },
     { id: "expenses", label: "Expenses", icon: Wallet, key: "6" },
     { id: "loans", label: "Business Loans", icon: Landmark, key: "L" },

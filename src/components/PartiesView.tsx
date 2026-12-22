@@ -193,19 +193,6 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
       const signedInitialBalance =
         formType === "VENDOR" && openBal > 0 ? -Math.abs(openBal) : openBal;
 
-      let nextBalance = activeParty ? activeParty.current_balance : signedInitialBalance;
-      if (activeParty && activeParty.party_type !== formType && activeParty.current_balance !== 0) {
-        const flip = await confirm({
-          title: "Account Type Changed",
-          message: `Changing ${activeParty.name} from ${activeParty.party_type} to ${formType} flips balance sign (${formatCurrency(Math.abs(activeParty.current_balance))}). Flip balance sign automatically?`,
-          confirmText: "Flip Sign",
-          cancelText: "Keep As-Is",
-        });
-        if (flip) {
-          nextBalance = -activeParty.current_balance;
-        }
-      }
-
       const partyData: Party = {
         id: activeParty ? activeParty.id : "",
         name: formName.trim(),
@@ -215,7 +202,7 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
         address: formAddress.trim(),
         tax_number: formTaxNumber.trim(),
         opening_balance: openBal,
-        current_balance: nextBalance,
+        current_balance: activeParty ? activeParty.current_balance : signedInitialBalance,
         created_at: activeParty ? activeParty.created_at : "",
       };
 

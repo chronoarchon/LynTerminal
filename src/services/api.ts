@@ -50,6 +50,9 @@ import type {
   LicenseActivationPayload,
 } from "../types";
 
+const recordPayment = (payment: Payment) =>
+  invoke<Payment>("record_payment", { payment });
+
 export const api = {
   // Settings
   getSettings: () => invoke<Settings>("get_settings"),
@@ -93,8 +96,9 @@ export const api = {
     invoke<boolean>("open_invoice_pdf", { invoiceNumber }),
 
   // Payments
-  recordPayment: (payment: Payment) =>
-    invoke<Payment>("record_payment", { payment }),
+  // Both entry points use the existing atomic ledger / liquidity transaction.
+  addPayment: recordPayment,
+  recordPayment,
   listPayments: (partyId?: string) =>
     invoke<Payment[]>("list_payments", { partyId }),
 

@@ -8,6 +8,7 @@ import {
   Key,
   ShieldCheck,
   AlertTriangle,
+  Bell,
 } from "lucide-react";
 import type { Settings, LicenseStatus } from "../types";
 import { Logo } from "./Logo";
@@ -20,6 +21,8 @@ interface HeaderProps {
   onOpenQuickSale: () => void;
   onLockApp?: () => void;
   onOpenLicenseModal?: () => void;
+  onOpenNotifications: () => void;
+  unreadNotifications: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -28,6 +31,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenQuickSale,
   onLockApp,
   onOpenLicenseModal,
+  onOpenNotifications,
+  unreadNotifications,
 }) => {
   const { currencyCode } = useCurrency();
   const [customLogo, setCustomLogo] = React.useState<string | null>(() => {
@@ -131,6 +136,11 @@ export const Header: React.FC<HeaderProps> = ({
           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
           <span>Offline & Private</span>
         </div>
+
+        <button type="button" onClick={onOpenNotifications} aria-label={`Notifications, ${unreadNotifications} unread`} aria-haspopup="dialog" title="Notifications & Reminders" className="relative p-2 rounded-full border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-neutral-600">
+          <Bell className="w-4 h-4" />
+          {unreadNotifications > 0 && <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}
+        </button>
 
         {onLockApp && (
           <button

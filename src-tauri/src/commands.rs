@@ -15,7 +15,9 @@ pub struct AppState {
 pub fn ensure_app_unlocked(conn: &Connection) -> Result<(), String> {
     let is_locked: bool = conn
         .query_row(
-            "SELECT COALESCE(is_locked, 0) FROM app_auth WHERE id = 1",
+            "SELECT COALESCE(is_locked, 0) != 0 AND
+                    (TRIM(COALESCE(password_hash, '')) != '' OR is_setup_completed = 1)
+             FROM app_auth WHERE id = 1",
             [],
             |r| Ok(r.get::<_, i32>(0)? != 0),
         )
@@ -260,7 +262,7 @@ pub fn save_settings_internal(
 
 
     // Sync primary bank balance only when a single bank account exists (avoid clobbering multi-bank balances)
-    let (_, cash_in_bank) = calculate_liquidity_internal(&conn).unwrap_or((0.0, 0.0));
+    let (_, cash_in_bank) = calculate_liquidity_internal(conn).unwrap_or((0.0, 0.0));
     let bank_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
         .unwrap_or(0);
@@ -279,7 +281,7 @@ pub fn save_settings_internal(
     }
 
     DatabaseManager::log_audit(
-        &conn,
+        conn,
         "UPDATE",
         "SETTINGS",
         "1",
@@ -288,9 +290,9 @@ pub fn save_settings_internal(
     .ok();
 
     // Trigger auto-backup after settings change
-    let _ = create_database_backup_internal(&conn);
+    let _ = create_database_backup_internal(conn);
 
-    get_settings_internal(&conn)
+    get_settings_internal(conn)
 }
 
 #[tauri::command]
@@ -325,29 +327,26 @@ pub fn list_items(
 
     let mut param_values: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
-    if let Some(s) = search {
-        if !s.trim().is_empty() {
+    if let Some(s) = search
+        && !s.trim().is_empty() {
             query.push_str(" AND (name LIKE ? OR sku LIKE ? OR barcode LIKE ?)");
             let pattern = format!("%{}%", s.trim());
             param_values.push(Box::new(pattern.clone()));
             param_values.push(Box::new(pattern.clone()));
             param_values.push(Box::new(pattern));
         }
-    }
 
-    if let Some(c) = category {
-        if !c.trim().is_empty() && c != "All" {
+    if let Some(c) = category
+        && !c.trim().is_empty() && c != "All" {
             query.push_str(" AND category = ?");
             param_values.push(Box::new(c));
         }
-    }
 
-    if let Some(g) = godown {
-        if !g.trim().is_empty() && g != "All" {
+    if let Some(g) = godown
+        && !g.trim().is_empty() && g != "All" {
             query.push_str(" AND godown = ?");
             param_values.push(Box::new(g));
         }
-    }
 
     query.push_str(" ORDER BY name ASC");
 
@@ -384,10 +383,15 @@ pub fn list_items(
 }
 
 #[tauri::command]
-pub fn save_item(mut item: Item, state: State<'_, Mutex<AppState>>) -> Result<Item, String> {
+pub fn save_item(item: Item, state: State<'_, Mutex<AppState>>) -> Result<Item, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     ensure_app_unlocked(&conn)?;
+
+    save_item_internal(&conn, item)
+}
+
+pub fn save_item_internal(conn: &Connection, mut item: Item) -> Result<Item, String> {
 
     if item.id.is_empty() {
         item.id = Uuid::new_v4().to_string();
@@ -442,7 +446,7 @@ pub fn save_item(mut item: Item, state: State<'_, Mutex<AppState>>) -> Result<It
         }
 
         DatabaseManager::log_audit(
-            &conn,
+            conn,
             "CREATE",
             "ITEM",
             &item.id,
@@ -450,20 +454,13 @@ pub fn save_item(mut item: Item, state: State<'_, Mutex<AppState>>) -> Result<It
         )
         .ok();
     } else {
-        let old_stock: f64 = conn
-            .query_row(
-                "SELECT stock_quantity FROM items WHERE id = ?1",
-                params![item.id],
-                |r| r.get(0),
-            )
-            .unwrap_or(item.stock_quantity);
-
+        // Stock is adjusted through adjust_stock, never through a stale catalog form.
         conn.execute(
             "UPDATE items SET
                 name = ?1, sku = ?2, barcode = ?3, category = ?4, unit = ?5,
-                purchase_price = ?6, sale_price = ?7, stock_quantity = ?8,
-                min_stock_alert = ?9, godown = ?10, size = ?11, brand = ?12, tax_rate = ?13
-             WHERE id = ?14",
+                purchase_price = ?6, sale_price = ?7,
+                min_stock_alert = ?8, godown = ?9, size = ?10, brand = ?11, tax_rate = ?12
+             WHERE id = ?13",
             params![
                 item.name,
                 item.sku,
@@ -472,7 +469,6 @@ pub fn save_item(mut item: Item, state: State<'_, Mutex<AppState>>) -> Result<It
                 item.unit,
                 item.purchase_price,
                 item.sale_price,
-                item.stock_quantity,
                 item.min_stock_alert,
                 item.godown,
                 item.size,
@@ -483,28 +479,11 @@ pub fn save_item(mut item: Item, state: State<'_, Mutex<AppState>>) -> Result<It
         )
         .map_err(|e| e.to_string())?;
 
-        let stock_delta = item.stock_quantity - old_stock;
-        if stock_delta.abs() > 0.0001 {
-            conn.execute(
-                "INSERT INTO stock_movements (id, item_id, item_name, change_quantity,
-                                              quantity_after, movement_type, reference_id,
-                                              timestamp, notes)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'ADJUSTMENT', 'ITEM_EDIT', ?6, ?7)",
-                params![
-                    Uuid::new_v4().to_string(),
-                    item.id,
-                    item.name,
-                    stock_delta,
-                    item.stock_quantity,
-                    Local::now().to_rfc3339(),
-                    format!("Manual stock edit from {:.2} to {:.2}", old_stock, item.stock_quantity),
-                ],
-            )
-            .ok();
-        }
+        item.stock_quantity = conn.query_row("SELECT stock_quantity FROM items WHERE id=?1", [&item.id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
 
         DatabaseManager::log_audit(
-            &conn,
+            conn,
             "UPDATE",
             "ITEM",
             &item.id,
@@ -707,12 +686,11 @@ pub fn get_stock_movements(
                      FROM stock_movements WHERE 1=1".to_string();
 
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-    if let Some(id) = item_id {
-        if !id.is_empty() {
+    if let Some(id) = item_id
+        && !id.is_empty() {
             query.push_str(" AND item_id = ?");
             params_vec.push(Box::new(id));
         }
-    }
 
     query.push_str(" ORDER BY timestamp DESC LIMIT 200");
 
@@ -754,6 +732,7 @@ pub fn list_parties(
 ) -> Result<Vec<Party>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut query = "SELECT id, name, party_type, phone, email, address,
                             tax_number, opening_balance, current_balance, created_at
@@ -761,22 +740,20 @@ pub fn list_parties(
 
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
-    if let Some(pt) = party_type {
-        if !pt.is_empty() && pt != "ALL" {
+    if let Some(pt) = party_type
+        && !pt.is_empty() && pt != "ALL" {
             query.push_str(" AND party_type = ?");
             params_vec.push(Box::new(pt));
         }
-    }
 
-    if let Some(s) = search {
-        if !s.trim().is_empty() {
+    if let Some(s) = search
+        && !s.trim().is_empty() {
             query.push_str(" AND (name LIKE ? OR phone LIKE ? OR email LIKE ?)");
             let pattern = format!("%{}%", s.trim());
             params_vec.push(Box::new(pattern.clone()));
             params_vec.push(Box::new(pattern.clone()));
             params_vec.push(Box::new(pattern));
         }
-    }
 
     query.push_str(" ORDER BY name ASC");
 
@@ -808,10 +785,15 @@ pub fn list_parties(
 }
 
 #[tauri::command]
-pub fn save_party(mut party: Party, state: State<'_, Mutex<AppState>>) -> Result<Party, String> {
+pub fn save_party(party: Party, state: State<'_, Mutex<AppState>>) -> Result<Party, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     ensure_app_unlocked(&conn)?;
+
+    save_party_internal(&conn, party)
+}
+
+pub fn save_party_internal(conn: &Connection, mut party: Party) -> Result<Party, String> {
 
     if party.id.is_empty() {
         party.id = Uuid::new_v4().to_string();
@@ -849,7 +831,7 @@ pub fn save_party(mut party: Party, state: State<'_, Mutex<AppState>>) -> Result
         .map_err(|e| e.to_string())?;
 
         DatabaseManager::log_audit(
-            &conn,
+            conn,
             "CREATE",
             "PARTY",
             &party.id,
@@ -857,10 +839,19 @@ pub fn save_party(mut party: Party, state: State<'_, Mutex<AppState>>) -> Result
         )
         .ok();
     } else {
+        let (opening, kind): (f64, String) = conn.query_row(
+            "SELECT opening_balance, party_type FROM parties WHERE id = ?1",
+            params![party.id], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).map_err(|e| e.to_string())?;
+        let signed_opening = |amount: f64, kind: &str| {
+            if kind == "VENDOR" && amount > 0.0 { -amount } else { amount }
+        };
+        let opening_delta = signed_opening(party.opening_balance, &party.party_type)
+            - signed_opening(opening, &kind);
         conn.execute(
             "UPDATE parties SET
                 name = ?1, party_type = ?2, phone = ?3, email = ?4,
-                address = ?5, tax_number = ?6, opening_balance = ?7, current_balance = ?8
+                address = ?5, tax_number = ?6, opening_balance = ?7, current_balance = current_balance + ?8
              WHERE id = ?9",
             params![
                 party.name,
@@ -870,14 +861,16 @@ pub fn save_party(mut party: Party, state: State<'_, Mutex<AppState>>) -> Result
                 party.address,
                 party.tax_number,
                 party.opening_balance,
-                party.current_balance,
+                opening_delta,
                 party.id,
             ],
         )
         .map_err(|e| e.to_string())?;
+        party.current_balance = conn.query_row("SELECT current_balance FROM parties WHERE id=?1", [&party.id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
 
         DatabaseManager::log_audit(
-            &conn,
+            conn,
             "UPDATE",
             "PARTY",
             &party.id,
@@ -931,23 +924,35 @@ pub fn delete_party(id: String, state: State<'_, Mutex<AppState>>) -> Result<boo
 pub fn next_sequence_number(conn: &rusqlite::Connection, table: &str, col: &str, prefix: &str) -> i64 {
     let sql = format!("SELECT {} FROM {} WHERE {} LIKE ?1 || '%'", col, table, col);
     let mut max_n: i64 = 0;
-    if let Ok(mut stmt) = conn.prepare(&sql) {
-        if let Ok(rows) = stmt.query_map(params![prefix], |r| r.get::<_, String>(0)) {
+    if let Ok(mut stmt) = conn.prepare(&sql)
+        && let Ok(rows) = stmt.query_map(params![prefix], |r| r.get::<_, String>(0)) {
             for val in rows.flatten() {
                 if let Some(rest) = val.strip_prefix(prefix) {
                     let trimmed = rest.trim();
-                    if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
-                        if let Ok(n) = trimmed.parse::<i64>() {
-                            if n > max_n {
+                    if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit())
+                        && let Ok(n) = trimmed.parse::<i64>()
+                            && n > max_n {
                                 max_n = n;
                             }
-                        }
-                    }
                 }
             }
         }
-    }
-    max_n + 1
+    let persisted: i64 = conn.query_row(
+        "SELECT last_number FROM document_sequences WHERE table_name=?1 AND column_name=?2 AND prefix=?3",
+        params![table, col, prefix], |r| r.get(0),
+    ).unwrap_or(0);
+    max_n.max(persisted) + 1
+}
+
+pub fn reserve_sequence_number(conn: &Connection, table: &str, col: &str, prefix: &str) -> Result<i64, String> {
+    let next = next_sequence_number(conn, table, col, prefix);
+    conn.query_row(
+        "INSERT INTO document_sequences (table_name,column_name,prefix,last_number) VALUES (?1,?2,?3,?4)
+         ON CONFLICT (table_name,column_name,prefix) DO UPDATE
+         SET last_number=MAX(document_sequences.last_number+1,excluded.last_number)
+         RETURNING last_number",
+        params![table, col, prefix, next], |r| r.get(0),
+    ).map_err(|e| e.to_string())
 }
 
 pub fn create_invoice_internal(
@@ -978,6 +983,10 @@ fn create_invoice_with_handle_internal(
     validate_explicit_payment_split(&payload.payment_method, payload.paid_amount)?;
     let tax_mode: String = conn.query_row("SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1", [], |r| r.get(0))
         .unwrap_or_else(|_| "EXCLUSIVE".into());
+    let currency: String = conn.query_row("SELECT currency_code FROM settings WHERE id=1", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    let scale = 10_f64.powi(crate::printer::currency_decimals(&currency) as i32);
+    let round_money = |amount: f64| (amount * scale).round() / scale;
     let exclusive_subtotal: f64 = payload.items.iter().map(|it| it.line_total).sum();
     let inclusive_subtotal: f64 = payload.items.iter().map(|it| it.line_total / (1.0 + it.tax_rate / 100.0)).sum();
     let inclusive = payload.invoice_type != "PURCHASE" && if (exclusive_subtotal - inclusive_subtotal).abs() <= 0.01 {
@@ -988,7 +997,7 @@ fn create_invoice_with_handle_internal(
     for it in &payload.items {
         let expected = it.quantity * it.unit_price * (1.0 - it.discount_percent / 100.0);
         let taxed = expected * (1.0 + it.tax_rate / 100.0);
-        if (it.line_total - expected).abs() > 0.05 && (it.line_total - taxed).abs() > 0.05 {
+        if (it.line_total - round_money(expected)).abs() > 0.05 && (it.line_total - round_money(taxed)).abs() > 0.05 {
             return Err(format!("Invoice line total does not match quantity and price for {}", it.item_name));
         }
     }
@@ -996,15 +1005,27 @@ fn create_invoice_with_handle_internal(
         if inclusive { it.line_total / (1.0 + it.tax_rate / 100.0) } else { it.line_total }
     }).sum();
     let tolerance = 0.05 + payload.items.len() as f64 * 0.02;
-    if (base_sum - payload.subtotal).abs() > tolerance
+    if (round_money(base_sum) - payload.subtotal).abs() > tolerance
         || (payload.subtotal - payload.discount_amount + payload.tax_amount - payload.total_amount).abs() > tolerance {
         return Err("Invoice totals do not match line items".into());
     }
-    let discount_factor = if payload.subtotal > 0.0 { (payload.subtotal - payload.discount_amount) / payload.subtotal } else { 1.0 };
+    let gross_sum: f64 = payload.items.iter().map(|it| {
+        if inclusive { it.line_total } else { it.line_total * (1.0 + it.tax_rate / 100.0) }
+    }).sum();
+    let discount_factor = if payload.gross_discount_amount > 0.0 && gross_sum > 0.0 {
+        (1.0 - payload.gross_discount_amount / gross_sum).clamp(0.0, 1.0)
+    } else if payload.subtotal > 0.0 { (payload.subtotal - payload.discount_amount) / payload.subtotal } else { 1.0 };
     let expected_tax: f64 = payload.items.iter().map(|it| {
         let base = if inclusive { it.line_total / (1.0 + it.tax_rate / 100.0) } else { it.line_total };
         base * it.tax_rate / 100.0 * discount_factor
     }).sum();
+    let expected_tax = if inclusive {
+        let payable = round_money(gross_sum * discount_factor);
+        payable - round_money(payable - expected_tax)
+    } else {
+        round_money(gross_sum * discount_factor)
+            - (round_money(base_sum) - round_money(base_sum * (1.0 - discount_factor)))
+    };
     if (expected_tax - payload.tax_amount).abs() > tolerance {
         return Err("Invoice tax does not match line items".into());
     }
@@ -1013,7 +1034,7 @@ fn create_invoice_with_handle_internal(
             let base = if inclusive { it.line_total / (1.0 + it.tax_rate / 100.0) } else { it.line_total };
             base * it.tax_rate / 100.0
         }).sum::<f64>();
-        if (gross_before_bill_discount - payload.total_amount - payload.gross_discount_amount).abs() > tolerance {
+        if (round_money(gross_before_bill_discount - payload.gross_discount_amount) - payload.total_amount).abs() > tolerance {
             return Err("Gross discount does not match invoice lines".into());
         }
     }
@@ -1031,7 +1052,7 @@ fn create_invoice_with_handle_internal(
         )
         .unwrap_or_else(|_| "INV-".into());
 
-    let next_num = next_sequence_number(&tx, "invoices", "invoice_number", &prefix);
+    let next_num = reserve_sequence_number(&tx, "invoices", "invoice_number", &prefix)?;
     let invoice_number = format!("{}{:05}", prefix, next_num);
 
     let status = if payload.paid_amount >= payload.total_amount - 0.001 {
@@ -1154,8 +1175,8 @@ fn create_invoice_with_handle_internal(
         tx.execute(
             "INSERT INTO invoice_items (id, invoice_id, item_id, item_name,
                                         quantity, unit, unit_price, discount_percent,
-                                        tax_rate, line_total, is_additional_charge, cost_price)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                        tax_rate, line_total, is_additional_charge, cost_price, cost_price_known)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
             params![
                 item_line_id,
                 invoice_id,
@@ -1211,7 +1232,7 @@ fn create_invoice_with_handle_internal(
                     ],
                 )
                 .map_err(|e| e.to_string())?;
-            } else if payload.invoice_type == "PURCHASE" {
+            } else if payload.invoice_type == "PURCHASE" && !is_service {
                 tx.execute(
                     "UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
@@ -1404,7 +1425,7 @@ fn create_invoice_with_handle_internal(
 
     // Automatically generate and store PDF bill in ~/Downloads/lynterminal/bills/<invoice_number>.pdf
     if payload.invoice_type == "SALE" {
-        let settings = get_settings_internal(&conn).unwrap_or_default();
+        let settings = get_settings_internal(conn).unwrap_or_default();
 
         let party_address: String = if let Some(ref pid) = payload.party_id {
             conn.query_row(
@@ -1450,6 +1471,7 @@ pub fn list_invoices(
 ) -> Result<Vec<Invoice>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut query = "SELECT id, invoice_number, invoice_type, party_id, party_name,
                             invoice_date, due_date, subtotal, discount_amount,
@@ -1461,28 +1483,25 @@ pub fn list_invoices(
 
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
-    if let Some(t) = invoice_type {
-        if !t.is_empty() && t != "ALL" {
+    if let Some(t) = invoice_type
+        && !t.is_empty() && t != "ALL" {
             query.push_str(" AND invoice_type = ?");
             params_vec.push(Box::new(t));
         }
-    }
 
-    if let Some(st) = status {
-        if !st.is_empty() && st != "ALL" {
+    if let Some(st) = status
+        && !st.is_empty() && st != "ALL" {
             query.push_str(" AND status = ?");
             params_vec.push(Box::new(st));
         }
-    }
 
-    if let Some(s) = search {
-        if !s.trim().is_empty() {
+    if let Some(s) = search
+        && !s.trim().is_empty() {
             query.push_str(" AND (invoice_number LIKE ? OR party_name LIKE ?)");
             let pattern = format!("%{}%", s.trim());
             params_vec.push(Box::new(pattern.clone()));
             params_vec.push(Box::new(pattern));
         }
-    }
 
     query.push_str(" ORDER BY invoice_date DESC, created_at DESC");
 
@@ -1528,6 +1547,7 @@ pub fn list_invoices(
 pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<InvoiceDetail, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let invoice = conn
         .query_row(
@@ -2284,11 +2304,10 @@ pub fn open_invoice_pdf(invoice_number: String) -> Result<bool, String> {
         return Err(format!("PDF not found at {}", dest_pdf.display()));
     }
 
-    if let (Ok(canon_dir), Ok(canon_file)) = (std::fs::canonicalize(&bills_dir), std::fs::canonicalize(&dest_pdf)) {
-        if !canon_file.starts_with(&canon_dir) {
+    if let (Ok(canon_dir), Ok(canon_file)) = (std::fs::canonicalize(&bills_dir), std::fs::canonicalize(&dest_pdf))
+        && !canon_file.starts_with(&canon_dir) {
             return Err("Blocked invalid PDF path outside bills directory".into());
         }
-    }
 
     #[cfg(target_os = "windows")]
     {
@@ -2332,16 +2351,14 @@ pub fn record_payment_internal(
     }
 
     // Normalize empty invoice_id to None
-    if let Some(ref inv_id) = payment.invoice_id {
-        if inv_id.trim().is_empty() {
+    if let Some(ref inv_id) = payment.invoice_id
+        && inv_id.trim().is_empty() {
             payment.invoice_id = None;
         }
-    }
-    if let Some(ref bid) = payment.bank_account_id {
-        if bid.trim().is_empty() {
+    if let Some(ref bid) = payment.bank_account_id
+        && bid.trim().is_empty() {
             payment.bank_account_id = None;
         }
-    }
     if let Some(ref inv_id) = payment.invoice_id {
         let (invoice_party, invoice_type, invoice_status, total, paid): (Option<String>, String, String, f64, f64) = tx
             .query_row("SELECT party_id, invoice_type, status, total_amount, paid_amount FROM invoices WHERE id = ?1", params![inv_id],
@@ -2362,9 +2379,9 @@ pub fn record_payment_internal(
     }
 
     // Auto-resolve party_id and party_name from invoice if not provided
-    if payment.party_id.is_empty() {
-        if let Some(ref inv_id) = payment.invoice_id {
-            if let Ok((p_id, p_name)) = tx.query_row(
+    if payment.party_id.is_empty()
+        && let Some(ref inv_id) = payment.invoice_id
+            && let Ok((p_id, p_name)) = tx.query_row(
                 "SELECT party_id, party_name FROM invoices WHERE id = ?1",
                 params![inv_id],
                 |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)),
@@ -2376,8 +2393,6 @@ pub fn record_payment_internal(
                     payment.party_name = p_name;
                 }
             }
-        }
-    }
 
     if payment
         .bank_account_id
@@ -2512,14 +2527,14 @@ pub fn record_payment_internal(
                          ORDER BY invoice_date ASC, created_at ASC",
                     )
                     .map_err(|e| e.to_string())?;
-                let mapped = stmt
+
+                stmt
                     .query_map(params![payment.party_id, inv_id, target_inv_type], |r| {
                         Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))
                     })
                     .map_err(|e| e.to_string())?
                     .filter_map(Result::ok)
-                    .collect();
-                mapped
+                    .collect()
             };
             for (bill_id, total_amt, paid_amt) in open_bills {
                 if excess <= 0.005 {
@@ -2568,14 +2583,14 @@ pub fn record_payment_internal(
                      ORDER BY invoice_date ASC, created_at ASC",
                 )
                 .map_err(|e| e.to_string())?;
-            let mapped = stmt
+
+            stmt
                 .query_map(params![payment.party_id, target_inv_type], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))
                 })
                 .map_err(|e| e.to_string())?
                 .filter_map(Result::ok)
-                .collect();
-            mapped
+                .collect()
         };
 
         let mut remaining = payment.amount;
@@ -2654,12 +2669,11 @@ pub fn list_payments_internal(
                      FROM payments WHERE 1=1".to_string();
 
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-    if let Some(pid) = party_id {
-        if !pid.trim().is_empty() {
+    if let Some(pid) = party_id
+        && !pid.trim().is_empty() {
             query.push_str(" AND party_id = ?");
             params_vec.push(Box::new(pid.trim().to_string()));
         }
-    }
 
     query.push_str(" ORDER BY payment_date DESC LIMIT 300");
 
@@ -2719,12 +2733,11 @@ pub fn list_expenses(
 
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
-    if let Some(c) = category {
-        if !c.is_empty() && c != "All" {
+    if let Some(c) = category
+        && !c.is_empty() && c != "All" {
             query.push_str(" AND category = ?");
             params_vec.push(Box::new(c));
         }
-    }
 
     query.push_str(" ORDER BY expense_date DESC");
 
@@ -2754,17 +2767,21 @@ pub fn list_expenses(
 
 #[tauri::command]
 pub fn save_expense(
-    mut expense: Expense,
+    expense: Expense,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<Expense, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
+    save_expense_internal(&mut conn, expense)
+}
+
+pub fn save_expense_internal(conn: &mut Connection, mut expense: Expense) -> Result<Expense, String> {
     if expense.amount <= 0.0 || !expense.amount.is_finite() {
         return Err("Expense amount must be greater than zero".to_string());
     }
     validate_explicit_payment_split(&expense.payment_method, expense.amount)?;
 
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-    ensure_app_unlocked(&conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     if expense.id.is_empty() {
@@ -2788,11 +2805,13 @@ pub fn save_expense(
         let (_, bank_out) = parse_payment_liquidity(&expense.payment_method, expense.amount);
         if bank_out > 0.0 {
             let primary_id = ensure_primary_bank_account(&tx);
+            tx.execute("UPDATE expenses SET bank_id=?1 WHERE id=?2", params![primary_id, expense.id])
+                .map_err(|e| e.to_string())?;
             tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![bank_out, primary_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
         }
 
         DatabaseManager::log_audit(
@@ -2807,13 +2826,13 @@ pub fn save_expense(
         if expense.id.starts_with("EXP-SAL-") {
             return Err("Payroll expense vouchers must be managed from the Staff & Payroll page.".into());
         }
-        let old_row: Option<(f64, String)> = tx
+        let old_row: (f64, String, String) = tx
             .query_row(
-                "SELECT amount, payment_method FROM expenses WHERE id = ?1",
+                "SELECT amount, payment_method, bank_id FROM expenses WHERE id = ?1",
                 params![expense.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
 
         tx.execute(
             "UPDATE expenses SET title = ?1, category = ?2, amount = ?3,
@@ -2831,18 +2850,20 @@ pub fn save_expense(
         )
         .map_err(|e| e.to_string())?;
 
-        let old_bank = old_row
-            .map(|(amt, meth)| parse_payment_liquidity(&meth, amt).1)
-            .unwrap_or(0.0);
+        let old_bank = parse_payment_liquidity(&old_row.1, old_row.0).1;
         let new_bank = parse_payment_liquidity(&expense.payment_method, expense.amount).1;
         let bank_delta = old_bank - new_bank;
         if bank_delta.abs() > 0.0001 {
-            let primary_id = ensure_primary_bank_account(&tx);
+            let bank_id = if old_row.2.is_empty() { ensure_primary_bank_account(&tx) } else { old_row.2.clone() };
             tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                params![bank_delta, primary_id],
+                params![bank_delta, bank_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
+        }
+        if new_bank > 0.0 {
+            let bank_id = if old_row.2.is_empty() { ensure_primary_bank_account(&tx) } else { old_row.2 };
+            tx.execute("UPDATE expenses SET bank_id=?1 WHERE id=?2", params![bank_id, expense.id]).map_err(|e| e.to_string())?;
         }
 
         DatabaseManager::log_audit(
@@ -2861,38 +2882,42 @@ pub fn save_expense(
 
 #[tauri::command]
 pub fn delete_expense(id: String, state: State<'_, Mutex<AppState>>) -> Result<bool, String> {
-    if id.starts_with("EXP-SAL-") {
-        return Err("Payroll expense vouchers cannot be deleted directly; manage payroll on Staff & Payroll.".into());
-    }
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     ensure_app_unlocked(&conn)?;
+    delete_expense_internal(&mut conn, &id)
+}
+
+pub fn delete_expense_internal(conn: &mut Connection, id: &str) -> Result<bool, String> {
+    if id.starts_with("EXP-SAL-") {
+        return Err("Payroll expense vouchers cannot be deleted directly; manage payroll on Staff & Payroll.".into());
+    }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
-    let old_row: Option<(f64, String)> = tx
+    let old_row: Option<(f64, String, String)> = tx
         .query_row(
-            "SELECT amount, payment_method FROM expenses WHERE id = ?1",
+            "SELECT amount, payment_method, bank_id FROM expenses WHERE id = ?1",
             params![id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok();
 
     tx.execute("DELETE FROM expenses WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
 
-    if let Some((old_amt, old_method)) = old_row {
+    if let Some((old_amt, old_method, old_bank)) = old_row {
         let (_, bank_part) = parse_payment_liquidity(&old_method, old_amt);
         if bank_part > 0.0 {
-            let primary_id = ensure_primary_bank_account(&tx);
+            let bank_id = if old_bank.is_empty() { ensure_primary_bank_account(&tx) } else { old_bank };
             tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                params![bank_part, primary_id],
+                params![bank_part, bank_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
         }
     }
 
-    DatabaseManager::log_audit(&tx, "DELETE", "EXPENSE", &id, "Deleted expense").ok();
+    DatabaseManager::log_audit(&tx, "DELETE", "EXPENSE", id, "Deleted expense").ok();
     tx.commit().map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -3025,11 +3050,10 @@ pub fn parse_payment_liquidity(method: &str, amount: f64) -> (f64, f64) {
                     if parts.len() > 1 {
                         bank_part = (amount - cash_part).max(0.0);
                     }
-                } else if bank_part > 0.0 && cash_part == 0.0 && (amount - bank_part).abs() > 0.005 {
-                    if parts.len() > 1 {
+                } else if bank_part > 0.0 && cash_part == 0.0 && (amount - bank_part).abs() > 0.005
+                    && parts.len() > 1 {
                         cash_part = (amount - bank_part).max(0.0);
                     }
-                }
             }
             return (cash_part, bank_part);
         }
@@ -3399,8 +3423,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
         .query_row(
             "SELECT COALESCE(SUM(
                 CASE
-                    WHEN inv.invoice_type = 'SALE' THEN ii.quantity * CASE WHEN ii.cost_price > 0 THEN ii.cost_price ELSE COALESCE(it.purchase_price, 0.0) END
-                    WHEN inv.invoice_type = 'RETURN' THEN -ii.quantity * CASE WHEN ii.cost_price > 0 THEN ii.cost_price ELSE COALESCE(it.purchase_price, 0.0) END
+                    WHEN inv.invoice_type = 'SALE' THEN ii.quantity * CASE WHEN ii.cost_price_known = 1 OR ii.cost_price > 0 THEN ii.cost_price ELSE COALESCE(it.purchase_price, 0.0) END
+                    WHEN inv.invoice_type = 'RETURN' THEN -ii.quantity * CASE WHEN ii.cost_price_known = 1 OR ii.cost_price > 0 THEN ii.cost_price ELSE COALESCE(it.purchase_price, 0.0) END
                     ELSE 0.0
                 END
              ), 0.0)
@@ -3435,7 +3459,7 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
         .unwrap_or((0.0, 0.0, 0.0, 0.0));
 
     // 10 & 11. Deterministic Master Liquidity Reconciliation
-    let (cash_in_hand, cash_in_bank) = calculate_liquidity_internal(&conn)?;
+    let (cash_in_hand, cash_in_bank) = calculate_liquidity_internal(conn)?;
 
     // Only auto-sync primary bank account when there is a single bank account (never overwrite multi-bank balances on read)
     let bank_count: i64 = conn
@@ -3465,8 +3489,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
     let total_liabilities = ((total_payables + active_loans) * 100.0).round() / 100.0;
     let net_worth = ((total_assets - total_liabilities) * 100.0).round() / 100.0;
     let working_capital = (((cash_in_hand + cash_in_bank + total_receivables) - total_payables) * 100.0).round() / 100.0;
-    let opening_balance = (((opening_cash + opening_bank)) * 100.0).round() / 100.0;
-    let capital = (((capital_cash + capital_bank)) * 100.0).round() / 100.0;
+    let opening_balance = ((opening_cash + opening_bank) * 100.0).round() / 100.0;
+    let capital = ((capital_cash + capital_bank) * 100.0).round() / 100.0;
 
     // Recent invoices
     let mut stmt = conn
@@ -3510,10 +3534,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
         .map_err(|e| e.to_string())?;
 
     let mut recent_invoices = Vec::new();
-    for inv in inv_rows {
-        if let Ok(i) = inv {
-            recent_invoices.push(i);
-        }
+    for i in inv_rows.flatten() {
+        recent_invoices.push(i);
     }
 
     // Low stock items
@@ -3550,10 +3572,8 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
         .map_err(|e| e.to_string())?;
 
     let mut low_stock_items = Vec::new();
-    for it in item_rows {
-        if let Ok(i) = it {
-            low_stock_items.push(i);
-        }
+    for i in item_rows.flatten() {
+        low_stock_items.push(i);
     }
 
     Ok(DashboardSummary {
@@ -3628,8 +3648,8 @@ fn read_daybook(conn: &Connection, date: &str) -> Result<(CashShift, Vec<Daybook
              WHERE substr(invoice_date, 1, 10) < ?1
                AND (party_id IS NULL OR party_id = '')
                AND status NOT IN ('RETURNED', 'CANCELLED')",
-        ) {
-            if let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
+        )
+            && let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
                 for (amt, m, t) in rows.flatten() {
                     if amt > 0.005 {
                         let (c, _) = parse_payment_liquidity(&m, amt);
@@ -3637,72 +3657,65 @@ fn read_daybook(conn: &Connection, date: &str) -> Result<(CashShift, Vec<Daybook
                     }
                 }
             }
-        }
     }
     // Prior Payments cash flow before `date`
     {
-        if let Ok(mut stmt) = conn.prepare("SELECT amount, payment_method, payment_type FROM payments WHERE substr(payment_date, 1, 10) < ?1") {
-            if let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
+        if let Ok(mut stmt) = conn.prepare("SELECT amount, payment_method, payment_type FROM payments WHERE substr(payment_date, 1, 10) < ?1")
+            && let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))) {
                 for (amt, m, t) in rows.flatten() {
                     let (c, _) = parse_payment_liquidity(&m, amt);
                     if t == "IN" { running_balance += c; } else if t == "OUT" { running_balance -= c; }
                 }
             }
-        }
     }
     // Prior Expenses cash flow before `date`
     {
-        if let Ok(mut stmt) = conn.prepare("SELECT amount, payment_method FROM expenses WHERE substr(expense_date, 1, 10) < ?1 AND id NOT LIKE 'EXP-SAL-%'") {
-            if let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))) {
+        if let Ok(mut stmt) = conn.prepare("SELECT amount, payment_method FROM expenses WHERE substr(expense_date, 1, 10) < ?1 AND id NOT LIKE 'EXP-SAL-%'")
+            && let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))) {
                 for (amt, m) in rows.flatten() {
                     let (c, _) = parse_payment_liquidity(&m, amt);
                     running_balance -= c;
                 }
             }
-        }
     }
     // Prior Salary payouts cash flow before `date`
     {
-        if let Ok(mut stmt) = conn.prepare("SELECT amount, payment_source FROM salary_payments WHERE substr(payment_date, 1, 10) < ?1") {
-            if let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))) {
+        if let Ok(mut stmt) = conn.prepare("SELECT amount, payment_source FROM salary_payments WHERE substr(payment_date, 1, 10) < ?1")
+            && let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))) {
                 for (amt, s) in rows.flatten() {
                     let (c, _) = parse_payment_liquidity(&s, amt);
                     running_balance -= c;
                 }
             }
-        }
     }
     // Prior Transfers before `date`
     {
-        if let Ok(mut stmt) = conn.prepare("SELECT direction, amount FROM cash_bank_transfers WHERE substr(timestamp, 1, 10) < ?1") {
-            if let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))) {
+        if let Ok(mut stmt) = conn.prepare("SELECT direction, amount FROM cash_bank_transfers WHERE substr(timestamp, 1, 10) < ?1")
+            && let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))) {
                 for (dir, amt) in rows.flatten() {
                     if dir == "CASH_TO_BANK" { running_balance -= amt; } else if dir == "BANK_TO_CASH" { running_balance += amt; }
                 }
             }
-        }
     }
     // Prior Loan cash transactions before `date`
     {
-        if let Ok(mut stmt) = conn.prepare("SELECT transaction_type, account_type, amount FROM loan_transactions WHERE substr(timestamp, 1, 10) < ?1") {
-            if let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?))) {
+        if let Ok(mut stmt) = conn.prepare("SELECT transaction_type, account_type, amount FROM loan_transactions WHERE substr(timestamp, 1, 10) < ?1")
+            && let Ok(rows) = stmt.query_map(params![date], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?))) {
                 for (tx_t, acct, amt) in rows.flatten() {
                     if acct.to_uppercase().contains("CASH") {
                         if tx_t == "DRAWDOWN" { running_balance += amt; } else if tx_t == "REPAYMENT" { running_balance -= amt; }
                     }
                 }
             }
-        }
     }
     // Prior operational deposits before `date`
     {
-        if let Ok(mut stmt) = conn.prepare("SELECT cash_amount FROM deposits WHERE deposit_type != 'CAPITAL' AND substr(deposit_date, 1, 10) < ?1") {
-            if let Ok(rows) = stmt.query_map(params![date], |r| r.get::<_, f64>(0)) {
+        if let Ok(mut stmt) = conn.prepare("SELECT cash_amount FROM deposits WHERE deposit_type != 'CAPITAL' AND substr(deposit_date, 1, 10) < ?1")
+            && let Ok(rows) = stmt.query_map(params![date], |r| r.get::<_, f64>(0)) {
                 for c in rows.flatten() {
                     running_balance += c;
                 }
             }
-        }
     }
 
     // 1. Walk-in POS Sales & Purchases (exclude settled follow-up payments so they are not double-counted)
@@ -4631,17 +4644,15 @@ pub fn rotate_backups(dir: &std::path::Path, max_keep: usize) {
         let mut backups: Vec<(std::path::PathBuf, std::time::SystemTime)> = Vec::new();
         for entry in entries.filter_map(Result::ok) {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("db") {
-                if let Ok(meta) = path.metadata() {
-                    if let Ok(modified) = meta.modified() {
+            if path.extension().and_then(|s| s.to_str()) == Some("db")
+                && let Ok(meta) = path.metadata()
+                    && let Ok(modified) = meta.modified() {
                         backups.push((path, modified));
                     }
-                }
-            }
         }
 
         // Sort newest first
-        backups.sort_by(|a, b| b.1.cmp(&a.1));
+        backups.sort_by_key(|a| std::cmp::Reverse(a.1));
 
         // Delete older ones beyond max_keep
         if backups.len() > max_keep {
@@ -4735,8 +4746,8 @@ pub fn list_database_backups_from_dir(backup_dir: &std::path::Path) -> Result<Ve
     if let Ok(entries) = std::fs::read_dir(backup_dir) {
         for entry in entries.filter_map(Result::ok) {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("db") {
-                if let Ok(meta) = path.metadata() {
+            if path.extension().and_then(|s| s.to_str()) == Some("db")
+                && let Ok(meta) = path.metadata() {
                     let size_bytes = meta.len();
                     let created_at = meta.modified()
                         .map(|t| {
@@ -4756,7 +4767,6 @@ pub fn list_database_backups_from_dir(backup_dir: &std::path::Path) -> Result<Ve
                         created_at,
                     });
                 }
-            }
         }
     }
 
@@ -4775,6 +4785,24 @@ pub fn restore_database_backup(
     restore_database_backup_conn(&backup_path, &mut conn)
 }
 
+struct RestoreStage(std::path::PathBuf);
+
+impl Drop for RestoreStage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn verify_restore_foreign_keys(conn: &Connection) -> Result<(), String> {
+    let mut stmt = conn.prepare("PRAGMA foreign_key_check").map_err(|e| e.to_string())?;
+    let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
+    if let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let table: String = row.get(0).map_err(|e| e.to_string())?;
+        return Err(format!("Backup foreign key check failed in table '{}'", table));
+    }
+    Ok(())
+}
+
 pub fn restore_database_backup_conn(
     backup_path: &str,
     conn: &mut Connection,
@@ -4785,14 +4813,33 @@ pub fn restore_database_backup_conn(
     }
 
     // 1. Validate backup file integrity, core tables, and settings BEFORE creating safety snapshot or modifying live data
-    let restore_conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let source_conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("Failed to open backup file: {}", e))?;
-    DatabaseManager::verify_sqlite_quick_check(&restore_conn)
+    DatabaseManager::verify_sqlite_quick_check(&source_conn)
         .map_err(|e| format!("Corrupted backup rejected before restore: {}", e))?;
 
-    let required_tables = ["settings", "invoices", "items", "parties"];
+    let tables = [
+        "settings", "gst_settings", "parties", "gst_parties", "items", "gst_items",
+        "invoices", "invoice_items", "gst_invoices", "gst_invoice_items", "payments",
+        "bill_settlements", "deposits", "expenses", "stock_movements", "bank_accounts",
+        "cash_bank_transfers", "business_loans", "loan_transactions", "recurring_bills",
+        "employees", "employee_attendance", "salary_payments", "estimates", "estimate_items",
+        "purchase_returns", "purchase_return_items", "cash_closings", "purchase_orders",
+        "schema_migrations", "audit_logs", "document_sequences",
+    ];
+    let version: i32 = source_conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if version > crate::db::CURRENT_SCHEMA_VERSION {
+        return Err("Backup was created by a newer version of LynTerminal".into());
+    }
+
+    let core_tables = ["settings", "invoices", "items", "parties"];
+    let required_tables: &[&str] = if version == crate::db::CURRENT_SCHEMA_VERSION {
+        &tables
+    } else if version >= 182 {
+        &tables[..tables.len() - 1]
+    } else { &core_tables };
     for tbl in required_tables {
-        let exists: bool = restore_conn
+        let exists: bool = source_conn
             .query_row(
                 "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
                 params![tbl],
@@ -4804,12 +4851,28 @@ pub fn restore_database_backup_conn(
         }
     }
 
-    let settings_rows: i64 = restore_conn
-        .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+    let settings_rows: i64 = source_conn
+        .query_row("SELECT COUNT(*) FROM settings WHERE id=1", [], |r| r.get(0))
         .map_err(|e| format!("Invalid backup settings table: {}", e))?;
     if settings_rows == 0 {
         return Err("Invalid backup: settings table is empty".into());
     }
+
+    // Migrations may rebuild tables and rewrite data. Complete them on an isolated
+    // snapshot, including WAL contents, before opening a live restore transaction.
+    let stage = RestoreStage(std::env::temp_dir().join(format!("lyn_restore_{}", Uuid::new_v4())));
+    std::fs::create_dir_all(&stage.0).map_err(|e| e.to_string())?;
+    let stage_path = stage.0.join("staged.db");
+    DatabaseManager::vacuum_into_verified(&source_conn, &stage_path)?;
+    drop(source_conn);
+    let restore_conn = Connection::open(&stage_path).map_err(|e| e.to_string())?;
+    DatabaseManager::init_schema_on_conn(&restore_conn, None)
+        .map_err(|e| format!("Staged backup migration failed: {}", e))?;
+    for table in tables {
+        restore_conn.prepare(&format!("SELECT * FROM {} LIMIT 0", table))
+            .map_err(|e| format!("Staged backup missing required table '{}': {}", table, e))?;
+    }
+    verify_restore_foreign_keys(&restore_conn)?;
 
     // Create safety backup of current live state before restore
     create_database_backup_internal(conn)
@@ -4856,48 +4919,16 @@ pub fn restore_database_backup_conn(
         )
         .map_err(|e| e.to_string())?;
 
-        let tables = [
-            "settings",
-            "gst_settings",
-            "parties",
-            "gst_parties",
-            "items",
-            "gst_items",
-            "invoices",
-            "invoice_items",
-            "gst_invoices",
-            "gst_invoice_items",
-            "payments",
-            "bill_settlements",
-            "deposits",
-            "expenses",
-            "stock_movements",
-            "bank_accounts",
-            "cash_bank_transfers",
-            "business_loans",
-            "loan_transactions",
-            "recurring_bills",
-            "employees",
-            "employee_attendance",
-            "salary_payments",
-            "estimates",
-            "estimate_items",
-            "purchase_returns",
-            "purchase_return_items",
-            "cash_closings",
-            "purchase_orders",
-            "schema_migrations",
-            "audit_logs",
-        ];
         for table in tables {
-            let exists_in_src: bool = restore_conn
-                .query_row(
-                    "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                    params![table],
-                    |r| r.get(0),
-                )
-                .unwrap_or(false);
-            if !exists_in_src {
+            if table == "document_sequences" {
+                let mut stmt = restore_conn.prepare("SELECT table_name,column_name,prefix,last_number FROM document_sequences").map_err(|e| e.to_string())?;
+                let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?))).map_err(|e| e.to_string())?;
+                for row in rows {
+                    let (table, column, prefix, number) = row.map_err(|e| e.to_string())?;
+                    tx.execute("INSERT INTO document_sequences (table_name,column_name,prefix,last_number) VALUES (?1,?2,?3,?4)
+                        ON CONFLICT(table_name,column_name,prefix) DO UPDATE SET last_number=MAX(document_sequences.last_number,excluded.last_number)",
+                        params![table,column,prefix,number]).map_err(|e| e.to_string())?;
+                }
                 continue;
             }
 
@@ -4962,7 +4993,7 @@ pub fn restore_database_backup_conn(
             }
             let placeholders = vec!["?"; insert_cols.len()].join(", ");
             let insert_sql = format!(
-                "INSERT OR REPLACE INTO {} ({}) VALUES ({})",
+                "INSERT INTO {} ({}) VALUES ({})",
                 table,
                 insert_cols.join(", "),
                 placeholders
@@ -4975,8 +5006,8 @@ pub fn restore_database_backup_conn(
                 for (i, col_name) in &valid_indices {
                     if *i < col_count {
                         let mut val: rusqlite::types::Value = row.get(*i).map_err(|e| e.to_string())?;
-                        if matches!(val, rusqlite::types::Value::Null) {
-                            if let Some((col_type, true, _, false)) = col_meta.get(col_name) {
+                        if matches!(val, rusqlite::types::Value::Null)
+                            && let Some((col_type, true, _, false)) = col_meta.get(col_name) {
                                 let upper = col_type.to_uppercase();
                                 val = if upper.contains("INT") {
                                     rusqlite::types::Value::Integer(0)
@@ -4986,7 +5017,6 @@ pub fn restore_database_backup_conn(
                                     rusqlite::types::Value::Text(String::new())
                                 };
                             }
-                        }
                         vals.push(val);
                     }
                 }
@@ -5009,6 +5039,8 @@ pub fn restore_database_backup_conn(
         )
         .map_err(|e| e.to_string())?;
 
+        verify_restore_foreign_keys(&tx)?;
+        tx.execute_batch(&format!("PRAGMA user_version = {};", crate::db::CURRENT_SCHEMA_VERSION)).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| format!("Failed committing database restore: {}", e))?;
         Ok(())
     })();
@@ -5016,10 +5048,6 @@ pub fn restore_database_backup_conn(
     let fk_res = conn.execute_batch("PRAGMA foreign_keys = ON;");
     restore_res?;
     fk_res.map_err(|e| e.to_string())?;
-
-    // Re-run post-restore schema/data migrations so older backups are normalized to CURRENT_SCHEMA_VERSION
-    DatabaseManager::init_schema_on_conn(conn, None)
-        .map_err(|e| format!("Post-restore schema migration failed: {}", e))?;
 
     Ok(true)
 }
@@ -5143,7 +5171,7 @@ fn issue_sales_credit_note(
     reason: &str,
 ) -> Result<(String, String), String> {
     let id = Uuid::new_v4().to_string();
-    let sequence = next_sequence_number(conn, "invoices", "invoice_number", "CN-");
+    let sequence = reserve_sequence_number(conn, "invoices", "invoice_number", "CN-")?;
     let number = format!("CN-{sequence:05}");
     conn.execute(
         "INSERT INTO invoices (id, invoice_number, invoice_type, party_id, party_name, invoice_date, due_date,
@@ -5157,8 +5185,8 @@ fn issue_sales_credit_note(
         params![id, number, date, reason, timestamp, source_id],
     ).map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price)
-         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price
+        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known)
+         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known
          FROM invoice_items WHERE invoice_id = ?2 ORDER BY rowid",
         params![id, source_id],
     ).map_err(|e| e.to_string())?;
@@ -5234,16 +5262,21 @@ pub fn void_or_delete_invoice_internal(
                 .prepare("SELECT item_id, item_name, quantity FROM invoice_items WHERE invoice_id = ?1")
                 .map_err(|e| e.to_string())?;
 
-            let mapped = stmt.query_map(params![invoice_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+
+            stmt.query_map(params![invoice_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .map_err(|e| e.to_string())?
                 .filter_map(Result::ok)
-                .collect();
-            mapped
+                .collect()
         };
 
         // 1. Reverse stock movements!
         for (item_id_opt, item_name, qty) in &items {
             if let Some(it_id) = item_id_opt.as_ref() {
+                let is_service: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id=?1 AND is_service=1)",
+                    [it_id], |r| r.get(0),
+                ).map_err(|e| e.to_string())?;
+                if is_service { continue; }
                 if invoice_type == "SALE" {
                     tx.execute(
                         "UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2",
@@ -5312,8 +5345,8 @@ pub fn void_or_delete_invoice_internal(
                 None
             };
             let unpaid = total_amount - paid_amount;
-            if let Some(p_id) = party_id.as_ref() {
-                if unpaid.abs() > 0.0001 {
+            if let Some(p_id) = party_id.as_ref()
+                && unpaid.abs() > 0.0001 {
                     if invoice_type == "SALE" {
                         tx.execute(
                             "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
@@ -5326,7 +5359,6 @@ pub fn void_or_delete_invoice_internal(
                         ).ok();
                     }
                 }
-            }
 
             if paid_amount > 0.0 {
                 // Collect every payment chunk linked to this invoice (direct invoice payments + bill_settlements allocations)
@@ -5467,7 +5499,7 @@ pub fn void_or_delete_invoice_internal(
                 &format!("Return for #{} - Restocked items. Reason: {}", invoice_number, reason),
             ).ok();
         } else {
-            // CANCEL / Permanent Delete:
+            // CANCEL retains the fiscal record and its number after reversing balances.
             // First reverse unpaid portion on party ledger
             if let Some(p_id) = party_id.as_ref() {
                 let unpaid = total_amount - paid_amount;
@@ -5491,12 +5523,12 @@ pub fn void_or_delete_invoice_internal(
                 let mut stmt = tx
                     .prepare("SELECT payment_id, settled_amount FROM bill_settlements WHERE invoice_id = ?1 AND payment_id IS NOT NULL")
                     .map_err(|e| e.to_string())?;
-                let rows = stmt
+
+                stmt
                     .query_map(params![invoice_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))
                     .map_err(|e| e.to_string())?
                     .filter_map(Result::ok)
-                    .collect();
-                rows
+                    .collect()
             };
 
             for (pay_id, settled_amt) in settlements {
@@ -5549,12 +5581,12 @@ pub fn void_or_delete_invoice_internal(
                 let mut stmt = tx
                     .prepare("SELECT amount, payment_type, payment_method, COALESCE(bank_account_id, '') FROM payments WHERE invoice_id = ?1")
                     .map_err(|e| e.to_string())?;
-                let rows = stmt
+
+                stmt
                     .query_map(params![invoice_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                     .map_err(|e| e.to_string())?
                     .filter_map(Result::ok)
-                    .collect();
-                rows
+                    .collect()
             };
             let mut direct_sum = 0.0;
             for (amt, p_type, p_method, p_bank_id) in direct_payments {
@@ -5600,18 +5632,16 @@ pub fn void_or_delete_invoice_internal(
 
             tx.execute("DELETE FROM bill_settlements WHERE invoice_id = ?1", params![invoice_id]).ok();
             tx.execute("DELETE FROM payments WHERE invoice_id = ?1", params![invoice_id]).ok();
-            tx.execute("DELETE FROM gst_invoice_items WHERE invoice_id = ?1", params![invoice_id]).ok();
-            tx.execute("DELETE FROM gst_invoices WHERE invoice_id = ?1", params![invoice_id]).ok();
-            tx.execute("DELETE FROM invoice_items WHERE invoice_id = ?1", params![invoice_id]).ok();
-            tx.execute("DELETE FROM invoices WHERE id = ?1", params![invoice_id])
+            tx.execute("UPDATE invoices SET status='CANCELLED', paid_amount=0, notes=notes || ?2 WHERE id=?1",
+                params![invoice_id, format!(" [CANCEL: {}]", reason)])
                 .map_err(|e| e.to_string())?;
 
             DatabaseManager::log_audit(
                 &tx,
-                "DELETE_PERMANENT",
+                "CANCEL",
                 "INVOICE",
                 &invoice_id,
-                &format!("Permanently deleted invoice #{}. Restocked items. Reason: {}", invoice_number, reason),
+                &format!("Cancelled invoice #{}. Reason: {}", invoice_number, reason),
             ).ok();
         }
 
@@ -5845,20 +5875,20 @@ pub fn transfer_godown_stock_internal(
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let now = Local::now().to_rfc3339();
 
-    let (item_name, sku, barcode, category, unit, purchase_price, sale_price, source_stock, min_stock_alert, from_godown, size, brand, tax_rate): (
+    type TransferItemRow = (
         String, String, String, String, String, f64, f64, f64, f64, String, Option<String>, Option<String>, Option<f64>
-    ) = tx.query_row(
+    );
+    let (item_name, sku, barcode, category, unit, purchase_price, sale_price, source_stock, min_stock_alert, from_godown, size, brand, tax_rate): TransferItemRow = tx.query_row(
         "SELECT name, sku, barcode, category, unit, purchase_price, sale_price, stock_quantity, min_stock_alert, godown, size, brand, tax_rate
          FROM items WHERE id = ?1",
         params![payload.item_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?)),
     ).map_err(|e| format!("Item not found: {}", e))?;
 
-    if let Some(requested_from) = Some(payload.from_godown.trim()).filter(|s| !s.is_empty()) {
-        if !from_godown.trim().eq_ignore_ascii_case(requested_from) {
+    if let Some(requested_from) = Some(payload.from_godown.trim()).filter(|s| !s.is_empty())
+        && !from_godown.trim().eq_ignore_ascii_case(requested_from) {
             return Err(format!("Item is in '{}', not '{}'.", from_godown, requested_from));
         }
-    }
     if from_godown.trim().eq_ignore_ascii_case(to_godown) {
         return Err(format!("'{}' is already located in '{}'.", item_name, to_godown));
     }
@@ -6402,7 +6432,7 @@ pub fn convert_estimate_to_invoice_internal(
             .query_row("SELECT invoice_prefix FROM settings WHERE id = 1", [], |r| r.get(0))
             .unwrap_or_else(|_| "INV-".to_string());
 
-        let next_num = next_sequence_number(&tx, "invoices", "invoice_number", &prefix);
+        let next_num = reserve_sequence_number(&tx, "invoices", "invoice_number", &prefix)?;
         let invoice_number = format!("{}{:05}", prefix, next_num);
         let now = Local::now().to_rfc3339();
         let today = Local::now().format("%Y-%m-%d").to_string();
@@ -6594,8 +6624,8 @@ pub fn convert_estimate_to_invoice_internal(
             let discount_percent = (100.0 * (1.0 - (1.0 - item.discount_percent / 100.0) * line_scale)).clamp(0.0, 100.0);
             tx.execute(
                 "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit,
-                                           unit_price, discount_percent, tax_rate, line_total, cost_price)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                           unit_price, discount_percent, tax_rate, line_total, cost_price, cost_price_known)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)",
                 params![
                     line_id,
                     inv_id,
@@ -6739,15 +6769,14 @@ pub fn convert_estimate_to_invoice_internal(
                     .ok();
                 }
             }
-        } else if !is_paid {
-            if let Some(ref pid) = estimate.party_id {
+        } else if !is_paid
+            && let Some(ref pid) = estimate.party_id {
                 tx.execute(
                     "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
                     params![total_amount, pid],
                 )
                 .ok();
             }
-        }
 
         // Mark estimate as CONVERTED
         tx.execute(
@@ -7005,8 +7034,9 @@ pub fn create_purchase_return_internal(
         };
 
         tx.execute(
-            "INSERT INTO purchase_return_items (id, return_id, item_id, item_name, quantity, unit, unit_price, line_total)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO purchase_return_items (id, return_id, item_id, item_name, quantity, unit, unit_price, line_total,
+                                                tax_rate, tax_amount, discount_percent, tax_mode)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 Uuid::new_v4().to_string(),
                 return_id,
@@ -7016,12 +7046,21 @@ pub fn create_purchase_return_internal(
                 it.unit,
                 it.unit_price,
                 line_tot,
+                it.tax_rate,
+                (line_tot - line_tot / (1.0 + it.tax_rate / 100.0)).max(0.0),
+                it.discount_percent,
+                tax_mode,
             ],
         )
         .map_err(|e| e.to_string())?;
 
         // Deduct from inventory only if item exists
         if let Some(ref it_id) = valid_item_id {
+            let is_service: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id=?1 AND is_service=1)",
+                [it_id], |r| r.get(0),
+            ).map_err(|e| e.to_string())?;
+            if is_service { continue; }
             let updated = tx.execute(
                 "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2 AND stock_quantity + 0.0001 >= ?1",
                 params![it.quantity, it_id],
@@ -7073,12 +7112,12 @@ pub fn create_purchase_return_internal(
                          ORDER BY invoice_date ASC, created_at ASC",
                     )
                     .map_err(|e| e.to_string())?;
-                let rows = stmt
+
+                stmt
                     .query_map(params![pid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                     .map_err(|e| e.to_string())?
                     .filter_map(Result::ok)
-                    .collect();
-                rows
+                    .collect()
             };
 
             let mut remaining = total_amount;
@@ -7484,7 +7523,7 @@ pub fn record_deposit_internal(
         payload.date.trim().to_string()
     };
     let ref_str = if payload.reference.trim().is_empty() {
-        format!("DEP-{}", &Uuid::new_v4().to_string()[..8].to_uppercase())
+        format!("DEP-{}", Uuid::new_v4().to_string()[..8].to_uppercase())
     } else {
         payload.reference.trim().to_string()
     };
@@ -8052,16 +8091,14 @@ pub fn pay_supplier_bill_internal(
         return Err("Selected supplier party does not exist".into());
     }
 
-    if let Some(ref inv_id) = payload.invoice_id {
-        if inv_id.trim().is_empty() {
+    if let Some(ref inv_id) = payload.invoice_id
+        && inv_id.trim().is_empty() {
             payload.invoice_id = None;
         }
-    }
-    if let Some(ref bid) = payload.bank_account_id {
-        if bid.trim().is_empty() {
+    if let Some(ref bid) = payload.bank_account_id
+        && bid.trim().is_empty() {
             payload.bank_account_id = None;
         }
-    }
     let (_, bank_part) = parse_payment_liquidity(&payload.payment_method, payload.amount);
     if bank_part > 0.0 && payload.bank_account_id.is_none() {
         payload.bank_account_id = Some(ensure_primary_bank_account(&tx));
@@ -8179,14 +8216,14 @@ pub fn pay_supplier_bill_internal(
                          ORDER BY invoice_date ASC, created_at ASC",
                     )
                     .map_err(|e| e.to_string())?;
-                let rows = stmt
+
+                stmt
                     .query_map(params![payload.party_id, inv_id], |r| {
                         Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))
                     })
                     .map_err(|e| e.to_string())?
                     .filter_map(Result::ok)
-                    .collect();
-                rows
+                    .collect()
             };
             for (bill_id, total_amt, paid_amt) in open_bills {
                 if excess <= 0.005 {
@@ -8233,14 +8270,14 @@ pub fn pay_supplier_bill_internal(
                      ORDER BY invoice_date ASC, created_at ASC",
                 )
                 .map_err(|e| e.to_string())?;
-            let rows = stmt
+
+            stmt
                 .query_map(params![payload.party_id], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))
                 })
                 .map_err(|e| e.to_string())?
                 .filter_map(Result::ok)
-                .collect();
-            rows
+                .collect()
         };
 
         let mut remaining = payload.amount;
@@ -8455,13 +8492,17 @@ pub fn pay_recurring_bill(
     payload: PayRecurringBillPayload,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<RecurringBill, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
+    pay_recurring_bill_internal(&mut conn, payload)
+}
+
+pub fn pay_recurring_bill_internal(conn: &mut Connection, payload: PayRecurringBillPayload) -> Result<RecurringBill, String> {
     if payload.amount <= 0.0 || !payload.amount.is_finite() {
         return Err("Bill payment amount must be greater than zero.".into());
     }
 
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-    ensure_app_unlocked(&conn)?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     // 1. Fetch the recurring bill details & enforce single payment per billing cycle
@@ -8474,14 +8515,13 @@ pub fn pay_recurring_bill(
         .map_err(|e| format!("Recurring bill not found: {}", e))?;
 
     let pay_ym: String = payload.payment_date.chars().take(7).collect();
-    if status == "PAID" {
-        if let Some(ref lpd) = last_paid_date {
+    if status == "PAID"
+        && let Some(ref lpd) = last_paid_date {
             let lpd_ym: String = lpd.chars().take(7).collect();
             if !pay_ym.is_empty() && lpd_ym == pay_ym {
                 return Err(format!("'{}' is already marked PAID for {}. Wait until next cycle to pay again.", title, pay_ym));
             }
         }
-    }
 
     // 2. Insert into official expenses table
     let exp_id = format!("EXP-REC-{}", &uuid::Uuid::new_v4().to_string()[..8]);
@@ -8511,6 +8551,7 @@ pub fn pay_recurring_bill(
     let (_, bank_part) = parse_payment_liquidity(&payload.payment_source, payload.amount);
     if bank_part > 0.0 {
         if let Some(ref bid) = payload.bank_account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            tx.execute("UPDATE expenses SET bank_id=?1 WHERE id=?2", params![bid, exp_id]).map_err(|e| e.to_string())?;
             let updated = tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![bank_part, bid],
@@ -8519,6 +8560,7 @@ pub fn pay_recurring_bill(
             if updated != 1 { return Err(format!("Bank account {} not found", bid)); }
         } else {
             let primary_id = ensure_primary_bank_account(&tx);
+            tx.execute("UPDATE expenses SET bank_id=?1 WHERE id=?2", params![primary_id, exp_id]).map_err(|e| e.to_string())?;
             tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![bank_part, primary_id],
@@ -9053,8 +9095,8 @@ pub fn get_staff_stats_internal(conn: &Connection) -> Result<StaffSummaryStats, 
     if let Ok(mut stmt) = conn.prepare(
         "SELECT COALESCE(monthly_salary, 0.0), COALESCE(salary_type, 'MONTHLY')
          FROM employees WHERE status = 'ACTIVE'",
-    ) {
-        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))) {
+    )
+        && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, f64>(0)?, r.get::<_, String>(1)?))) {
             for row in rows.flatten() {
                 let (rate, salary_type) = row;
                 let factor = match salary_type.trim().to_uppercase().as_str() {
@@ -9066,7 +9108,6 @@ pub fn get_staff_stats_internal(conn: &Connection) -> Result<StaffSummaryStats, 
                 gross_monthly_payroll += rate * factor;
             }
         }
-    }
 
     let current_month = chrono::Local::now().format("%Y-%m").to_string();
     let total_payroll_paid_this_month: f64 = conn

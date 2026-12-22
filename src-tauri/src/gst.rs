@@ -20,11 +20,10 @@ fn parse_flexible_date(raw: &str) -> Option<NaiveDate> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(trimmed) {
         return Some(dt.date_naive());
     }
-    if let Some(date) = trimmed.get(..10) {
-        if let Ok(d) = NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+    if let Some(date) = trimmed.get(..10)
+        && let Ok(d) = NaiveDate::parse_from_str(date, "%Y-%m-%d") {
             return Some(d);
         }
-    }
     None
 }
 
@@ -920,7 +919,7 @@ pub fn create_gst_invoice_internal(
         )
         .unwrap_or_else(|_| "INV-".into());
 
-    let next_num = crate::commands::next_sequence_number(&tx, "invoices", "invoice_number", &prefix);
+    let next_num = crate::commands::reserve_sequence_number(&tx, "invoices", "invoice_number", &prefix)?;
     let invoice_number = format!("{}{:05}", prefix, next_num);
 
     let (gst_enabled, supplier_gstin, legal_name): (bool, String, String) = tx
@@ -1081,8 +1080,8 @@ pub fn create_gst_invoice_internal(
         tx.execute(
             "INSERT INTO invoice_items (
                 id, invoice_id, item_id, item_name, quantity, unit,
-                unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
             params![
                 line_id,
                 invoice_id,
@@ -1592,8 +1591,8 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
             ("".into(), "".into(), "".into())
         };
 
-        if pos_sc.trim().is_empty() && cust_gstin.trim().len() >= 2 && cust_gstin.trim()[..2].chars().all(|c| c.is_ascii_digit()) {
-            pos_sc = cust_gstin.trim()[..2].to_string();
+        if pos_sc.trim().is_empty() && let Some(code) = gstin_state_code(&cust_gstin) {
+            pos_sc = code.to_string();
         }
         if pos_sc.trim().is_empty() {
             pos_sc = supp_sc.clone();
@@ -1669,10 +1668,13 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
     // If invoice was created via standard POS, synthesize GST items from core items so bill rendering is 100% complete
     if gst_items.is_empty() && !core_items.is_empty() {
         let is_inter = gst_info.is_interstate;
-        let tax_mode: String = conn
+        let tax_mode: String = if core_invoice.tax_mode.trim().is_empty() { conn
             .query_row("SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1", [], |r| r.get(0))
-            .unwrap_or_else(|_| "EXCLUSIVE".into());
+            .unwrap_or_else(|_| "EXCLUSIVE".into()) } else { core_invoice.tax_mode.clone() };
         let is_inclusive = tax_mode.eq_ignore_ascii_case("INCLUSIVE");
+        let discount_factor = if core_invoice.subtotal > 0.0 {
+            (1.0 - core_invoice.discount_amount / core_invoice.subtotal).clamp(0.0, 1.0)
+        } else { 1.0 };
 
         for ci in &core_items {
             let hsn = if let Some(ref it_id) = ci.item_id {
@@ -1689,25 +1691,10 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
             let tax_rate = ci.tax_rate;
             let gross = ci.unit_price * ci.quantity;
             let discount_amount = ((gross * (ci.discount_percent / 100.0)) * 100.0).round() / 100.0;
-            let net_before_tax = (gross - discount_amount).max(0.0);
-            let expected_inclusive = net_before_tax * (1.0 + tax_rate / 100.0);
-            let line_already_includes_tax = is_inclusive
-                || (tax_rate > 0.0
-                    && ((ci.line_total - expected_inclusive).abs() <= 0.05
-                        || ci.line_total > net_before_tax + 0.05));
-            let (taxable_amount, total_tax, line_total) = if line_already_includes_tax {
-                let taxable = if tax_rate > 0.0 {
-                    ci.line_total / (1.0 + tax_rate / 100.0)
-                } else {
-                    ci.line_total
-                };
-                let tax = (ci.line_total - taxable).max(0.0);
-                (taxable, tax, ci.line_total)
-            } else {
-                let taxable = ci.line_total;
-                let tax = (taxable * (tax_rate / 100.0)).max(0.0);
-                (taxable, tax, taxable + tax)
-            };
+            let (taxable_amount, total_tax, line_total) = extract_core_item_taxable_and_tax(
+                ci.unit_price, ci.quantity, ci.discount_percent, tax_rate, ci.line_total,
+                is_inclusive, discount_factor,
+            );
 
             let (cgst_rate, cgst_amount, sgst_rate, sgst_amount, igst_rate, igst_amount) = if is_inter {
                 (0.0, 0.0, 0.0, 0.0, tax_rate, total_tax)
@@ -1756,28 +1743,25 @@ pub fn list_gst_invoices_internal(
     let mut query = "SELECT id FROM invoices WHERE 1=1".to_string();
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
-    if let Some(t) = invoice_type {
-        if !t.is_empty() && t != "ALL" {
+    if let Some(t) = invoice_type
+        && !t.is_empty() && t != "ALL" {
             query.push_str(" AND invoice_type = ?");
             params_vec.push(Box::new(t));
         }
-    }
 
-    if let Some(st) = status {
-        if !st.is_empty() && st != "ALL" {
+    if let Some(st) = status
+        && !st.is_empty() && st != "ALL" {
             query.push_str(" AND status = ?");
             params_vec.push(Box::new(st));
         }
-    }
 
-    if let Some(s) = search {
-        if !s.trim().is_empty() {
+    if let Some(s) = search
+        && !s.trim().is_empty() {
             query.push_str(" AND (invoice_number LIKE ? OR party_name LIKE ?)");
             let pattern = format!("%{}%", s.trim());
             params_vec.push(Box::new(pattern.clone()));
             params_vec.push(Box::new(pattern));
         }
-    }
 
     query.push_str(" ORDER BY invoice_date DESC, created_at DESC LIMIT 10000");
 
@@ -2475,7 +2459,8 @@ pub fn get_gstr1_report_internal(
 
     let mut b2b = Vec::new();
     let mut b2cl = Vec::new();
-    let mut b2cs_map: std::collections::HashMap<(String, i64), (f64, f64, f64, f64, f64)> =
+    type B2csAmounts = (f64, f64, f64, f64, f64);
+    let mut b2cs_map: std::collections::HashMap<(String, i64), B2csAmounts> =
         std::collections::HashMap::new();
 
     let mut total_turnover = 0.0;
@@ -2994,7 +2979,8 @@ pub fn get_gstr3b_report_internal(
                             COALESCE(NULLIF(TRIM(gp.state_code), ''), ''),
                             pri.unit_price * pri.quantity,
                             pri.line_total,
-                            COALESCE(it.tax_rate, 0.0)
+                            COALESCE(pri.tax_rate, it.tax_rate, 0.0),
+                            pri.tax_amount
                      FROM purchase_returns pr
                      JOIN purchase_return_items pri ON pri.return_id = pr.id
                      LEFT JOIN items it ON pri.item_id = it.id
@@ -3013,18 +2999,19 @@ pub fn get_gstr3b_report_internal(
                         r.get::<_, f64>(3)?,
                         r.get::<_, f64>(4)?,
                         r.get::<_, f64>(5)?,
+                        r.get::<_, Option<f64>>(6)?,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
 
             for r in dn_rows.filter_map(Result::ok) {
-                let (gstin, vendor_gst_type, vendor_state, base_amt, line_total, item_tax_rate) = r;
+                let (gstin, vendor_gst_type, vendor_state, base_amt, line_total, item_tax_rate, saved_tax) = r;
                 let valid_vendor = gstin.trim().len() == 15;
                 let is_comp_vendor = vendor_gst_type.eq_ignore_ascii_case("COMPOSITION");
                 if !valid_vendor || is_comp_vendor {
                     continue;
                 }
-                let tax_amt = if item_tax_rate > 0.0 {
+                let tax_amt = if let Some(tax) = saved_tax { tax } else if item_tax_rate > 0.0 {
                     (line_total - (line_total / (1.0 + item_tax_rate / 100.0))).max(0.0)
                 } else if line_total > base_amt + 0.01 && base_amt > 0.0 {
                     (line_total - base_amt).max(0.0)
@@ -3036,10 +3023,8 @@ pub fn get_gstr3b_report_internal(
                 }
                 let v_sc = if !vendor_state.is_empty() {
                     vendor_state
-                } else if gstin.trim().len() >= 2 {
-                    gstin.trim()[..2].to_string()
                 } else {
-                    my_state_code.clone()
+                    gstin_state_code(&gstin).unwrap_or(&my_state_code).to_string()
                 };
                 if v_sc != my_state_code {
                     elig_i = (elig_i - tax_amt).max(0.0);
@@ -3243,6 +3228,7 @@ pub fn get_gst_invoice(
 ) -> Result<CompleteGstInvoice, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    crate::commands::ensure_app_unlocked(&conn)?;
     get_gst_invoice_internal(&conn, &invoice_id)
 }
 

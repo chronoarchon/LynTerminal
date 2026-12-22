@@ -3,7 +3,6 @@ import {
   Plus,
   Search,
   CheckCircle2,
-  Printer,
   X,
   Wallet,
   Edit2,
@@ -21,11 +20,14 @@ import type {
   BankAccount,
 } from "../types";
 import { formatLocalDate } from "../utils/dateUtils";
-import { printSection } from "../utils/printSection";
 import { api } from "../services/api";
 import { AppleSelect } from "./common/AppleSelect";
 import { useAppleDialog } from "./common/AppleDialog";
 import { useCurrency } from "../context/CurrencyContext";
+import { DocumentPreview } from "./common/DocumentPreview";
+import { FeatureModal } from "./common/FeatureModal";
+import { monthlyBasePay, payrollSummary } from "../utils/payroll";
+import type { BusinessDocument } from "../utils/businessDocuments";
 
 interface StaffViewProps {
   settings: Settings | null;
@@ -88,6 +90,31 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
   });
 
   const [viewingVoucher, setViewingVoucher] = useState<SalaryPayment | null>(null);
+  const [payrollMonth, setPayrollMonth] = useState(() => formatLocalDate().slice(0, 7));
+  const payroll = useMemo(() => payrollSummary(employees, vouchers, payrollMonth), [employees, vouchers, payrollMonth]);
+  const draftNet = Math.round((payForm.amount + payForm.bonus - payForm.deductions) * 100) / 100;
+  const draftDocument: BusinessDocument = {
+    company: settings?.business_name || "LynTerminal",
+    title: "Salary Slip · Draft (not paid)",
+    rows: [
+      { label: "Employee", value: employees.find((employee) => employee.id === payForm.employee_id)?.name || "" },
+      { label: "Payroll Month", value: payForm.for_month }, { label: "Payment Date", value: payForm.payment_date },
+      { label: "Base Salary", value: formatCurrency(payForm.amount) }, { label: "Overtime / Bonus", value: formatCurrency(payForm.bonus) },
+      { label: "Advance / Deduction", value: formatCurrency(payForm.deductions) }, { label: "Net Payable", value: formatCurrency(draftNet) },
+      { label: "Payment Mode", value: payForm.payment_source },
+    ], footer: "Draft preview. Issue a voucher to record this salary payment.",
+  };
+  const voucherDocument: BusinessDocument | null = viewingVoucher ? {
+    company: settings?.business_name || "LynTerminal", title: "Salary Slip · Paid",
+    rows: [
+      { label: "Voucher #", value: viewingVoucher.voucher_number }, { label: "Employee", value: viewingVoucher.employee_name },
+      { label: "Payroll Month", value: viewingVoucher.for_month }, { label: "Payment Date", value: viewingVoucher.payment_date },
+      { label: "Base Salary", value: formatCurrency(viewingVoucher.amount - viewingVoucher.bonus + viewingVoucher.deductions) },
+      { label: "Overtime / Bonus", value: formatCurrency(viewingVoucher.bonus) }, { label: "Advance / Deduction", value: formatCurrency(viewingVoucher.deductions) },
+      { label: "Net Paid", value: formatCurrency(viewingVoucher.amount) }, { label: "Payment Mode", value: viewingVoucher.payment_source },
+      { label: "Days Present", value: String(viewingVoucher.days_present) }, { label: "Reference", value: viewingVoucher.reference || "—" },
+    ], footer: viewingVoucher.notes,
+  } : null;
 
   const loadData = useCallback(async () => {
     try {
@@ -259,10 +286,10 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
 
     const primaryBank = bankAccounts.find((b) => b.is_primary) || bankAccounts[0];
     const today = formatLocalDate();
-    const month = today.slice(0, 7);
+    const month = payrollMonth;
     setPayForm({
       employee_id: target.id,
-      amount: target.monthly_salary,
+      amount: monthlyBasePay(target),
       payment_source: "CASH",
       bank_account_id: primaryBank?.id || null,
       payment_date: today,
@@ -281,8 +308,12 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     if (paySubmitRef.current) return;
     if (!payForm.employee_id) return;
     const finalAmount = payForm.amount + (payForm.bonus || 0) - (payForm.deductions || 0);
-    if (finalAmount <= 0) {
+    if (![payForm.amount, payForm.bonus, payForm.deductions, finalAmount].every(Number.isFinite) || payForm.amount < 0 || payForm.bonus < 0 || payForm.deductions < 0 || finalAmount <= 0) {
       alert("Net payable salary must be greater than zero.");
+      return;
+    }
+    if (payForm.payment_source === "BANK" && !bankAccounts.some((bank) => bank.id === payForm.bank_account_id)) {
+      void appleAlert("Select a bank account before paying salary.");
       return;
     }
 
@@ -367,36 +398,19 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
         </div>
       </div>
 
-      {/* KPI Stats Banner */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="apple-card p-4 rounded-2xl">
-          <div className="text-[11px] font-medium text-[#86868B]">Active Staff</div>
-          <div className="text-xl font-bold font-mono text-[#1D1D1F] mt-0.5">
-            {stats?.total_active_employees ?? employees.filter((e) => e.status === "ACTIVE").length}
-          </div>
-        </div>
-
-        <div className="apple-card p-4 rounded-2xl">
-          <div className="text-[11px] font-medium text-[#86868B]">Present Today</div>
-          <div className="text-xl font-bold font-mono text-[#34C759] mt-0.5">
-            {stats?.present_today ?? attendanceList.filter((a) => a.status === "PRESENT").length}
-          </div>
-        </div>
-
-        <div className="apple-card p-4 rounded-2xl">
-          <div className="text-[11px] font-medium text-[#86868B]">Monthly Payroll</div>
-          <div className="text-xl font-bold font-mono text-[#1D1D1F] mt-0.5">
-            {formatCurrency(stats?.total_monthly_payroll_due ?? 0)}
-          </div>
-        </div>
-
-        <div className="apple-card p-4 rounded-2xl">
-          <div className="text-[11px] font-medium text-[#86868B]">Vouchers Issued</div>
-          <div className="text-xl font-bold font-mono text-[#1D1D1F] mt-0.5">
-            {vouchers.length}
-          </div>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Payroll Summary</h2>
+        <label className="text-xs text-neutral-500 flex items-center gap-2">Payroll Month<input aria-label="Payroll summary month" type="month" required value={payrollMonth} onChange={(event) => { if (event.target.value) setPayrollMonth(event.target.value); }} className="rounded-lg border border-black/10 bg-white px-3 py-1.5" /></label>
       </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {[
+          { label: "Active Staff", value: payroll.active },
+          { label: "Monthly Base Payroll", value: formatCurrency(payroll.base) },
+          { label: "Advances / Deductions", value: formatCurrency(payroll.deductions) },
+          { label: "Net Payable", value: formatCurrency(payroll.netPayable) },
+        ].map((kpi) => <div key={kpi.label} className="apple-card p-4 rounded-2xl"><div className="text-[11px] font-medium text-[#86868B]">{kpi.label}</div><div className="text-xl font-bold font-mono mt-1">{kpi.value}</div></div>)}
+      </div>
+      <p className="text-xs text-neutral-500">Active staff for {payrollMonth}: base + recorded overtime/bonus ({formatCurrency(payroll.bonus)}) minus recorded advances/deductions and paid salaries ({formatCurrency(payroll.paid)}). Present on {selectedDate}: {stats?.present_today ?? attendanceList.filter((entry) => entry.status === "PRESENT").length}.</p>
 
       {/* Segmented Switcher & Date Picker */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl apple-card shrink-0">
@@ -622,7 +636,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                         onClick={() => handleOpenPaySalary(emp)}
                         className="px-2.5 py-1 rounded-lg bg-[#0071E3] text-white hover:bg-[#0077ED] text-[11px] font-semibold transition apple-press"
                       >
-                        Disburse
+                        Salary Slip
                       </button>
                       <button
                         onClick={() => handleOpenEditEmployee(emp)}
@@ -787,7 +801,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                   </label>
                   <select
                     value={empForm.salary_type}
-                    onChange={(e) => setEmpForm({ ...empForm, salary_type: e.target.value as any })}
+                    onChange={(e) => setEmpForm({ ...empForm, salary_type: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
                   >
                     <option value="MONTHLY">Monthly</option>
@@ -802,7 +816,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                   </label>
                   <select
                     value={empForm.status}
-                    onChange={(e) => setEmpForm({ ...empForm, status: e.target.value as any })}
+                    onChange={(e) => setEmpForm({ ...empForm, status: e.target.value === "INACTIVE" ? "INACTIVE" : "ACTIVE" })}
                     className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
                   >
                     <option value="ACTIVE">Active</option>
@@ -860,24 +874,8 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
 
       {/* DISBURSE SALARY MODAL */}
       {isPayModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md border border-black/[0.08] overflow-visible animate-in fade-in zoom-in-95 duration-150 text-black">
-            <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB] rounded-t-3xl">
-              <div>
-                <h3 className="text-sm font-bold text-black tracking-tight">
-                  Disburse Salary
-                </h3>
-                <p className="text-[11px] text-neutral-400">Payroll settlement</p>
-              </div>
-              <button
-                onClick={() => setIsPayModalOpen(false)}
-                className="w-7 h-7 rounded-full text-neutral-400 hover:text-black hover:bg-black/5 flex items-center justify-center transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmPaySalary} className="p-5 space-y-3.5">
+        <FeatureModal title="Salary Slip & Payment" onClose={() => { if (!isSubmittingPay) setIsPayModalOpen(false); }}>
+            <form onSubmit={handleConfirmPaySalary} className="space-y-3.5">
               <div>
                 <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
                   Employee *
@@ -889,7 +887,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                     setPayForm({
                       ...payForm,
                       employee_id: val,
-                      amount: found ? found.monthly_salary : 0,
+                      amount: found ? monthlyBasePay(found) : 0,
                     });
                   }}
                   options={employees
@@ -921,6 +919,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                   <input
                     type="number"
                     step="0.01"
+                    min="0"
                     required
                     value={payForm.amount}
                     onChange={(e) => setPayForm({ ...payForm, amount: parseFloat(e.target.value) || 0 })}
@@ -946,7 +945,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 </div>
                 <div>
                   <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                    Bonus ({currencySymbol})
+                    Overtime / Bonus ({currencySymbol})
                   </label>
                   <input
                     type="number"
@@ -959,7 +958,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 </div>
                 <div>
                   <label className="text-[11px] font-semibold text-neutral-700 block mb-1">
-                    Deductions ({currencySymbol})
+                    Advance / Deduction ({currencySymbol})
                   </label>
                   <input
                     type="number"
@@ -1053,10 +1052,11 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 )}
               </div>
 
+              <DocumentPreview document={draftDocument} filename={`salary-slip-${payForm.employee_id}-${payForm.for_month}`} />
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsPayModalOpen(false)}
+                  onClick={() => { if (!isSubmittingPay) setIsPayModalOpen(false); }}
                   className="flex-1 py-2.5 rounded-full border border-black/[0.1] text-xs font-semibold text-black bg-white hover:bg-neutral-100 cursor-pointer shadow-xs"
                 >
                   Cancel
@@ -1070,79 +1070,13 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </FeatureModal>
       )}
 
-      {/* PRINTABLE SALARY SLIP MODAL */}
-      {viewingVoucher && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div data-printable="true" className="bg-white rounded-3xl shadow-2xl w-full max-w-sm border border-black/[0.08] overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-black">
-            <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB] no-print">
-              <div>
-                <h3 className="text-sm font-bold text-black tracking-tight">
-                  Salary Voucher
-                </h3>
-                <p className="text-[11px] text-neutral-400 font-mono">{viewingVoucher.voucher_number}</p>
-              </div>
-              <button
-                onClick={() => setViewingVoucher(null)}
-                className="w-7 h-7 rounded-full text-neutral-400 hover:text-black hover:bg-black/5 flex items-center justify-center transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-3 select-text font-mono text-xs">
-              <div className="text-center pb-2 border-b border-black/[0.08]">
-                <div className="font-bold text-sm font-sans text-black">{settings?.business_name || "LynTerminal"}</div>
-                <div className="text-[10px] text-neutral-400">Salary Payment Voucher</div>
-              </div>
-
-              <div className="space-y-1 text-[11px] text-neutral-600">
-                <div className="flex justify-between">
-                  <span>VOUCHER:</span>
-                  <span className="font-bold text-black">{viewingVoucher.voucher_number}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>EMPLOYEE:</span>
-                  <span className="font-semibold text-black">{viewingVoucher.employee_name}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>MONTH:</span>
-                  <span>{viewingVoucher.for_month}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>SOURCE:</span>
-                  <span>{viewingVoucher.payment_source}</span>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-black/[0.08] flex justify-between items-baseline font-bold text-sm">
-                <span>NET PAID:</span>
-                <span className="text-base text-emerald-600 font-mono">
-                  {formatCurrency(viewingVoucher.amount)}
-                </span>
-              </div>
-
-              <div className="pt-4 flex gap-2 no-print">
-                <button
-                  onClick={() => printSection()}
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Print Slip</span>
-                </button>
-                <button
-                  onClick={() => setViewingVoucher(null)}
-                  className="flex-1 py-2.5 rounded-full border border-black/[0.1] text-xs font-semibold text-black bg-white hover:bg-neutral-100 cursor-pointer shadow-xs"
-                >
-                  Done
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {viewingVoucher && voucherDocument && (
+        <FeatureModal title="Salary Slip" onClose={() => setViewingVoucher(null)}>
+          <DocumentPreview document={voucherDocument} filename={viewingVoucher.voucher_number} />
+        </FeatureModal>
       )}
     </div>
   );

@@ -93,7 +93,7 @@ fn configure_windows_webview2_fallback() {
             if rc != 0 || ty != RRF_RT_REG_SZ || size < 2 {
                 return None;
             }
-            let mut buf = vec![0u16; (size as usize + 1) / 2];
+            let mut buf = vec![0u16; (size as usize).div_ceil(2)];
             let mut actual = (buf.len() * 2) as u32;
             let rc2 = unsafe {
                 RegQueryValueExW(

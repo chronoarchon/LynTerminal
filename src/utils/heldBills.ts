@@ -58,12 +58,15 @@ export function saveHeldBill(
   draft: Omit<HeldBillDraft, "id" | "createdAt">
 ): { ok: boolean; bills: HeldBillDraft[]; error?: string } {
   const existing = loadHeldBills(scope);
+  if (existing.length >= MAX_HELD_BILLS) {
+    return { ok: false, bills: existing, error: "You already have 20 held bills. Recall or remove a held bill before parking another." };
+  }
   const nextItem: HeldBillDraft = {
     ...draft,
     id: `HOLD-${Date.now().toString(36).toUpperCase()}`,
     createdAt: new Date().toISOString(),
   };
-  const updated = [nextItem, ...existing].slice(0, MAX_HELD_BILLS);
+  const updated = [nextItem, ...existing];
   try {
     if (typeof window === "undefined") throw new Error("Local storage is unavailable");
     window.localStorage.setItem(getHeldBillsStorageKey(scope), JSON.stringify(updated));

@@ -668,7 +668,7 @@ fn test_sync_local_bills_as_real_pdf() {
     // Delete stale .html files in bills directory
     if let Ok(entries) = std::fs::read_dir(&bills_dir) {
         for entry in entries.flatten() {
-            if entry.path().extension().map_or(false, |ext| ext == "html") {
+            if entry.path().extension().is_some_and(|ext| ext == "html") {
                 let _ = std::fs::remove_file(entry.path());
             }
         }

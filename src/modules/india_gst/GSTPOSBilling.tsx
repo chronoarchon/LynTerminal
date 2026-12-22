@@ -25,6 +25,7 @@ import type {
 } from "./gstTypes";
 import { gstApi } from "./gstApi";
 import { api } from "../../services/api";
+import { invoiceReceiptPayload } from "../../utils/escpos";
 import {
   useBarcodeScanner,
   findItemByBarcodeOrSku,
@@ -640,32 +641,18 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
       if (settings.auto_print) {
         if (settings.printer_type && settings.printer_type !== "BROWSER_DIALOG") {
+          const receipt = invoiceReceiptPayload(result);
           api.printRawEscpos({
-            invoice_number: result.invoice.invoice_number,
-            invoice_date: result.invoice.invoice_date,
-            invoice_type: result.invoice.invoice_type,
-            party_name: result.invoice.party_name,
-            payment_method: result.invoice.payment_method,
-            subtotal: result.invoice.subtotal,
-            discount_amount: result.invoice.discount_amount,
-            tax_amount: result.invoice.tax_amount,
+            ...receipt,
             round_off: result.gst_info.round_off || 0,
-            total_amount: result.invoice.total_amount,
-            paid_amount: result.invoice.paid_amount,
-            items: result.items.map((it, idx) => ({
-              name: it.item_name,
-              quantity: it.quantity,
-              unit_price: it.unit_price,
+            items: receipt.items.map((it, idx) => ({
+              ...it,
               line_total: result.gst_items[idx]?.line_total ?? it.line_total,
-              tax_rate: it.tax_rate,
             })),
             gstin: result.gst_info.supplier_gstin || gstSettings.gstin,
             force_show_tax: true,
-            notes: result.invoice.notes,
             paper_width: settings.paper_width || "80mm",
             open_drawer: settings.open_cash_drawer ?? false,
-            tax_mode: result.invoice.tax_mode,
-            tax_preset: result.invoice.tax_preset,
           }).catch((e) => alert({ title: "Auto-print Failed", message: `${String(e)}. Open the completed invoice and retry printing.`, type: "error" }));
         } else {
           setCompletedInvoice(result);

@@ -126,8 +126,7 @@
   }
 
   .settings-scroll-card {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 340px;
+    contain: layout style;
   }
 
   /* Nested scrollable panels must chain wheel events to parent when reaching bounds */
@@ -321,7 +320,7 @@
    ============================================================================ */
 
 .lux-modal-backdrop {
-  background-color: rgba(0, 0, 0, 0.5) !important;
+  background-color: rgba(0, 0, 0, 0.22) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }

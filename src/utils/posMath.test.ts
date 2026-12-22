@@ -2,6 +2,18 @@ import { describe, expect, test } from "bun:test";
 import { calculateInclusivePosSummary, effectivePosTaxRate } from "./posMath";
 
 describe("inclusive POS bill rounding", () => {
+  test("JPY 118 inclusive at 10% reconciles in whole yen", () => {
+    expect(calculateInclusivePosSummary([
+      { unit_price: 118, quantity: 1, discount_percent: 0, tax_rate: 10 },
+    ], 0, 10, 0)).toEqual({ subtotal: 107, discount: 0, tax: 11, total: 118 });
+  });
+  test("JPY discounted fractional lines round exactly as the submitted lines", () => {
+    const result = calculateInclusivePosSummary([
+      { unit_price: 118, quantity: 1, discount_percent: 5, tax_rate: 10 },
+      { unit_price: 118, quantity: 1, discount_percent: 5, tax_rate: 10 },
+    ], 1, 10, 0);
+    expect(result).toEqual({ subtotal: 204, discount: 1, tax: 20, total: 223 });
+  });
   test("NO_TAX setup ignores saved item and default tax rates", () => {
     expect(effectivePosTaxRate("NO_TAX", 18, 18)).toBe(0);
     const result = calculateInclusivePosSummary([

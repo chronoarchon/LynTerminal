@@ -31,7 +31,7 @@ fn test_gst_settings_defaults_and_update() {
 
     // 1. Check clean default settings (disabled and no sample GSTIN/bank leaked)
     let settings = get_gst_settings_internal(&conn).expect("get_gst_settings failed");
-    assert_eq!(settings.is_enabled, false);
+    assert!(!settings.is_enabled);
     assert_eq!(settings.state_code, "");
     assert_eq!(settings.state_name, "");
     assert_eq!(settings.gstin, "");
@@ -182,7 +182,7 @@ fn test_gst_invoice_creation_intra_and_inter_state_split() {
     let created = create_gst_invoice_internal(&mut conn, intra_payload).expect("create_gst_invoice failed");
     assert_eq!(created.invoice.status, "UNPAID");
     assert_eq!(created.invoice.total_amount, 59000.0);
-    assert_eq!(created.gst_info.is_interstate, false);
+    assert!(!created.gst_info.is_interstate);
     assert_eq!(created.gst_info.cgst_amount, 4500.0);
     assert_eq!(created.gst_info.sgst_amount, 4500.0);
     assert_eq!(created.gst_info.igst_amount, 0.0);

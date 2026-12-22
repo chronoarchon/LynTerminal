@@ -95,6 +95,7 @@ export interface Item {
   sale_price: number;
   stock_quantity: number;
   min_stock_alert: number;
+  min_stock_level?: number;
   godown: string;
   created_at: string;
   size?: string | null;

@@ -59,9 +59,11 @@ fn charge_marker_is_saved_and_legacy_job_charge_is_migrated() {
 
 #[test]
 fn thermal_receipt_lists_charges_below_items_total() {
-    let mut settings = Settings::default();
-    settings.tax_mode = "INCLUSIVE".into();
-    settings.currency_code = "INR".into();
+    let settings = Settings {
+        tax_mode: "INCLUSIVE".into(),
+        currency_code: "INR".into(),
+        ..Settings::default()
+    };
     let payload = ReceiptPrintPayload {
         invoice_number: "INV-00016".into(), invoice_date: "2026-12-13".into(),
         invoice_type: "SALE".into(), party_name: "Walk-in".into(), payment_method: "Cash".into(),

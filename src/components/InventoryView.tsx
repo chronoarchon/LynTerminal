@@ -621,7 +621,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* CREATE / EDIT ITEM MODAL */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/20 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg border border-black/[0.08] overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB]">
               <div>
@@ -745,6 +745,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   <input
                     type="number"
                     value={formStock}
+                    disabled={Boolean(activeItem)}
+                    title={activeItem ? "Use Adjust Stock to change the current quantity." : undefined}
                     onChange={(e) => setFormStock(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-mono font-medium text-black focus:outline-none focus:border-black placeholder:text-neutral-400"
                   />

@@ -19,6 +19,9 @@ import { PartiesView } from "./components/PartiesView";
 import { InvoicesView } from "./components/InvoicesView";
 import { ExpensesView } from "./components/ExpensesView";
 import { StaffView } from "./components/StaffView";
+import { CreditLedgerView } from "./components/CreditLedgerView";
+import { NotificationsCenter } from "./components/NotificationsCenter";
+import { useNotifications } from "./hooks/useNotifications";
 import { ReportsView } from "./components/ReportsView";
 import { AuditLogView } from "./components/AuditLogView";
 import { SettingsView } from "./components/SettingsView";
@@ -120,6 +123,8 @@ export function AppContent() {
     return false;
   });
   const [initialLoading, setInitialLoading] = useState(true);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notifications = useNotifications(items, parties, !initialLoading && !isLocked && !isSetupOpen);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set([activeTab]));
@@ -508,6 +513,10 @@ export function AppContent() {
         ),
       },
       {
+        id: "credit_ledger",
+        node: <CreditLedgerView parties={parties} settings={settings} onDataRefresh={refreshOperationalData} isActive={activeTab === "credit_ledger"} />,
+      },
+      {
         id: "reports",
         node: (
           <ReportsView
@@ -622,6 +631,8 @@ export function AppContent() {
         <div className="flex flex-col flex-1 min-w-0 h-full overflow-hidden bg-[#F5F5F7] relative">
           <Header
             settings={settings}
+            onOpenNotifications={() => { setNotificationsOpen(true); void notifications.resumeChime(); }}
+            unreadNotifications={notifications.unreadCount}
             licenseStatus={licenseStatus}
             onOpenQuickSale={() => {
               if (licenseStatus?.is_expired && !licenseStatus?.is_licensed && licenseStatus?.platform !== "linux") {
@@ -633,6 +644,8 @@ export function AppContent() {
             onLockApp={handleLockApp}
             onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
           />
+
+          {notificationsOpen && !isLocked && !isSetupOpen && <NotificationsCenter state={notifications} onClose={() => setNotificationsOpen(false)} onNavigate={setActiveTab} />}
 
           <main
             className={`flex-1 min-w-0 ${

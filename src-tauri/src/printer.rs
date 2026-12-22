@@ -61,7 +61,7 @@ pub fn escpos_currency_label(symbol: &str, code: &str) -> String {
 fn pad_two_col(left: &str, right: &str, width: usize) -> String {
     let l = sanitize_escpos_text(left);
     let r = sanitize_escpos_text(right);
-    if l.len() + r.len() + 1 <= width {
+    if l.len() + r.len() < width {
         let spaces = width - l.len() - r.len();
         format!("{}{}{}", l, " ".repeat(spaces), r)
     } else {
@@ -193,8 +193,6 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
 
     let doc_label = if payload.invoice_type.eq_ignore_ascii_case("PURCHASE") {
         "PURCHASE BILL"
-    } else if payload.tax_amount <= 0.001 && eff_preset == "NO_TAX" {
-        "BILL OF SUPPLY / POS RECEIPT"
     } else if payload.tax_amount <= 0.001 {
         "BILL OF SUPPLY / POS RECEIPT"
     } else {
@@ -323,14 +321,13 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
 
     // Footer
     buf.extend_from_slice(&ESC_ALIGN_CENTER);
-    if let Some(ref notes) = payload.notes {
-        if !notes.trim().is_empty() {
+    if let Some(ref notes) = payload.notes
+        && !notes.trim().is_empty() {
             for line in wrap_text(notes, cols) {
                 buf.extend_from_slice(line.as_bytes());
                 buf.push(b'\n');
             }
         }
-    }
     if !settings.terms_and_conditions.trim().is_empty() {
         for line in wrap_text(&settings.terms_and_conditions, cols) {
             buf.extend_from_slice(line.as_bytes());
@@ -443,7 +440,7 @@ pub fn validate_serial_or_usb_target(target: &str) -> Result<String, String> {
 
     #[cfg(target_os = "windows")]
     {
-        return validate_windows_device_target(trimmed);
+        validate_windows_device_target(trimmed)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -695,11 +692,10 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
                 "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Printer | Select-Object Name, Default | ConvertTo-Json -Compress",
             ])
             .output()
-        {
-            if output.status.success() {
+            && output.status.success() {
                 let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !raw.is_empty() {
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if !raw.is_empty()
+                    && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
                         let items = match val {
                             serde_json::Value::Array(arr) => arr,
                             obj @ serde_json::Value::Object(_) => vec![obj],
@@ -718,9 +714,7 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
                             }
                         }
                     }
-                }
             }
-        }
 
         if let Ok(output) = Command::new("powershell")
             .creation_flags(CREATE_NO_WINDOW)
@@ -731,8 +725,7 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
                 "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ports = @(); try { $ports += [System.IO.Ports.SerialPort]::GetPortNames() } catch {}; try { $reg = Get-ItemProperty 'HKLM:\\HARDWARE\\DEVICEMAP\\SERIALCOMM' -ErrorAction SilentlyContinue; if ($reg) { $ports += ($reg.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { [string]$_.Value }) } } catch {}; $ports | Where-Object { $_ } | Sort-Object -Unique",
             ])
             .output()
-        {
-            if output.status.success() {
+            && output.status.success() {
                 let text = String::from_utf8_lossy(&output.stdout);
                 for line in text.lines() {
                     let port = line.trim();
@@ -747,7 +740,6 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
                     }
                 }
             }
-        }
     }
 
     #[cfg(not(target_os = "windows"))]

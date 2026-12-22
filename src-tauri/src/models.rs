@@ -95,7 +95,7 @@ impl Default for Settings {
     fn default() -> Self {
         #[cfg(target_os = "windows")]
         {
-            return Self {
+            Self {
                 id: 1,
                 business_name: "LynTerminal Store".into(),
                 tagline: "Retail, Wholesale & GST Billing".into(),
@@ -138,7 +138,7 @@ impl Default for Settings {
                 paper_width: "80mm".into(),
                 auto_cut: true,
                 open_cash_drawer: false,
-            };
+            }
         }
 
         #[cfg(not(target_os = "windows"))]

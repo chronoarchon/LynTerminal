@@ -17,9 +17,9 @@ fn test_custom_payment_methods_schema_and_defaults() {
     // 1. Verify default values from get_settings_internal
     let settings = get_settings_internal(&conn).expect("get_settings_internal must succeed");
     assert_eq!(settings.custom_payment_1_name, "UPI");
-    assert_eq!(settings.custom_payment_1_enabled, false);
+    assert!(!settings.custom_payment_1_enabled);
     assert_eq!(settings.custom_payment_2_name, "Bank Transfer");
-    assert_eq!(settings.custom_payment_2_enabled, false);
+    assert!(!settings.custom_payment_2_enabled);
 
     // 2. Update custom payment methods to custom user values (e.g. Google Pay and AliPay)
     conn.execute(
@@ -36,9 +36,9 @@ fn test_custom_payment_methods_schema_and_defaults() {
     // 3. Verify get_settings_internal reflects new values
     let updated = get_settings_internal(&conn).expect("Query updated settings");
     assert_eq!(updated.custom_payment_1_name, "Google Pay");
-    assert_eq!(updated.custom_payment_1_enabled, true);
+    assert!(updated.custom_payment_1_enabled);
     assert_eq!(updated.custom_payment_2_name, "AliPay");
-    assert_eq!(updated.custom_payment_2_enabled, true);
+    assert!(updated.custom_payment_2_enabled);
 }
 
 #[test]
@@ -232,11 +232,10 @@ fn test_pre_update_backup_safe_vacuum_repeated_calls() {
     // Clean up temporary backup & vault files
     for b in [&backup1, &backup2] {
         let p = std::path::Path::new(b);
-        if let Some(fname) = p.file_name() {
-            if let Some(parent) = p.parent().and_then(|pp| pp.parent()) {
+        if let Some(fname) = p.file_name()
+            && let Some(parent) = p.parent().and_then(|pp| pp.parent()) {
                 let _ = std::fs::remove_file(parent.join("vault").join(fname));
             }
-        }
         let _ = std::fs::remove_file(p);
     }
 }

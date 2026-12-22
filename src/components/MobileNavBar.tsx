@@ -46,6 +46,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
   ];
 
   const secondaryModules = [
+    { id: "credit_ledger", label: "Creditors & Receipts", description: "Buyer credit ledger, collections & receipts", icon: Receipt },
     {
       id: "dashboard",
       label: "Dashboard",
@@ -125,6 +126,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
   ];
 
   const isMoreActive = [
+    "credit_ledger",
     "dashboard",
     "expenses",
     "loans",

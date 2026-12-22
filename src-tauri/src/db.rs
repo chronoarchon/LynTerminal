@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 182;
+pub const CURRENT_SCHEMA_VERSION: i32 = 183;
 
 fn move_missing_data(source: &Path, destination: &Path) -> std::io::Result<()> {
     if !source.exists() {
@@ -160,7 +160,7 @@ fn read_windows_machine_guid() -> Option<String> {
         return None;
     }
 
-    let mut buf = vec![0u16; (size as usize + 1) / 2];
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
     let mut actual = (buf.len() * 2) as u32;
     let rc2 = unsafe {
         RegQueryValueExW(
@@ -647,26 +647,54 @@ impl DatabaseManager {
 
     fn is_recoverable_corruption_error(err: &rusqlite::Error) -> bool {
         match err {
-            rusqlite::Error::SqliteFailure(ffi_err, msg) => {
+            rusqlite::Error::SqliteFailure(ffi_err, _) => {
                 matches!(
                     ffi_err.code,
                     rusqlite::ErrorCode::DatabaseCorrupt
                         | rusqlite::ErrorCode::NotADatabase
-                        | rusqlite::ErrorCode::CannotOpen
-                        | rusqlite::ErrorCode::DiskFull
-                ) || msg
-                    .as_deref()
-                    .map(|m| {
-                        let lower = m.to_lowercase();
-                        lower.contains("quick_check")
-                            || lower.contains("malformed")
-                            || lower.contains("not a database")
-                            || lower.contains("corrupt")
-                    })
-                    .unwrap_or(false)
+                )
             }
             _ => false,
         }
+    }
+
+    fn quarantine_database(db_path: &Path, quarantine_dir: &Path) -> std::io::Result<()> {
+        Self::quarantine_database_with(db_path, quarantine_dir, |src, dst| {
+            let copied = fs::copy(src, dst)?;
+            let file = fs::OpenOptions::new().write(true).open(dst)?;
+            file.sync_all()?;
+            if copied != fs::metadata(src)?.len() || copied != file.metadata()?.len() {
+                return Err(std::io::Error::other("Incomplete quarantine copy"));
+            }
+            Ok(())
+        })
+    }
+
+    fn quarantine_database_with(
+        db_path: &Path,
+        quarantine_dir: &Path,
+        mut copy: impl FnMut(&Path, &Path) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        fs::create_dir_all(quarantine_dir)?;
+        let mut sources = Vec::new();
+        // Copy every existing component before deleting any of them. A WAL copy
+        // failure must leave the original database and its committed writes intact.
+        for suffix in ["", "-wal", "-shm"] {
+            let src = PathBuf::from(format!("{}{}", db_path.to_string_lossy(), suffix));
+            match fs::metadata(&src) {
+                Ok(_) => {
+                    let dst = quarantine_dir.join(src.file_name().ok_or_else(|| std::io::Error::other("Invalid database path"))?);
+                    copy(&src, &dst)?;
+                    sources.push(src);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        for src in sources {
+            fs::remove_file(src)?;
+        }
+        Ok(())
     }
 
     fn try_recover_corrupt_db(db_path: &Path) -> Option<PathBuf> {
@@ -676,18 +704,16 @@ impl DatabaseManager {
             if let Ok(entries) = fs::read_dir(dir) {
                 for entry in entries.filter_map(Result::ok) {
                     let path = entry.path();
-                    if path.extension().and_then(|s| s.to_str()) == Some("db") {
-                        if let Ok(meta) = path.metadata() {
-                            if meta.len() > 0 {
+                    if path.extension().and_then(|s| s.to_str()) == Some("db")
+                        && let Ok(meta) = path.metadata()
+                            && meta.len() > 0 {
                                 let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
                                 candidates.push((path, modified));
                             }
-                        }
-                    }
                 }
             }
         }
-        candidates.sort_by(|a, b| b.1.cmp(&a.1));
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
 
         for (candidate, _) in candidates {
             let Ok(check_conn) = Connection::open_with_flags(&candidate, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
@@ -712,29 +738,25 @@ impl DatabaseManager {
             let quarantine_dir = db_path
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
-                .join(format!("corrupt_quarantine_{}", ts));
-            if fs::create_dir_all(&quarantine_dir).is_ok() {
-                for suffix in ["", "-wal", "-shm"] {
-                    let src = PathBuf::from(format!("{}{}", db_path.to_string_lossy(), suffix));
-                    if src.exists() {
-                        if let Some(fname) = src.file_name() {
-                            let dst = quarantine_dir.join(fname);
-                            if fs::rename(&src, &dst).is_err() {
-                                let _ = fs::copy(&src, &dst);
-                                let _ = fs::remove_file(&src);
-                            }
-                        }
-                    }
-                }
+                .join(format!("corrupt_quarantine_{}_{}", ts, uuid::Uuid::new_v4()));
+            let staged = db_path.with_extension(format!("recovery.{}", uuid::Uuid::new_v4()));
+            if Self::copy_file_verified(&candidate, &staged).is_err() {
+                continue;
+            }
+            if let Err(e) = Self::quarantine_database(db_path, &quarantine_dir) {
+                let _ = fs::remove_file(&staged);
+                eprintln!("[LynTerminal Recovery] Quarantine failed; recovery stopped: {}", e);
+                return None;
             }
 
-            if Self::copy_file_verified(&candidate, db_path).is_ok() {
+            if fs::rename(&staged, db_path).is_ok() {
                 eprintln!(
                     "[LynTerminal Recovery] Recovered database from verified snapshot {:?}",
                     candidate
                 );
                 return Some(candidate);
             }
+            return None;
         }
         None
     }
@@ -763,8 +785,8 @@ impl DatabaseManager {
     }
 
     pub fn open_path(db_path: PathBuf) -> Result<Self> {
-        if let Some(parent) = db_path.parent() {
-            if !parent.as_os_str().is_empty() {
+        if let Some(parent) = db_path.parent()
+            && !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent).map_err(|e| {
                     rusqlite::Error::SqliteFailure(
                         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
@@ -772,7 +794,6 @@ impl DatabaseManager {
                     )
                 })?;
             }
-        }
 
         let is_zero_byte_existing = db_path.exists()
             && fs::metadata(&db_path).map(|m| m.len() == 0).unwrap_or(false);
@@ -1024,11 +1045,10 @@ impl DatabaseManager {
         )?;
         let old_user_version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
 
-        if settings_existed_before && old_user_version < CURRENT_SCHEMA_VERSION {
-            if let Some(db_path) = backup_db_path {
+        if settings_existed_before && old_user_version < CURRENT_SCHEMA_VERSION
+            && let Some(db_path) = backup_db_path {
                 Self::create_pre_upgrade_snapshot(conn, db_path, old_user_version)?;
             }
-        }
 
         // If upgrading a legacy pre-barcode items table, ensure barcode exists before idx_items_barcode creation
         let items_existed: bool = conn.query_row(
@@ -1551,6 +1571,19 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "invoice_items", "is_additional_charge", "INTEGER NOT NULL DEFAULT 0")?;
         Self::add_column_if_missing(conn, "invoice_items", "cost_price", "REAL NOT NULL DEFAULT 0.0")?;
         Self::add_column_if_missing(conn, "gst_invoice_items", "cost_price", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "invoice_items", "cost_price_known", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "expenses", "bank_id", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "purchase_return_items", "tax_rate", "REAL")?;
+        Self::add_column_if_missing(conn, "purchase_return_items", "tax_amount", "REAL")?;
+        Self::add_column_if_missing(conn, "purchase_return_items", "discount_percent", "REAL")?;
+        Self::add_column_if_missing(conn, "purchase_return_items", "tax_mode", "TEXT")?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS document_sequences (
+                table_name TEXT NOT NULL, column_name TEXT NOT NULL, prefix TEXT NOT NULL,
+                last_number INTEGER NOT NULL,
+                PRIMARY KEY (table_name, column_name, prefix)
+             );"
+        )?;
         conn.execute(
             "UPDATE invoices
              SET tax_mode = COALESCE(NULLIF(TRIM(tax_mode), ''), (SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1)),
@@ -2355,6 +2388,38 @@ pub fn handle_fatal_startup_db_error(err: &rusqlite::Error) {
 #[cfg(test)]
 mod db_unit_tests {
     use super::*;
+
+    #[test]
+    fn recovery_requires_a_sqlite_corruption_code() {
+        for code in [rusqlite::ffi::SQLITE_CANTOPEN, rusqlite::ffi::SQLITE_FULL,
+                     rusqlite::ffi::SQLITE_IOERR, rusqlite::ffi::SQLITE_BUSY] {
+            let error = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some("quick_check: malformed or corrupt".into()));
+            assert!(!DatabaseManager::is_recoverable_corruption_error(&error));
+        }
+        for code in [rusqlite::ffi::SQLITE_CORRUPT, rusqlite::ffi::SQLITE_NOTADB] {
+            let error = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+            assert!(DatabaseManager::is_recoverable_corruption_error(&error));
+        }
+    }
+
+    #[test]
+    fn quarantine_wal_copy_failure_preserves_all_sources() {
+        let base = std::env::temp_dir().join(format!("lyn_quarantine_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&base).unwrap();
+        let db = base.join("test.db");
+        let wal = base.join("test.db-wal");
+        fs::write(&db, b"original database").unwrap();
+        fs::write(&wal, b"committed writes").unwrap();
+        let result = DatabaseManager::quarantine_database_with(&db, &base.join("quarantine"), |src, dst| {
+            if src == wal { return Err(std::io::Error::other("disk full")); }
+            fs::copy(src, dst)?;
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&db).unwrap(), b"original database");
+        assert_eq!(fs::read(&wal).unwrap(), b"committed writes");
+        let _ = fs::remove_dir_all(base);
+    }
 
     #[test]
     fn windows_data_migration_preserves_database_sidecars_backups_and_vault() {

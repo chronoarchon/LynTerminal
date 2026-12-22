@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { Item, Party, Settings, InvoicePayload, InvoiceDetail, LicenseStatus, BankAccount } from "../types";
 import { api } from "../services/api";
+import { invoiceReceiptPayload } from "../utils/escpos";
 import { getLocalDateString, getLocalDateOffset } from "../utils/date";
 import { InvoiceDocModal } from "./InvoiceDocModal";
 import { useAppleDialog } from "./common/AppleDialog";
@@ -348,7 +349,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   const serviceTaxRate = noTaxMode ? 0 : (settings.custom_charge_tax_rate ?? 0);
   const isInclusiveSale = isTaxInclusive && billMode !== "PURCHASE";
   const itemRawSubtotal = cart.reduce((sum, item) => {
-    return sum + item.unit_price * item.quantity * (1 - item.discount_percent / 100);
+    return sum + roundCurrency(item.unit_price * item.quantity * (1 - item.discount_percent / 100), decimals);
   }, 0);
 
   const deliveryCharge = billMode === "SALE" && settings.enable_delivery_charge
@@ -359,11 +360,12 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     : { base: 0, tax: 0, gross: 0 };
   const chargeGross = deliveryCharge.gross + customCharge.gross;
   const chargeBase = deliveryCharge.base + customCharge.base;
-  const chargeTax = deliveryCharge.tax + customCharge.tax;
+  const chargeTax = isInclusiveSale ? deliveryCharge.tax + customCharge.tax
+    : deliveryCharge.base * deliveryTaxRate / 100 + customCharge.base * serviceTaxRate / 100;
   const itemTaxBeforeDiscount = billMode === "PURCHASE" || isInclusiveSale
     ? 0
     : cart.reduce((sum, item) => {
-        const line = item.unit_price * item.quantity * (1 - item.discount_percent / 100);
+        const line = roundCurrency(item.unit_price * item.quantity * (1 - item.discount_percent / 100), decimals);
         const rate = effectiveItemTaxRate(item.tax_rate);
         return sum + (line * rate) / 100;
       }, 0);
@@ -412,14 +414,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     totalAmount = summary.total;
   } else {
     displaySubtotal = roundCurrency(rawSubtotal, decimals);
-    const calculatedTax = cart.reduce((sum, item) => {
-      const lineNet = item.unit_price * item.quantity * (1 - item.discount_percent / 100) * discountFactor;
-      const rate = effectiveItemTaxRate(item.tax_rate);
-      return sum + (lineNet * rate) / 100;
-    }, 0) + chargeTax * discountFactor;
     effectiveDiscount = roundCurrency(rawSubtotal * (1 - discountFactor), decimals);
     totalAmount = roundCurrency(Math.max(0, (rawSubtotal + itemTaxBeforeDiscount + chargeTax) * discountFactor), decimals);
-    taxAmount = roundCurrency(calculatedTax, decimals);
+    taxAmount = roundCurrency(totalAmount - (displaySubtotal - effectiveDiscount), decimals);
   }
 
   const tenderedNum = tenderedAmount.trim() === "" ? totalAmount : Number(tenderedAmount);
@@ -761,29 +758,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       if (settings.auto_print) {
         if (settings.printer_type && settings.printer_type !== "BROWSER_DIALOG") {
           api.printRawEscpos({
-            invoice_number: invoiceDetail.invoice.invoice_number,
-            invoice_date: invoiceDetail.invoice.invoice_date,
-            invoice_type: invoiceDetail.invoice.invoice_type,
-            party_name: invoiceDetail.invoice.party_name,
-            payment_method: invoiceDetail.invoice.payment_method,
-            subtotal: invoiceDetail.invoice.subtotal,
-            discount_amount: invoiceDetail.invoice.discount_amount,
-            tax_amount: invoiceDetail.invoice.tax_amount,
-            round_off: 0,
-            total_amount: invoiceDetail.invoice.total_amount,
-            paid_amount: invoiceDetail.invoice.paid_amount,
-            items: invoiceDetail.items.map((it) => ({
-              name: it.item_name,
-              quantity: it.quantity,
-              unit_price: it.unit_price,
-              line_total: it.line_total,
-              tax_rate: it.tax_rate,
-            })),
-            notes: invoiceDetail.invoice.notes,
+            ...invoiceReceiptPayload(invoiceDetail),
             paper_width: settings.paper_width || "80mm",
             open_drawer: settings.open_cash_drawer ?? false,
-            tax_mode: invoiceDetail.invoice.tax_mode,
-            tax_preset: invoiceDetail.invoice.tax_preset,
           }).catch((e) => appleAlert({ title: "Auto-print Failed", message: `${String(e)}. Open the completed invoice and retry printing.`, type: "error" }));
         } else if (!previewAfterSale) {
           setCompletedInvoice(invoiceDetail);
@@ -2076,7 +2053,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
       {/* QUICK ADD PRODUCT MODAL */}
       {showQuickAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/20 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md border border-black/[0.08] overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-black lux-modal-card">
             <div className="px-5 py-4 border-b border-black/[0.06] flex items-center justify-between bg-[#F9FAFB]">
               <div className="flex items-center gap-2.5">
