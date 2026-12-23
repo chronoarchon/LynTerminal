@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from "react";
-import { Check, Trash2, Bell } from "lucide-react";
+import { Check, Trash2, Bell, ArrowUpCircle } from "lucide-react";
 import type { NotificationsState } from "../hooks/useNotifications";
 import { FeatureModal } from "./common/FeatureModal";
 import { formatLocalDate } from "../utils/dateUtils";
 import { useCurrency } from "../context/CurrencyContext";
+import { useAppUpdater } from "../hooks/useAppUpdater";
 
 export function NotificationsCenter({ state, onClose, onNavigate }: { state: NotificationsState; onClose: () => void; onNavigate: (tab: string) => void }) {
   const { formatCurrency } = useCurrency();
+  const update = useAppUpdater();
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(formatLocalDate);
   const [time, setTime] = useState("09:00");
@@ -19,6 +21,13 @@ export function NotificationsCenter({ state, onClose, onNavigate }: { state: Not
     }
   };
   return <FeatureModal title="Notifications & Reminders" onClose={onClose}>
+    {update.available && <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-100 bg-blue-50/60 p-4">
+      <div className="flex items-center gap-3"><ArrowUpCircle className="h-5 w-5 text-[#0071E3] shrink-0" /><div>
+        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#0071E3]">Update Available</span>
+        <p className="mt-1 text-xs text-neutral-600">LynTerminal {update.version} is ready. Back up and update when it suits you.</p>
+      </div></div>
+      <button type="button" onClick={() => { onNavigate("settings"); onClose(); window.dispatchEvent(new Event("lynterminal_open_software_update")); }} className="text-xs font-semibold text-[#0071E3]">Review Update</button>
+    </div>}
     <div className="flex flex-wrap gap-3 items-center justify-between text-xs">
       <button type="button" onClick={state.markAllRead} className="text-[#0071E3] font-semibold">Mark all as read</button>
       <label className="flex items-center gap-2"><input type="checkbox" checked={state.chimeEnabled} onChange={() => { void state.toggleChime(); }} />Chime when due</label>

@@ -1,0 +1,2 @@
+c9a4c7b4c7f7105ce243b78e629516fc3b31d9b8d77099039ff94da4ef4fef2a  lynterminal_1.7.13_x64_en-US.msi
+b20bbc66528dc4268bd4c3736494a75f8db7fc84f7ff3e2d17fa4478e2dc6229  lynterminal_1.7.13_x64-setup.exe

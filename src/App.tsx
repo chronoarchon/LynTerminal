@@ -22,6 +22,7 @@ import { StaffView } from "./components/StaffView";
 import { CreditLedgerView } from "./components/CreditLedgerView";
 import { NotificationsCenter } from "./components/NotificationsCenter";
 import { useNotifications } from "./hooks/useNotifications";
+import { startAppUpdater } from "./hooks/useAppUpdater";
 import { ReportsView } from "./components/ReportsView";
 import { AuditLogView } from "./components/AuditLogView";
 import { SettingsView } from "./components/SettingsView";
@@ -125,6 +126,7 @@ export function AppContent() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notifications = useNotifications(items, parties, !initialLoading && !isLocked && !isSetupOpen);
+  useEffect(() => { startAppUpdater(); }, []);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
   const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set([activeTab]));

@@ -80,6 +80,13 @@ pub fn run() {
             Ok(())
         });
 
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_process::init());
+    }
+
     #[cfg(target_os = "macos")]
     {
         builder = builder.menu(build_macos_menu);

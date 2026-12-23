@@ -30,6 +30,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "msi", "deb", "rpm"],
     "licenseFile": "nsis/EULA.txt",
     "category": "Business",
@@ -62,8 +63,17 @@
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "nsis/sidebar.bmp",
+        "headerImage": "nsis/header.bmp",
         "installerHooks": "nsis/hooks.nsh"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdCM0QzODY2MDYwRUUyNjQKUldSazRnNEdaamc5ZTBrNVZIOWtsdXFKWUtwT0J1bEpJSDRsRkc2M1VQMlZpTTlKWTlXOWhBZW0K",
+      "endpoints": ["https://github.com/chronoarchon/LynTerminal/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
     }
   }
 }

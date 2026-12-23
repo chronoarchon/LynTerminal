@@ -20,6 +20,7 @@ import {
   Trash2,
   Printer,
   RefreshCw,
+  ArrowUpCircle,
 } from "lucide-react";
 import type { Settings, BackupInfo, AuthState, PrinterDeviceInfo } from "../types";
 import { api } from "../services/api";
@@ -37,6 +38,7 @@ import { printAlignmentTestSlip } from "../utils/printSection";
 import { formatShortcut, isWindowsEdition } from "../utils/platform";
 import { APP_VERSION_TAG } from "../version";
 import { clearAllHeldBills } from "../utils/heldBills";
+import { useAppUpdater, checkSoftwareUpdate, installSoftwareUpdate, setAutoCheck } from "../hooks/useAppUpdater";
 
 interface SettingsViewProps {
   settings: Settings | null;
@@ -126,6 +128,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenLicenseModal,
 }) => {
   const isWindows = isWindowsEdition(licenseStatus?.platform);
+  const softwareUpdate = useAppUpdater();
+  const updateBusy = softwareUpdate.phase !== "idle";
+  const updateInstalling = ["backing-up", "downloading", "installing"].includes(softwareUpdate.phase);
   const [formData, setFormData] = useState<Settings>({
     id: 1,
     business_name: "LynTerminal Store",
@@ -248,8 +253,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   // Category navigation & backup pagination (keeps Settings scroll lag-free)
   type SettingsCategory = "all" | "store" | "tax" | "checkout" | "capital" | "security";
-  const [activeCategory, setActiveCategory] = useState<SettingsCategory>("all");
+  const [activeCategory, setActiveCategory] = useState<SettingsCategory>(() => softwareUpdate.available ? "security" : "all");
   const [showAllBackups, setShowAllBackups] = useState(false);
+  useEffect(() => {
+    const openSoftwareUpdate = () => {
+      setActiveCategory("security");
+      requestAnimationFrame(() => document.getElementById("software-update")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    };
+    window.addEventListener("lynterminal_open_software_update", openSoftwareUpdate);
+    return () => window.removeEventListener("lynterminal_open_software_update", openSoftwareUpdate);
+  }, []);
   const showSection = (cat: Exclude<SettingsCategory, "all">) =>
     activeCategory === "all" || activeCategory === cat;
 
@@ -2073,6 +2086,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {showSection("security") && (
         <>
+      <section id="software-update" aria-labelledby="software-update-title" className="apple-card settings-scroll-card rounded-3xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-b from-neutral-100 to-neutral-200/70 border border-black/[0.04] shadow-2xs"><ArrowUpCircle className="h-7 w-7 text-[#6E6E73]" strokeWidth={1.5} /></div>
+            <div><h2 id="software-update-title" className="text-sm font-semibold text-[#1D1D1F]">Software Update</h2><p className="mt-1 text-xs text-[#6E6E73]">LynTerminal {softwareUpdate.currentVersion}</p></div>
+          </div>
+          <button type="button" onClick={() => { void checkSoftwareUpdate(); }} disabled={updateBusy || !softwareUpdate.supported} className="flex items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 py-2 text-xs font-semibold text-[#0071E3] shadow-2xs hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed">
+            <RefreshCw className={`h-3.5 w-3.5 ${softwareUpdate.phase === "checking" ? "animate-spin" : ""}`} />{softwareUpdate.phase === "checking" ? "Checking…" : "Check for Updates"}
+          </button>
+        </div>
+        <div role="status" aria-live="polite" className="text-xs text-[#6E6E73]">
+          {!softwareUpdate.supported ? "Software updates are available in the desktop app." : softwareUpdate.available ? <span className="font-semibold text-[#1D1D1F]">LynTerminal {softwareUpdate.version} is available.</span> : softwareUpdate.checked && !softwareUpdate.error ? "LynTerminal is up to date." : "Keep LynTerminal up to date with the latest improvements."}
+        </div>
+        {softwareUpdate.available && <div className="space-y-3 rounded-2xl bg-[#F5F5F7] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xs font-semibold text-[#1D1D1F]">What’s new</h3>{softwareUpdate.date && <span className="text-[11px] text-[#86868B]">{Number.isNaN(Date.parse(softwareUpdate.date)) ? softwareUpdate.date : new Date(softwareUpdate.date).toLocaleDateString()}</span>}</div>
+          <p className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-[#6E6E73]">{softwareUpdate.body || "This release includes the latest improvements for LynTerminal."}</p>
+          <p className="flex items-start gap-2 text-[11px] leading-relaxed text-[#6E6E73]"><ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />Finish your current work first. A verified local database snapshot is created before the update downloads. LynTerminal will restart during installation.</p>
+          <button type="button" onClick={() => { void installSoftwareUpdate(); }} disabled={updateBusy} className="rounded-full bg-[#0071E3] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0077ED] disabled:opacity-50 disabled:cursor-not-allowed">Update &amp; Restart Safely</button>
+        </div>}
+        {updateInstalling && <div className="space-y-2" aria-live="polite">
+          <p className="text-xs font-medium text-[#1D1D1F]">{softwareUpdate.phase === "backing-up" ? "Creating a verified safety backup…" : softwareUpdate.phase === "installing" ? "Installing update and restarting…" : `Downloading update${softwareUpdate.progress === null ? "…" : ` · ${softwareUpdate.progress}%`}`}</p>
+          <progress aria-label="Software update progress" max={100} value={softwareUpdate.progress ?? undefined} className="block h-1.5 w-full overflow-hidden rounded-full accent-[#0071E3]" />
+        </div>}
+        {softwareUpdate.error && <p role="alert" className="text-xs text-amber-700">{softwareUpdate.error}</p>}
+        <div className="flex items-center justify-between gap-4 border-t border-black/[0.06] pt-4">
+          <div><p id="auto-check-label" className="text-xs font-medium text-[#1D1D1F]">Auto-check on startup</p><p id="auto-check-description" className="mt-1 text-[11px] text-[#86868B]">Checks quietly when LynTerminal opens. You choose when to install.</p></div>
+          <button type="button" role="switch" aria-checked={softwareUpdate.autoCheck} aria-labelledby="auto-check-label" aria-describedby="auto-check-description" onClick={() => setAutoCheck(!softwareUpdate.autoCheck)} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071E3] ${softwareUpdate.autoCheck ? "bg-[#34C759]" : "bg-neutral-300"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${softwareUpdate.autoCheck ? "translate-x-4" : "translate-x-0"}`} /></button>
+        </div>
+        {softwareUpdate.preferenceError && <p role="alert" className="text-xs text-amber-700">{softwareUpdate.preferenceError}</p>}
+      </section>
+
       {/* SECTION: Workstation Security & Sovereign Privacy Charter */}
       <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
         <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">

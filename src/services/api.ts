@@ -231,8 +231,10 @@ export const api = {
   getRecoveryCode: (password?: string) =>
     invoke<string>("get_recovery_code", { password: password ?? null }),
 
-  // App lifecycle & update compatibility (final release, no updates)
+  // Legacy update status remains compatible; signed updates use plugin-updater.
   checkAppUpdate: () => invoke<AppUpdateInfo>("check_app_update"),
+  createPreUpdateBackup: (version: string) =>
+    invoke<string>("create_pre_update_backup", { version }),
   restartApp: () => invoke<void>("restart_app"),
 
   // Hardware Thermal Printer & Cash Drawer Engine
