@@ -1295,13 +1295,14 @@ fn create_invoice_with_handle_internal(
             .map_err(|e| e.to_string())?;
 
             if payload.paid_amount > 0.0 {
+                let payment_id = Uuid::new_v4().to_string();
                 tx.execute(
                     "INSERT INTO payments (id, invoice_id, party_id, party_name,
                                           amount, payment_type, payment_method,
                                           payment_date, reference, notes, bank_account_id)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
-                        Uuid::new_v4().to_string(),
+                        payment_id,
                         invoice_id,
                         p_id,
                         payload.party_name,
@@ -1315,6 +1316,22 @@ fn create_invoice_with_handle_internal(
                     ],
                 )
                 .map_err(|e| e.to_string())?;
+
+                tx.execute(
+                    "INSERT INTO bill_settlements (
+                        id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        payment_id,
+                        invoice_id,
+                        p_id,
+                        payload.paid_amount,
+                        payload.invoice_date,
+                        "Settled at bill generation",
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
             }
         } else if payload.invoice_type == "PURCHASE" {
             // We owe vendor unpaid portion
@@ -1325,13 +1342,14 @@ fn create_invoice_with_handle_internal(
             .map_err(|e| e.to_string())?;
 
             if payload.paid_amount > 0.0 {
+                let payment_id = Uuid::new_v4().to_string();
                 tx.execute(
                     "INSERT INTO payments (id, invoice_id, party_id, party_name,
                                           amount, payment_type, payment_method,
                                           payment_date, reference, notes, bank_account_id)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
-                        Uuid::new_v4().to_string(),
+                        payment_id,
                         invoice_id,
                         p_id,
                         payload.party_name,
@@ -1342,6 +1360,22 @@ fn create_invoice_with_handle_internal(
                         invoice_number,
                         format!("Payment for Purchase #{}", invoice_number),
                         effective_bank_id,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+
+                tx.execute(
+                    "INSERT INTO bill_settlements (
+                        id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        payment_id,
+                        invoice_id,
+                        p_id,
+                        payload.paid_amount,
+                        payload.invoice_date,
+                        "Settled at bill entry",
                     ],
                 )
                 .map_err(|e| e.to_string())?;
@@ -5306,10 +5340,20 @@ pub fn void_or_delete_invoice_internal(
                         ],
                     ).ok();
                 } else if invoice_type == "PURCHASE" || invoice_type == "RETURN" {
+                    let current_stock: f64 = tx
+                        .query_row("SELECT stock_quantity FROM items WHERE id = ?1", params![it_id], |r| r.get(0))
+                        .map_err(|e| e.to_string())?;
+                    if current_stock + 0.0001 < *qty {
+                        return Err(format!(
+                            "Insufficient stock to revert {} ({:.2} available, {:.2} required)",
+                            item_name, current_stock, qty
+                        ));
+                    }
+
                     tx.execute(
                         "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2",
                         params![qty, it_id],
-                    ).ok();
+                    ).map_err(|e| e.to_string())?;
 
                     let current: f64 = tx
                         .query_row("SELECT stock_quantity FROM items WHERE id = ?1", params![it_id], |r| r.get(0))
@@ -5515,6 +5559,29 @@ pub fn void_or_delete_invoice_internal(
                             params![unpaid, p_id],
                         ).ok();
                     }
+                }
+            }
+
+            // Preserve credit-note / debit-note settlements (payment_id IS NULL) before deleting bill_settlements
+            let null_payment_settled: f64 = tx
+                .query_row(
+                    "SELECT COALESCE(SUM(settled_amount), 0.0) FROM bill_settlements WHERE invoice_id = ?1 AND payment_id IS NULL",
+                    params![invoice_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0.0);
+            if null_payment_settled > 0.0001
+                && let Some(p_id) = party_id.as_ref() {
+                if invoice_type == "SALE" {
+                    tx.execute(
+                        "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
+                        params![null_payment_settled, p_id],
+                    ).ok();
+                } else if invoice_type == "PURCHASE" || invoice_type == "RETURN" {
+                    tx.execute(
+                        "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
+                        params![null_payment_settled, p_id],
+                    ).ok();
                 }
             }
 
@@ -6606,6 +6673,9 @@ pub fn convert_estimate_to_invoice_internal(
         }
 
         // Deduct items from stock & create invoice_items (+ gst_invoice_items if GST active)
+        let mut sum_cgst = 0.0_f64;
+        let mut sum_sgst = 0.0_f64;
+        let mut sum_igst = 0.0_f64;
         for (line_index, item) in items.iter().enumerate() {
             let line_id = Uuid::new_v4().to_string();
             if !item.quantity.is_finite() || item.quantity <= 0.0 {
@@ -6619,8 +6689,15 @@ pub fn convert_estimate_to_invoice_internal(
                 if !is_service && stock + 0.0001 < item.quantity { return Err(format!("Insufficient stock for {}", item.item_name)); }
                 cost
             } else { 0.0 };
-            let line_total = allocated_line_totals[line_index];
-            let line_scale = if item.line_total > 0.0 { line_total / item.line_total } else { 1.0 };
+            let gross_line_total = allocated_line_totals[line_index];
+            let taxable = if item.tax_rate > 0.0 {
+                (gross_line_total / (1.0 + item.tax_rate / 100.0) * 100.0).round() / 100.0
+            } else {
+                (gross_line_total * 100.0).round() / 100.0
+            };
+            let line_tax = ((gross_line_total - taxable) * 100.0).round() / 100.0;
+            let inv_line_total = if is_inclusive { gross_line_total } else { taxable };
+            let line_scale = if item.line_total > 0.0 { gross_line_total / item.line_total } else { 1.0 };
             let discount_percent = (100.0 * (1.0 - (1.0 - item.discount_percent / 100.0) * line_scale)).clamp(0.0, 100.0);
             tx.execute(
                 "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit,
@@ -6636,22 +6713,19 @@ pub fn convert_estimate_to_invoice_internal(
                     item.unit_price,
                     discount_percent,
                     item.tax_rate,
-                    line_total,
+                    inv_line_total,
                     cost_price,
                 ],
             )
             .map_err(|e| e.to_string())?;
 
             if gst_meta.is_some() {
-                let after_disc = if is_inclusive { line_total } else { line_total / (1.0 + item.tax_rate / 100.0) };
-                let line_disc = (item.unit_price * item.quantity - after_disc).max(0.0);
-                let taxable = if is_inclusive && item.tax_rate > 0.0 {
-                    after_disc / (1.0 + item.tax_rate / 100.0)
+                let base_before_disc = if is_inclusive && item.tax_rate > 0.0 {
+                    (item.unit_price * item.quantity) / (1.0 + item.tax_rate / 100.0)
                 } else {
-                    after_disc
+                    item.unit_price * item.quantity
                 };
-                let taxable = (taxable * 100.0).round() / 100.0;
-                let line_tax = ((line_total - taxable) * 100.0).round() / 100.0;
+                let line_disc = (base_before_disc - taxable).max(0.0);
                 let hsn: String = if let Some(ref it_id) = item.item_id {
                     tx.query_row("SELECT hsn_code FROM gst_items WHERE item_id = ?1", params![it_id], |r| r.get(0))
                         .unwrap_or_else(|_| "8471".into())
@@ -6662,8 +6736,11 @@ pub fn convert_estimate_to_invoice_internal(
                     (0.0, 0.0, item.tax_rate, 0.0, 0.0, line_tax)
                 } else {
                     let half = (line_tax / 2.0 * 100.0).round() / 100.0;
-                    (item.tax_rate / 2.0, item.tax_rate / 2.0, 0.0, half, line_tax - half, 0.0)
+                    (item.tax_rate / 2.0, item.tax_rate / 2.0, 0.0, half, ((line_tax - half) * 100.0).round() / 100.0, 0.0)
                 };
+                sum_cgst += cg_a;
+                sum_sgst += sg_a;
+                sum_igst += ig_a;
                 let _ = tx.execute(
                     "INSERT INTO gst_invoice_items (
                         id, invoice_id, item_id, hsn_code, quantity, unit, rate,
@@ -6680,15 +6757,15 @@ pub fn convert_estimate_to_invoice_internal(
                         item.unit,
                         item.unit_price,
                         line_disc,
-                        (taxable * 100.0).round() / 100.0,
+                        taxable,
                         item.tax_rate,
                         cg_r,
-                        (cg_a * 100.0).round() / 100.0,
+                        cg_a,
                         sg_r,
-                        (sg_a * 100.0).round() / 100.0,
+                        sg_a,
                         ig_r,
-                        (ig_a * 100.0).round() / 100.0,
-                        line_total,
+                        ig_a,
+                        gross_line_total,
                         cost_price,
                     ],
                 );
@@ -6728,6 +6805,22 @@ pub fn convert_estimate_to_invoice_internal(
                 )
                 .ok();
             }
+        }
+
+        if gst_meta.is_some() {
+            let h_cgst = (sum_cgst * 100.0).round() / 100.0;
+            let h_sgst = (sum_sgst * 100.0).round() / 100.0;
+            let h_igst = (sum_igst * 100.0).round() / 100.0;
+            let h_tax = ((h_cgst + h_sgst + h_igst) * 100.0).round() / 100.0;
+            let h_sub = ((total_amount - h_tax) * 100.0).round() / 100.0;
+            let _ = tx.execute(
+                "UPDATE gst_invoices SET cgst_amount = ?1, sgst_amount = ?2, igst_amount = ?3 WHERE invoice_id = ?4",
+                params![h_cgst, h_sgst, h_igst, inv_id],
+            );
+            let _ = tx.execute(
+                "UPDATE invoices SET subtotal = ?1, tax_amount = ?2 WHERE id = ?3",
+                params![h_sub, h_tax, inv_id],
+            );
         }
 
         // Record payment & liquidity when paid, OR customer balance when on credit
@@ -6859,9 +6952,10 @@ pub fn get_customer_aging_analysis(
 
         let mut inv_stmt = conn
             .prepare(
-                "SELECT invoice_date, total_amount, paid_amount
-                 FROM invoices
-                 WHERE party_id = ?1 AND invoice_type = 'SALE' AND status NOT IN ('PAID', 'RETURNED', 'CANCELLED')",
+                "SELECT i.invoice_date, i.due_date, i.total_amount, i.paid_amount, COALESCE(gp.credit_period_days, 30)
+                 FROM invoices i
+                 LEFT JOIN gst_parties gp ON gp.party_id = i.party_id
+                 WHERE i.party_id = ?1 AND i.invoice_type = 'SALE' AND i.status NOT IN ('PAID', 'RETURNED', 'CANCELLED')",
             )
             .map_err(|e| e.to_string())?;
 
@@ -6869,8 +6963,10 @@ pub fn get_customer_aging_analysis(
             .query_map(params![party_id], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
-                    row.get::<_, f64>(1)?,
+                    row.get::<_, String>(1)?,
                     row.get::<_, f64>(2)?,
+                    row.get::<_, f64>(3)?,
+                    row.get::<_, i64>(4)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
@@ -6882,24 +6978,32 @@ pub fn get_customer_aging_analysis(
         let mut overdue_count = 0;
 
         for inv in unpaid_invoices.filter_map(Result::ok) {
-            let (date_str, total, paid) = inv;
+            let (date_str, due_date_str, total, paid, credit_period_days) = inv;
             let due_val = total - paid;
             if due_val <= 0.0 {
                 continue;
             }
 
-            let days_old = if let Ok(parsed) = chrono::NaiveDate::parse_from_str(&date_str, "%Y-%m-%d") {
-                (today - parsed).num_days()
-            } else {
-                0
-            };
+            let effective_due = chrono::NaiveDate::parse_from_str(due_date_str.trim(), "%Y-%m-%d")
+                .ok()
+                .or_else(|| {
+                    chrono::NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d")
+                        .ok()
+                        .map(|d| d + chrono::Duration::days(credit_period_days.max(0)))
+                });
+            let days_past_due = effective_due
+                .map(|due| (today - due).num_days())
+                .unwrap_or(0);
 
-            if days_old <= 30 {
+            if days_past_due <= 0 {
                 current_30 += due_val;
-            } else if days_old <= 60 {
+            } else if days_past_due <= 30 {
+                current_30 += due_val;
+                overdue_count += 1;
+            } else if days_past_due <= 60 {
                 days_60 += due_val;
                 overdue_count += 1;
-            } else if days_old <= 90 {
+            } else if days_past_due <= 90 {
                 days_90 += due_val;
                 overdue_count += 1;
             } else {
@@ -7802,48 +7906,116 @@ pub fn save_business_loan(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<BusinessLoan, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     ensure_app_unlocked(&conn)?;
 
-    if loan.id.is_empty() {
-        loan.id = format!("LOAN-{}", Uuid::new_v4().to_string()[..8].to_uppercase());
-        loan.created_at = Local::now().to_rfc3339();
+    loan.loan_name = loan.loan_name.trim().to_string();
+    loan.lender_name = loan.lender_name.trim().to_string();
+    if loan.loan_name.is_empty() || loan.lender_name.is_empty() {
+        return Err("Loan name and lender name are required".into());
+    }
+    if !loan.principal_amount.is_finite() || loan.principal_amount < 0.01 {
+        return Err("Loan principal amount must be at least 0.01".into());
+    }
+    if !loan.interest_rate.is_finite() || loan.interest_rate < 0.0 {
+        return Err("Interest rate cannot be negative".into());
+    }
+    if !loan.monthly_emi.is_finite() || loan.monthly_emi < 0.0 {
+        return Err("Monthly EMI cannot be negative".into());
     }
 
-    conn.execute(
-        "INSERT INTO business_loans (id, loan_name, lender_name, principal_amount, interest_rate,
-                                    current_balance, monthly_emi, disbursed_date, due_date, status, notes, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-         ON CONFLICT(id) DO UPDATE SET
-            loan_name = excluded.loan_name,
-            lender_name = excluded.lender_name,
-            principal_amount = excluded.principal_amount,
-            interest_rate = excluded.interest_rate,
-            current_balance = excluded.current_balance,
-            monthly_emi = excluded.monthly_emi,
-            disbursed_date = excluded.disbursed_date,
-            due_date = excluded.due_date,
-            status = excluded.status,
-            notes = excluded.notes",
-        params![
-            loan.id,
-            loan.loan_name,
-            loan.lender_name,
-            loan.principal_amount,
-            loan.interest_rate,
-            loan.current_balance,
-            loan.monthly_emi,
-            loan.disbursed_date,
-            loan.due_date,
-            loan.status,
-            loan.notes,
-            loan.created_at,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
+    let is_new = loan.id.trim().is_empty();
+    if is_new {
+        loan.id = format!("LOAN-{}", Uuid::new_v4().to_string()[..8].to_uppercase());
+        loan.created_at = Local::now().to_rfc3339();
+        if loan.current_balance <= 0.0 {
+            loan.current_balance = loan.principal_amount;
+        }
+    }
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let has_txs: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM loan_transactions WHERE loan_id = ?1)",
+            params![loan.id],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+
+    if has_txs {
+        tx.execute(
+            "UPDATE business_loans SET
+                loan_name = ?1,
+                lender_name = ?2,
+                interest_rate = ?3,
+                monthly_emi = ?4,
+                disbursed_date = ?5,
+                due_date = ?6,
+                status = ?7,
+                notes = ?8
+             WHERE id = ?9",
+            params![
+                loan.loan_name,
+                loan.lender_name,
+                loan.interest_rate,
+                loan.monthly_emi,
+                loan.disbursed_date,
+                loan.due_date,
+                loan.status,
+                loan.notes,
+                loan.id,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        tx.execute(
+            "INSERT INTO business_loans (id, loan_name, lender_name, principal_amount, interest_rate,
+                                        current_balance, monthly_emi, disbursed_date, due_date, status, notes, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET
+                loan_name = excluded.loan_name,
+                lender_name = excluded.lender_name,
+                principal_amount = excluded.principal_amount,
+                interest_rate = excluded.interest_rate,
+                current_balance = excluded.current_balance,
+                monthly_emi = excluded.monthly_emi,
+                disbursed_date = excluded.disbursed_date,
+                due_date = excluded.due_date,
+                status = excluded.status,
+                notes = excluded.notes",
+            params![
+                loan.id,
+                loan.loan_name,
+                loan.lender_name,
+                loan.principal_amount,
+                loan.interest_rate,
+                loan.current_balance,
+                loan.monthly_emi,
+                loan.disbursed_date,
+                loan.due_date,
+                loan.status,
+                loan.notes,
+                loan.created_at,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.execute(
+            "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp, principal_amount, interest_amount)
+             VALUES (?1, ?2, 'DRAWDOWN', 'CASH', NULL, ?3, 'Initial loan disbursement', ?4, ?5, 0.0)",
+            params![
+                Uuid::new_v4().to_string(),
+                loan.id,
+                loan.principal_amount,
+                Local::now().to_rfc3339(),
+                loan.principal_amount,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
 
     DatabaseManager::log_audit(
-        &conn,
+        &tx,
         "SAVE",
         "BUSINESS_LOAN",
         &loan.id,
@@ -7851,6 +8023,7 @@ pub fn save_business_loan(
     )
     .ok();
 
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(loan)
 }
 
@@ -7994,12 +8167,18 @@ pub fn record_loan_transaction(
 
 pub fn record_loan_transaction_internal(conn: &mut Connection, payload: LoanTransactionPayload) -> Result<(), String> {
     let amount_paisa = (payload.amount * 100.0).round();
-    if !amount_paisa.is_finite() || amount_paisa < 1.0 {
-        return Err("Loan principal amount must be at least 0.01".into());
+    if !amount_paisa.is_finite() || amount_paisa < 0.0 {
+        return Err("Loan principal amount cannot be negative".into());
     }
     let interest_paisa = (payload.interest_amount * 100.0).round();
     if !interest_paisa.is_finite() || interest_paisa < 0.0 {
         return Err("Loan interest amount cannot be negative".into());
+    }
+    if payload.transaction_type == "DRAWDOWN" && amount_paisa < 1.0 {
+        return Err("Loan drawdown amount must be at least 0.01".into());
+    }
+    if payload.transaction_type == "REPAYMENT" && amount_paisa + interest_paisa < 1.0 {
+        return Err("Loan repayment principal or interest must be at least 0.01".into());
     }
     if payload.transaction_type != "REPAYMENT" && interest_paisa != 0.0 {
         return Err("Interest can only be recorded with a repayment".into());
@@ -8159,13 +8338,23 @@ pub fn pay_supplier_bill_internal(
 
     // Update specific purchase bill (capped at due, excess spills FIFO) OR FIFO-allocate across unpaid/partial PURCHASE bills
     if let Some(ref inv_id) = payload.invoice_id {
-        let (total, paid): (f64, f64) = tx
+        let (total, paid, inv_type, inv_party_id, inv_status): (f64, f64, String, Option<String>, String) = tx
             .query_row(
-                "SELECT total_amount, paid_amount FROM invoices WHERE id = ?1",
+                "SELECT total_amount, paid_amount, invoice_type, party_id, status FROM invoices WHERE id = ?1",
                 params![inv_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .map_err(|_| "Selected purchase invoice does not exist".to_string())?;
+
+        if inv_type != "PURCHASE" {
+            return Err("Selected invoice is not a purchase bill".into());
+        }
+        if inv_party_id.as_deref() != Some(payload.party_id.as_str()) {
+            return Err("Selected purchase invoice belongs to a different supplier".into());
+        }
+        if matches!(inv_status.as_str(), "RETURNED" | "CANCELLED") {
+            return Err("Cannot settle a returned or cancelled purchase bill".into());
+        }
 
         let due = (total - paid).max(0.0);
         let alloc = payload.amount.min(due);

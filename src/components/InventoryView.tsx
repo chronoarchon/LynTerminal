@@ -198,6 +198,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     const parsedMin = parseFloat(formMinAlert);
     const minAlert = Number.isNaN(parsedMin) ? 5 : Math.max(0, parsedMin);
     const parsedTax = parseFloat(formTaxRate);
+    const purchasePrice = formPurchasePrice.trim() === "" ? 0 : parseFloat(formPurchasePrice);
+    const salePrice = formSalePrice.trim() === "" ? 0 : parseFloat(formSalePrice);
+    const stockQuantity = formStock.trim() === "" ? 0 : parseFloat(formStock);
+    if (
+      !Number.isFinite(purchasePrice) || purchasePrice < 0 ||
+      !Number.isFinite(salePrice) || salePrice < 0 ||
+      !Number.isFinite(stockQuantity) || stockQuantity < 0
+    ) {
+      toast({ message: "Purchase price, sale price, and stock quantity cannot be negative.", type: "error" });
+      return;
+    }
 
     try {
       setIsSaving(true);
@@ -208,9 +219,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         barcode: formBarcode.trim(),
         category: formCategory.trim() || "General",
         unit: formUnit.trim() || "pcs",
-        purchase_price: parseFloat(formPurchasePrice) || 0,
-        sale_price: parseFloat(formSalePrice) || 0,
-        stock_quantity: parseFloat(formStock) || 0,
+        purchase_price: purchasePrice,
+        sale_price: salePrice,
+        stock_quantity: stockQuantity,
         min_stock_alert: minAlert,
         godown: formGodown.trim() || "Main Store",
         size: formSize.trim() || null,

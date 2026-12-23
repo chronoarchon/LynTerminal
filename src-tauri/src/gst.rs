@@ -1168,7 +1168,7 @@ pub fn create_gst_invoice_internal(
                     ],
                 )
                 .map_err(|e| e.to_string())?;
-            } else if payload.invoice_type == "PURCHASE" || payload.invoice_type == "RETURN" {
+            } else if (payload.invoice_type == "PURCHASE" || payload.invoice_type == "RETURN") && !is_service {
                 tx.execute(
                     "UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
@@ -1600,11 +1600,7 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
         let pos_sn = if pos_sn.trim().is_empty() { supp_sn.clone() } else { pos_sn };
 
         let is_interstate = !pos_sc.trim().is_empty() && !supp_sc.trim().is_empty() && pos_sc.trim() != supp_sc.trim();
-        let (cgst_amount, sgst_amount, igst_amount) = if is_interstate {
-            (0.0, 0.0, core_invoice.tax_amount)
-        } else {
-            (core_invoice.tax_amount / 2.0, core_invoice.tax_amount / 2.0, 0.0)
-        };
+        let (cgst_amount, sgst_amount, igst_amount) = split_core_gst_tax(core_invoice.tax_amount, is_interstate);
 
         GstInvoiceRecord {
             invoice_id: invoice_id.to_string(),
@@ -1696,10 +1692,11 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
                 is_inclusive, discount_factor,
             );
 
+            let (cg_amt, sg_amt, ig_amt) = split_core_gst_tax(total_tax, is_inter);
             let (cgst_rate, cgst_amount, sgst_rate, sgst_amount, igst_rate, igst_amount) = if is_inter {
-                (0.0, 0.0, 0.0, 0.0, tax_rate, total_tax)
+                (0.0, 0.0, 0.0, 0.0, tax_rate, ig_amt)
             } else {
-                (tax_rate / 2.0, total_tax / 2.0, tax_rate / 2.0, total_tax / 2.0, 0.0, 0.0)
+                (tax_rate / 2.0, cg_amt, tax_rate / 2.0, sg_amt, 0.0, 0.0)
             };
 
             gst_items.push(GstInvoiceItemRecord {
@@ -2913,9 +2910,12 @@ pub fn get_gstr3b_report_internal(
                 "SELECT COALESCE(NULLIF(TRIM(g.customer_gstin), ''), NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), ''),
                         COALESCE(gp.gst_type, ''),
                         COALESCE(g.is_reverse_charge, 0),
+                        g.invoice_id IS NOT NULL,
+                        COALESCE(NULLIF(TRIM(gp.state_code), ''), ''),
+                        i.tax_amount,
                         COALESCE(g.igst_amount, 0.0),
-                        COALESCE(g.cgst_amount, CASE WHEN g.invoice_id IS NOT NULL THEN g.cgst_amount ELSE i.tax_amount / 2.0 END),
-                        COALESCE(g.sgst_amount, CASE WHEN g.invoice_id IS NOT NULL THEN g.sgst_amount ELSE i.tax_amount / 2.0 END),
+                        COALESCE(g.cgst_amount, 0.0),
+                        COALESCE(g.sgst_amount, 0.0),
                         COALESCE(g.cess_amount, 0.0)
                  FROM invoices i
                  LEFT JOIN gst_invoices g ON i.id = g.invoice_id
@@ -2933,10 +2933,13 @@ pub fn get_gstr3b_report_internal(
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, i32>(2)? == 1,
-                    r.get::<_, f64>(3)?,
-                    r.get::<_, f64>(4)?,
+                    r.get::<_, bool>(3)?,
+                    r.get::<_, String>(4)?,
                     r.get::<_, f64>(5)?,
                     r.get::<_, f64>(6)?,
+                    r.get::<_, f64>(7)?,
+                    r.get::<_, f64>(8)?,
+                    r.get::<_, f64>(9)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
@@ -2948,7 +2951,17 @@ pub fn get_gstr3b_report_internal(
         let mut inelig = 0.0;
 
         for r in pur_rows.filter_map(Result::ok) {
-            let (gstin, vendor_gst_type, is_rcm_pur, i_igst, i_cgst, i_sgst, i_cess) = r;
+            let (gstin, vendor_gst_type, is_rcm_pur, has_gst_row, vendor_state, core_tax, g_igst, g_cgst, g_sgst, i_cess) = r;
+            let (i_cgst, i_sgst, i_igst) = if has_gst_row {
+                (g_cgst, g_sgst, g_igst)
+            } else {
+                let v_sc = if !vendor_state.is_empty() {
+                    vendor_state
+                } else {
+                    gstin_state_code(&gstin).unwrap_or(&my_state_code).to_string()
+                };
+                split_core_gst_tax(core_tax, !v_sc.is_empty() && v_sc != my_state_code)
+            };
             let valid_vendor = gstin.trim().len() == 15;
             let is_comp_vendor = vendor_gst_type.eq_ignore_ascii_case("COMPOSITION");
             if is_rcm_pur {
@@ -3026,16 +3039,14 @@ pub fn get_gstr3b_report_internal(
                 } else {
                     gstin_state_code(&gstin).unwrap_or(&my_state_code).to_string()
                 };
-                if v_sc != my_state_code {
-                    elig_i = (elig_i - tax_amt).max(0.0);
-                } else {
-                    elig_c = (elig_c - tax_amt / 2.0).max(0.0);
-                    elig_s = (elig_s - tax_amt / 2.0).max(0.0);
-                }
+                let (dn_cgst, dn_sgst, dn_igst) = split_core_gst_tax(tax_amt, v_sc != my_state_code);
+                elig_i -= dn_igst;
+                elig_c -= dn_cgst;
+                elig_s -= dn_sgst;
             }
         }
 
-        (elig_i, elig_c, elig_s, elig_cs, inelig)
+        (elig_i.max(0.0), elig_c.max(0.0), elig_s.max(0.0), elig_cs.max(0.0), inelig)
     };
 
     let table31 = Gstr3bTable31 {

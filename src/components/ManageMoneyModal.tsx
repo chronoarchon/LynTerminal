@@ -177,6 +177,10 @@ export function ManageMoneyModal({
       setFeedback({ type: "error", message: "Enter a valid deposit amount greater than zero." });
       return;
     }
+    if (depositDestination === "BANK" && !depositBankAccountId) {
+      setFeedback({ type: "error", message: "Select a bank account for the deposit." });
+      return;
+    }
 
     try {
       setLoading(true);
@@ -339,15 +343,28 @@ export function ManageMoneyModal({
   // 4. Submit Manage Balances
   const handleManageBalancesSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const openingCash = Number(manageOpeningCash || 0);
+    const openingBank = Number(manageOpeningBank || 0);
+    const capitalCash = Number(manageCapitalCash || 0);
+    const capitalBank = Number(manageCapitalBank || 0);
+    if (
+      !Number.isFinite(openingCash) || openingCash < 0 ||
+      !Number.isFinite(openingBank) || openingBank < 0 ||
+      !Number.isFinite(capitalCash) || capitalCash < 0 ||
+      !Number.isFinite(capitalBank) || capitalBank < 0
+    ) {
+      setFeedback({ type: "error", message: "Opening and capital balances cannot be negative." });
+      return;
+    }
     try {
       setLoading(true);
       setFeedback(null);
       await api.updateOpeningCapital({
-        opening_cash: Number(manageOpeningCash) || 0,
-        opening_bank: Number(manageOpeningBank) || 0,
+        opening_cash: openingCash,
+        opening_bank: openingBank,
         opening_balance_mode: manageBalanceMode,
-        capital_cash: Number(manageCapitalCash) || 0,
-        capital_bank: Number(manageCapitalBank) || 0,
+        capital_cash: capitalCash,
+        capital_bank: capitalBank,
         capital_mode: manageCapitalMode,
       });
 

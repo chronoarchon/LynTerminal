@@ -550,7 +550,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       return;
     }
 
-    if (licenseStatus?.is_expired && licenseStatus?.platform !== "linux") {
+    if (licenseStatus?.is_expired && !licenseStatus?.is_licensed && licenseStatus?.platform !== "linux") {
       onOpenLicenseModal?.();
       appleAlert({
         title: "7-Day Free Trial Expired",
