@@ -32,3 +32,8 @@ src-tauri/target
 *.njsproj
 *.sln
 *.sw?
+
+# Diablo keeps local database snapshots and packaged release assets out of commits.
+/backups/
+/artifacts/v*-release/
+/artifacts/diablo-last-error.txt
