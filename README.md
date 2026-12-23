@@ -1,187 +1,112 @@
 # LynTerminal
 
-**LynTerminal** is an offline-first desktop business OS and point-of-sale (POS) terminal built for shops, retail counters, showrooms, and wholesale businesses. It combines fast counter billing, inventory & godown management, customer credit ledgers, business-loan tracking, and Indian GST tax invoicing in a single local application.
+LynTerminal is an offline desktop POS and shop-management app. It handles counter billing, inventory, customer credit (Udhaar), business loans, staff payroll, and Indian GST invoicing, with everything saved locally in SQLite.
 
-- **Windows Edition (`v1.7.21` — India Only):** Operates strictly in **INR (`₹`)** with the GST billing and reporting suite (CGST/SGST/IGST, HSN/SAC, Rule 46 invoices, GSTR-1 & GSTR-3B). Includes a 7-day evaluation trial followed by a single-PC perpetual commercial license (`₹1,999 INR` Non-GST receipt) bound via offline Ed25519 certificate.
-- **Windows v1.7.21 updates:** Adds Hold / Park & Recall Bills in POS & GST POS, 1-click formula-safe Excel/CA CSV exports across Invoices, Inventory, Parties & Reports, and 1-click Udhaar payment reminder & bill summary copy. Smooths Settings scrolling and tab switching, enforces backend App Lock across all mutating & export IPC commands, reconciles ex-tax P&L & historical GST snapshots accurately, and ensures atomic invoice & loan rollbacks. Optional delivery and custom service charges remain configurable with bill discounts. Delivery challans are not yet implemented.
-- **Linux Community Edition (`v1.7.6` — Free Forever):** 100% free and unrestricted with full global multi-currency support (`INR`, `USD`, `EUR`, `GBP`, `JPY`, etc.) and regional tax defaults.
+I built it because most billing tools either lock your shop data in the cloud or charge a yearly fee just to keep printing receipts. LynTerminal runs on your own machine with no internet required and no telemetry.
 
-All business data stays locally in an embedded SQLite (WAL) database on your computer — zero cloud dependency, zero subscriptions, and zero telemetry.
+- **Windows (`v1.8.2`, India INR):** Runs in INR with Indian GST (CGST/SGST/IGST, HSN/SAC, Rule 46 invoices, GSTR-1 and GSTR-3B) or No-GST mode. Includes a 7-day trial, then a one-time single-PC commercial license (`₹1,999` non-GST receipt) bound with an offline Ed25519 certificate. Includes **Creditors & Receipts** (with PNG receipts & friendly payment reminders), **Notifications & Reminders**, **Staff Salary Slips**, and a **signed in-app updater** that backs up your database before restarting.
+- **Linux (`v1.7.6`, Community Edition):** Free to use with multi-currency support (`INR`, `USD`, `EUR`, `GBP`, `JPY`, and more) and configurable tax defaults.
 
 Built with **Tauri v2**, **Rust**, **React 19**, and **SQLite (WAL mode)**.
 
 ---
 
-## 📦 Installation
+## Install
 
-### 1-Line Universal Windows Installer (Windows 10 / 11)
-Open PowerShell and run:
+### Windows (10 / 11)
+Run this in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 ```
 
-Or download [`lynterminal_1.7.21_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.21/lynterminal_1.7.21_x64-setup.exe), [`lynterminal_1.7.21_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.21/lynterminal_1.7.21_x64_en-US.msi), or double-click [`install.cmd`](install.cmd).
+Or grab the installer directly from [v1.8.2 Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.8.2):
+- [`lynterminal_1.8.2_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.8.2/lynterminal_1.8.2_x64-setup.exe)
+- [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.8.2/SHA256SUMS.txt)
 
----
-
-### 1-Line Universal Linux Installer (Free Community Edition)
-Installs LynTerminal on any Linux distribution (Ubuntu, Debian, Fedora, Arch, Manjaro, openSUSE, etc.):
+### Linux (Free Community Edition)
+Works on Ubuntu, Debian, Fedora, Arch, Manjaro, openSUSE, and most standard distros:
 
 ```bash
 curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
 ```
 
-> **Fallback Mirrors:**
-> ```bash
-> # Direct GitHub Release Script
-> curl -fsSL https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.sh | bash
->
-> # Global CDN Mirror
-> curl -fsSL https://cdn.jsdelivr.net/gh/chronoarchon/LynTerminal@main/install.sh | bash
-> ```
-
----
-
-### Distribution Packages
-
-| Platform / Distribution | Package | Edition & License | Install / Launch |
-| :--- | :--- | :--- | :--- |
-| **Windows 10/11 (x64 NSIS — `v1.7.21`)** | [`lynterminal_1.7.21_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.21/lynterminal_1.7.21_x64-setup.exe) | India INR/GST &bull; 7-Day Trial &bull; ₹1,999 INR Lifetime | Run setup or `install.ps1` |
-| **Windows 10/11 (x64 MSI — `v1.7.21`)** | [`lynterminal_1.7.21_x64_en-US.msi`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.21/lynterminal_1.7.21_x64_en-US.msi) | India INR/GST &bull; 7-Day Trial &bull; ₹1,999 INR Lifetime | Double-click `.msi` installer |
-| **Windows Checksums (`v1.7.21`)** | [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.21/SHA256SUMS.txt) | Verification Manifest | `certutil -hashfile ... SHA256` |
-| **Ubuntu / Debian / Linux Mint (`v1.7.6`)** | [`lynterminal_1.7.6_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_amd64.deb) | Free Community Forever (Multi-Currency) | `sudo apt install ./lynterminal_1.7.6_amd64.deb` |
-| **Fedora / RHEL / openSUSE (`v1.7.6`)** | [`lynterminal-1.7.6-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal-1.7.6-1.x86_64.rpm) | Free Community Forever (Multi-Currency) | `sudo dnf install ./lynterminal-1.7.6-1.x86_64.rpm` |
-| **Universal Linux Binary (`v1.7.6`)** | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal.gz) | Free Community Forever (Multi-Currency) | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
-| **Linux Checksums (`v1.7.6`)** | [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/SHA256SUMS.txt) | Verification Manifest | `sha256sum -c SHA256SUMS.txt` |
-
----
-
-### Local Installation (From Cloned Repo)
-If you already have the repository on your machine:
+Mirrors if needed:
 ```bash
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.sh | bash
 ```
 
----
+### Packages
 
-### 🗑️ Uninstall Anytime
+| Platform | File | Notes |
+| :--- | :--- | :--- |
+| **Windows 10/11 (x64, `v1.8.2`)** | [`lynterminal_1.8.2_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.8.2/lynterminal_1.8.2_x64-setup.exe) | 7-day trial, then `₹1,999` one-time Windows license |
+| **Ubuntu / Debian (`v1.7.6`)** | [`lynterminal_1.7.6_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal_1.7.6_amd64.deb) | `sudo apt install ./lynterminal_1.7.6_amd64.deb` |
+| **Fedora / RHEL / openSUSE (`v1.7.6`)** | [`lynterminal-1.7.6-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal-1.7.6-1.x86_64.rpm) | `sudo dnf install ./lynterminal-1.7.6-1.x86_64.rpm` |
+| **Linux Standalone (`v1.7.6`)** | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.7.6/lynterminal.gz) | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
 
+### Uninstall (Linux)
 ```bash
-# 1-Line curl uninstaller:
 curl -fsSL https://lynterminal.wintershogun.tech/uninstall.sh | bash
-
-# To remove the application and purge all local databases:
+# Also delete local database files:
 curl -fsSL https://lynterminal.wintershogun.tech/uninstall.sh | bash -s -- --purge
-
-# Or using the built-in system shortcut:
-lynterminal-uninstall
-# (or with data purge):
-lynterminal-uninstall --purge
 ```
 
 ---
 
-## Core Features
+## What It Does
 
-- **Fast POS Register**:
-  - Quick barcode scanner support, product search, and hotkeys.
-  - Cash tender calculator with instant change calculation.
-  - Split tenders (Cash, Card, UPI, Bank Transfer).
-  - Credit (Udhaar) sales with customer ledger linking.
-  - Thermal slip (80mm) and standard A4 tax invoice formats.
-
-- **Cash Drawer & Money Management**:
-  - 1-click Contra Transfers (Cash to Bank, Bank to Cash).
-  - Track drawer cash float, bank balances, and owner capital deposits.
-  - Separate liquidity tracking for cash vs. bank payments.
-  - Business loans with drawdowns, principal repayments, interest tracking, and cash/bank reconciliation.
-
-- **Indian GST invoice preparation and reports**:
-  - Automatic tax calculation: Intra-state (CGST + SGST) and Inter-state (IGST).
-  - Itemized HSN/SAC codes and GSTIN verification.
-  - Multi-copy bill prints: Original for Recipient, Duplicate for Transporter, Triplicate for Supplier.
-  - GSTR-1 and GSTR-3B report preparation. IRN generation and return filing are not included; users must complete applicable portal filing.
-  - XML voucher export for Statutory Accounting ERPs.
-
-- **Customer & Supplier Ledgers (Parties)**:
-  - Track receivables (Sundry Debtors) and payables (Sundry Creditors).
-  - Bill-by-bill settlements with partial payment support.
-  - Overdue aging breakdowns (0–30, 31–60, 61–90, 90+ days).
-
-- **Inventory & Warehouse Tracking**:
-  - Stock levels with godown/warehouse transfers.
-  - Low stock alerts and automated purchase order drafts.
-  - Printable shelf price tags with SKU barcodes.
-  - Audit history for all stock movements.
-
-- **Daily Reports & Shifts**:
-  - Daybook for daily cash inflow and outflow.
-  - End-of-shift Z-Report register reconciliation.
-  - Real-time Profit & Loss (P&L) summary.
+- **Counter POS & Thermal Printing:** Barcode scanner support, keyboard shortcuts, split payments (Cash, Card, UPI, Bank), Hold/Recall bills, and raw ESC/POS printing (58mm, 80mm, or A4).
+- **Creditors & Receipts:** Dedicated ledger for buyers on credit. Record partial or full payments, deduct them from the main ledger and Cash/Bank automatically, and generate shareable PNG receipts or friendly payment reminders.
+- **Inventory & Godowns:** Track stock across warehouses, move stock between godowns, get low-stock alerts, and export inventory sheets to Excel-safe CSV.
+- **Cash, Banks & Loans:** Manage drawer cash, multiple bank accounts, contra transfers, recurring bills, and business loans (principal, interest, and drawdowns).
+- **Staff & Payroll:** Attendance check-ins, monthly payroll KPIs, advances/deductions, overtime/bonuses, and printable PNG salary slips.
+- **Indian GST Reports:** Auto-calculates CGST, SGST, and IGST, checks GSTINs, and prepares GSTR-1 and GSTR-3B summaries (note: e-invoice IRN generation and portal filing are done outside the app).
+- **Notifications & Updates:** Header alerts for low stock, pending buyer credit, and custom reminders, plus signed in-app updates that snapshot your database first.
 
 ---
 
-## Keyboard Shortcuts
+## Shortcuts
 
-| Shortcut | Action |
+| Key | Action |
 | :--- | :--- |
-| **F2** | Open POS Register |
-| **F8** | Open GST Billing POS |
-| **F1** | Open Accounting Hub |
-| **F4** | Record Store Expense |
+| **F2** | POS Register |
+| **F8** | GST POS Billing |
+| **F1** | Accounting Hub |
+| **F4** | Record Expense |
 | **F6** | Customer Credit Ledger |
 | **F9** | Invoices & Orders |
-| **Ctrl / ⌘ + 1** | Dashboard |
-| **Ctrl / ⌘ + 2** | Register |
-| **Ctrl / ⌘ + 3** | Inventory |
-| **Ctrl / ⌘ + 4** | Customers & Vendors |
-| **Ctrl / ⌘ + 5** | Invoices |
-| **Ctrl / ⌘ + 6** | Expenses |
-| **Ctrl / ⌘ + 7** | Staff & Payroll |
-| **Ctrl / ⌘ + 8** | Financial Reports |
-| **Ctrl / ⌘ + 9** | Audit Log |
-| **Ctrl / ⌘ + 0** | Settings |
-| **Ctrl / ⌘ + L** | Lock Screen |
-| **Ctrl / ⌘ + V** | Paste Store Logo / Receipt Image |
+| **Ctrl / Cmd + 1..0** | Switch main tabs (Dashboard through Settings) |
+| **Ctrl / Cmd + L** | Lock Screen |
+| **Ctrl / Cmd + V** | Paste Store Logo or Receipt Image |
 
 ---
 
 ## Building From Source
 
-### Prerequisites
-- **Rust**: 1.80+ (`rustup`)
-- **Bun**: 1.2+ (or Node.js 20+)
-- **Linux Packages**: `webkit2gtk-4.1`, `gtk3`, `base-devel`
+You'll need **Rust 1.80+**, **Bun 1.2+** (or Node 20+), and on Linux `webkit2gtk-4.1`, `gtk3`, and `base-devel`.
 
-### Build Steps
 ```bash
-# Clone the repository
 git clone https://github.com/chronoarchon/LynTerminal.git
 cd LynTerminal
-
-# Install dependencies
 bun install
-
-# Run in desktop development mode
-bun run tauri dev
-
-# Build release packages (.deb/.rpm on Linux, .exe/.msi on Windows)
-bun run tauri build
+bun run tauri dev    # run locally
+bun run tauri build  # build installer packages
 ```
 
-Database files are stored locally at:
-- **Linux**: `~/.local/share/com.lynterminal.app/lynterminal.db`
-- **Windows**: `%APPDATA%\lynterminal\lynterminal.db`
+Local SQLite database paths:
+- **Windows:** `%APPDATA%\com.lynterminal.app\lynterminal.db`
+- **Linux:** `~/.local/share/com.lynterminal.app/lynterminal.db`
 
 ---
 
-## License & Legal Disclaimer
+## License & Terms
 
-LynTerminal is published by **WinterShogun-Tech** (MSME Udyam Reg: `UDYAM-KR-12-0076758`, Maintainer: `@chronoarchon`) under the **LynTerminal Software License** & NSIS [EULA](src-tauri/nsis/EULA.txt):
-- **Linux (`v1.7.6`):** Free Community Edition for personal, retail, and commercial operations with multi-currency support.
-- **Windows (`v1.7.21` — India Only):** Includes a 7-day evaluation trial, followed by a single-PC perpetual commercial license (`₹1,999 INR`, Non-GST commercial receipt) from [wintershogun.tech/pricing](https://wintershogun.tech/pricing), locked strictly to INR (`₹`) and India GST ledgers. The software prepares invoices and reports but does not generate IRNs or file GST returns.
-- **"AS IS" & Limitation of Liability:** The software is provided strictly **"AS IS" and "AS AVAILABLE"** without warranties of any kind. WinterShogun Tech is not liable for software bugs, local SQLite corruption/data loss, hardware/printer failures, business losses, or statutory/GST penalties. Users bear **100% sole responsibility** for off-device database backups and CA/tax verification prior to filing statutory returns.
-- **Commercial Use & Redistribution:** You may not resell, sublicense, or distribute modified copies for commercial gain. External pull requests are not accepted.
+Published by **WinterShogun Tech** (MSME Udyam Reg: `UDYAM-KR-12-0076758`, Maintainer: `@chronoarchon`).
 
-See [LICENSE](LICENSE) and [src-tauri/nsis/EULA.txt](src-tauri/nsis/EULA.txt) for complete terms.
+- **Linux:** Free Community Edition for personal, retail, and commercial use.
+- **Windows (`v1.8.2`):** 7-day trial, then a single-PC commercial license from [wintershogun.tech/pricing](https://wintershogun.tech/pricing).
+- **As-Is Warranty & Backups:** Provided strictly `"AS IS"` without warranties. Because everything lives offline on your own drive, you are solely responsible for keeping off-device SQLite backups and verifying tax/GST numbers with your accountant before filing.
+- **Contributions:** External pull requests are not accepted ([CONTRIBUTING.md](CONTRIBUTING.md)).
+
+Full terms live in [LICENSE](LICENSE) and [src-tauri/nsis/EULA.txt](src-tauri/nsis/EULA.txt).
