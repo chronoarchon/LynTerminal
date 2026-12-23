@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Search, Receipt, RefreshCw } from "lucide-react";
+import { Search, Receipt, RefreshCw, Send } from "lucide-react";
 import type { BankAccount, Invoice, InvoiceDetail, Party, Payment, Settings } from "../types";
 import { api } from "../services/api";
 import { useCurrency } from "../context/CurrencyContext";
@@ -45,6 +45,7 @@ export function CreditLedgerView({ parties, settings, onDataRefresh, isActive = 
   const [submitting, setSubmitting] = useState(false);
   const submitRef = useRef(false);
   const [receipt, setReceipt] = useState<CollectionReceipt | null>(null);
+  const [reminderOpen, setReminderOpen] = useState(false);
   const [detail, setDetail] = useState<InvoiceDetail | null>(null);
   const [openingInvoice, setOpeningInvoice] = useState(false);
   const buyers = useMemo(() => creditBuyers(parties), [parties]);
@@ -106,6 +107,43 @@ export function CreditLedgerView({ parties, settings, onDataRefresh, isActive = 
     ], footer: "Payment received. Thank you for your business.",
   } : null;
 
+  const buyerPayments = selected
+    ? payments
+        .filter((payment) => payment.party_id === selected.id && payment.payment_type === "IN")
+        .slice()
+        .sort((a, b) => b.payment_date.localeCompare(a.payment_date))
+    : [];
+  const lastPaid = buyerPayments[0] ?? null;
+  const latestCreditBill = creditInvoices
+    .slice()
+    .sort((a, b) => b.invoice_date.localeCompare(a.invoice_date))[0] ?? null;
+
+  const reminderDocument: BusinessDocument | null =
+    selected && reminderOpen
+      ? {
+          company: settings.business_name,
+          title: "Friendly Payment Reminder",
+          rows: [
+            { label: "Reminder Date", value: formatLocalDate(new Date()) },
+            { label: "Buyer Name", value: selected.name },
+            { label: "Credit Balance Due", value: formatCurrency(selected.current_balance) },
+            {
+              label: "Last Bill Date",
+              value: latestCreditBill
+                ? `${latestCreditBill.invoice_date} (${latestCreditBill.invoice_number})`
+                : "Running Credit Balance",
+            },
+            {
+              label: "Last Paid",
+              value: lastPaid
+                ? `${formatCurrency(lastPaid.amount)} on ${lastPaid.payment_date}`
+                : "No prior payments recorded",
+            },
+          ],
+          footer: `Friendly reminder from ${settings.business_name}: your credit balance of ${formatCurrency(selected.current_balance)} is pending. Thank you for your business!`,
+        }
+      : null;
+
   return <div className="max-w-7xl mx-auto space-y-5 text-[#1D1D1F]">
     <div className="flex items-center justify-between gap-3"><div><h1 className="text-2xl font-bold tracking-tight">Creditors & Receipts</h1><p className="text-xs text-neutral-500 mt-1">Buyer credit ledger, collections, and payment receipts</p></div><button aria-label="Refresh credit ledger" className="p-2 border border-black/10 rounded-xl bg-white" onClick={refresh}><RefreshCw size={16} /></button></div>
     <div className="grid grid-cols-2 gap-3">{[{ label: "Buyers with Pending Credit", value: buyers.filter((party) => party.current_balance > 0).length }, { label: "Total Receivable", value: formatCurrency(buyers.reduce((sum, party) => sum + Math.max(0, party.current_balance), 0)) }].map((kpi) => <div className="apple-card rounded-2xl p-4" key={kpi.label}><p className="text-xs text-neutral-500">{kpi.label}</p><p className="text-xl font-semibold mt-1">{kpi.value}</p></div>)}</div>
@@ -115,7 +153,7 @@ export function CreditLedgerView({ parties, settings, onDataRefresh, isActive = 
         <div className="max-h-[60vh] overflow-y-auto space-y-1">{visibleBuyers.map((party) => <button key={party.id} onClick={() => { setSelectedId(party.id); setPaymentError(""); }} className={`w-full p-3 rounded-xl text-left ${selectedId === party.id ? "bg-blue-50" : "hover:bg-neutral-50"}`}><span className="block text-sm font-semibold truncate">{party.name}</span><span className={`text-xs ${party.current_balance > 0 ? "text-orange-600" : "text-neutral-500"}`}>{formatCurrency(party.current_balance)}</span></button>)}{!visibleBuyers.length && <p className="p-4 text-xs text-neutral-500">No matching buyers.</p>}</div>
       </section>
       <section className="apple-card rounded-2xl p-5 min-w-0 space-y-4">{selected ? <>
-        <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-semibold text-lg">{selected.name}</h2><p className="text-xs text-neutral-500">Balance: {formatCurrency(selected.current_balance)}</p></div><button disabled={selected.current_balance <= 0 || loading || !!loadError} onClick={() => { setCollecting(true); setAmount(""); setMode("CASH"); setPaymentError(""); }} className="flex items-center gap-2 rounded-full bg-[#0071E3] text-white px-4 py-2 text-xs font-semibold disabled:opacity-40"><Receipt size={15} />Collect Payment & Generate Receipt</button></div>
+        <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-semibold text-lg">{selected.name}</h2><p className="text-xs text-neutral-500">Balance: {formatCurrency(selected.current_balance)}</p></div><div className="flex flex-wrap items-center gap-2"><button disabled={selected.current_balance <= 0 || loading || !!loadError} onClick={() => setReminderOpen(true)} className="flex items-center gap-1.5 rounded-full bg-white border border-black/10 hover:bg-neutral-50 text-[#1D1D1F] px-3.5 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"><Send size={14} />Friendly Reminder</button><button disabled={selected.current_balance <= 0 || loading || !!loadError} onClick={() => { setCollecting(true); setAmount(""); setMode("CASH"); setPaymentError(""); }} className="flex items-center gap-2 rounded-full bg-[#0071E3] text-white px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"><Receipt size={15} />Collect Payment & Generate Receipt</button></div></div>
         <h3 className="text-sm font-semibold">Credit Bills & Invoices</h3>
         {loading ? <p role="status" className="text-xs text-neutral-500">Loading ledger…</p> : <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead className="text-neutral-500 border-b border-black/10"><tr>{["Invoice", "Date", "Total", "Paid", "Balance", "Status"].map((label) => <th key={label} className="py-3 pr-4">{label}</th>)}</tr></thead><tbody>{creditInvoices.map((invoice) => <tr key={invoice.id} className="border-b border-black/[0.05]"><td className="py-3 pr-4"><button disabled={openingInvoice} className="text-[#0071E3] font-semibold" onClick={async () => { setOpeningInvoice(true); try { setDetail(await api.getInvoice(invoice.id)); } catch (error) { setLoadError(`Could not open invoice: ${String(error)}`); } finally { setOpeningInvoice(false); } }}>{invoice.invoice_number}</button></td><td className="pr-4 whitespace-nowrap">{invoice.invoice_date}</td><td className="pr-4">{formatCurrency(invoice.total_amount)}</td><td className="pr-4">{formatCurrency(invoice.paid_amount)}</td><td className="pr-4">{formatCurrency(Math.max(0, invoice.total_amount - invoice.paid_amount))}</td><td>{invoice.status}</td></tr>)}</tbody></table>{!creditInvoices.length && <p className="py-6 text-xs text-neutral-500">No credit invoices stored for this buyer. Opening balances can still be collected.</p>}</div>}
         <h3 className="text-sm font-semibold pt-2">Payment History</h3><div className="space-y-2">{payments.filter((payment) => payment.party_id === selected.id && payment.payment_type === "IN").map((payment) => <div key={payment.id} className="flex flex-wrap justify-between gap-2 text-xs border-b border-black/[0.05] py-2"><span>{payment.payment_date} · {payment.reference || "Payment"} · {payment.payment_method}</span><span className="font-semibold text-emerald-700">{formatCurrency(payment.amount)}</span></div>)}</div>
@@ -129,6 +167,7 @@ export function CreditLedgerView({ parties, settings, onDataRefresh, isActive = 
       {paymentError && <p role="alert" className="text-red-600 text-xs">{paymentError}</p>}<button disabled={submitting || (mode === "BANK" && !banks.length)} className="rounded-full bg-[#0071E3] text-white px-5 py-2.5 text-xs font-semibold disabled:opacity-50">{submitting ? "Recording…" : "Collect Payment & Generate Receipt"}</button>
     </form></FeatureModal>}
     {receipt && receiptDocument && <FeatureModal title="Receipt Generator" onClose={() => setReceipt(null)}><DocumentPreview document={receiptDocument} filename={receipt.payment.reference} share /></FeatureModal>}
+    {reminderOpen && reminderDocument && selected && <FeatureModal title="Friendly Payment Reminder" onClose={() => setReminderOpen(false)}><DocumentPreview document={reminderDocument} filename={`REMINDER-${selected.name.replace(/\s+/g, "_")}`} share /></FeatureModal>}
     {detail && <InvoiceDocModal invoiceDetail={detail} settings={settings} onClose={() => setDetail(null)} />}
   </div>;
 }
