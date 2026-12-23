@@ -210,7 +210,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
       {/* Obsidian Luxury Bottom Sheet for "More" Navigation */}
       {isMoreSheetOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex flex-col justify-end"
+          className="lg:hidden fixed inset-0 z-50 bg-black/15 flex flex-col justify-end"
           onClick={() => setIsMoreSheetOpen(false)}
         >
           <div

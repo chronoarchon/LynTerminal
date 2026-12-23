@@ -238,7 +238,7 @@ export const AppleDialogProvider: React.FC<{ children: ReactNode }> = ({ childre
 
       {/* 70% White / 30% Black Luxury Modal Dialog */}
       {activeDialog && (
-        <div className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-[100] bg-black/15 flex items-center justify-center p-4 animate-in fade-in duration-150">
           <div
             className="bg-white rounded-3xl p-6 shadow-2xl border border-black/[0.08] max-w-md w-full animate-in zoom-in-95 fade-in duration-150 select-none text-black lux-modal-card"
             role="dialog"

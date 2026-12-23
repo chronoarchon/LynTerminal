@@ -243,7 +243,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
 
       {/* Forgot Password / Recovery Key Modal */}
       {isRecoveryOpen && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/15 p-4">
           <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-black/[0.08] p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150 text-black lux-modal-card">
             <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
               <div className="flex items-center gap-2">

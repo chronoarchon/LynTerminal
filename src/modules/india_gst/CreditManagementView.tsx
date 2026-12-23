@@ -520,7 +520,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
 
       {/* Settle Bill Modal */}
       {settleParty && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl border border-black/[0.08] overflow-hidden flex flex-col max-h-[90vh] animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-6 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB]">
               <div>
@@ -715,7 +715,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
 
       {/* Statement of Account Modal */}
       {statementParty && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
           <div data-printable="true" className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl border border-black/[0.08] p-6 space-y-4 max-h-[90vh] overflow-y-auto text-black">
             <div className="flex justify-between items-start border-b border-black/[0.08] pb-4">
               <div>

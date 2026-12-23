@@ -128,7 +128,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/15 p-4 overflow-y-auto">
       <div className="w-full max-w-xl bg-white text-black rounded-3xl shadow-2xl border border-black/[0.08] flex flex-col max-h-[90vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200 lux-modal-card">
         {/* Header & Minimal Step Indicator */}
         <div className="px-6 py-4 border-b border-black/[0.06] bg-[#FAFAFC] flex items-center justify-between">

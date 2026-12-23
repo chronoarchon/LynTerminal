@@ -707,7 +707,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
       {/* RECORD / EDIT EXPENSE MODAL */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md border border-black/[0.08] overflow-visible animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB] rounded-t-3xl">
               <div>
@@ -902,7 +902,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
       {/* PAY RECURRING BILL MODAL */}
       {isPayBillModalOpen && selectedBillToPay && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm border border-black/[0.08] overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB]">
               <div>
@@ -1039,7 +1039,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
       {/* CREATE RECURRING BILL MODAL */}
       {isAddBillModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm border border-black/[0.08] overflow-visible animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB] rounded-t-3xl">
               <div>
@@ -1164,7 +1164,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       {/* FULL RECEIPT LIGHTBOX MODAL */}
       {previewReceiptModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4 animate-in fade-in duration-150"
           onClick={() => setPreviewReceiptModal(null)}
         >
           <div

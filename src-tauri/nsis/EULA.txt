@@ -1,70 +1,181 @@
 ===============================================================================
-LYNTERMINAL END USER LICENSE AGREEMENT (EULA) & LEGAL TERMS
-Windows Edition (India INR — GST & Non-GST) — Version 1.8.1
-Publisher: WinterShogun Tech (Davangere, Karnataka — 577004, India)
-Maintainer: chronoarchon | Support: support@wintershogun.tech | +91 9482895198
+LYNTERMINAL END USER LICENSE AGREEMENT (EULA), PRIVACY POLICY & LEGAL TERMS
+Windows Edition (India INR — GST & Non-GST) — Version 1.8.2
+Business Name: WinterShogun Tech
+Maintainer: chronoarchon
+Support Email: support@wintershogun.tech
 Website: https://wintershogun.tech | https://lynterminal.wintershogun.tech
 ===============================================================================
 
-IMPORTANT — READ CAREFULLY BEFORE INSTALLING OR USING THIS SOFTWARE:
-By installing, copying, activating, or using LynTerminal ("the Software"), you
-("User" or "Customer") agree to be legally bound by this Agreement and our
-Terms of Service (https://wintershogun.tech/legal/terms), EULA
-(https://wintershogun.tech/legal/eula), and Privacy Policy
-(https://wintershogun.tech/legal/privacy). If you do not agree, cancel setup
-and do not install or use the Software.
+IMPORTANT — PLEASE READ THIS AGREEMENT CAREFULLY BEFORE INSTALLING, COPYING,
+ACTIVATING, OR USING LYNTERMINAL ("THE SOFTWARE"). BY CLICKING "I AGREE",
+INSTALLING, LAUNCHING, OR USING THE SOFTWARE, YOU ("USER", "LICENSEE", OR
+"CUSTOMER") ACKNOWLEDGE THAT YOU HAVE READ, UNDERSTOOD, AND VOLUNTARILY AGREE
+TO BE LEGALLY BOUND BY EVERY TERM OF THIS AGREEMENT, TOGETHER WITH OUR
+PUBLISHED TERMS OF SERVICE (https://wintershogun.tech/legal/terms), EULA
+(https://wintershogun.tech/legal/eula), AND PRIVACY POLICY
+(https://wintershogun.tech/legal/privacy). IF YOU DO NOT AGREE TO ALL TERMS,
+CANCEL INSTALLATION IMMEDIATELY AND DO NOT INSTALL OR USE THE SOFTWARE.
 
-1. EDITION SCOPE & REGIONAL LOCK (WINDOWS)
-   - LynTerminal Windows Edition operates exclusively in Indian Rupees (INR)
-     with selectable Indian GST and No-GST (unregistered shop) billing modes.
-   - Commercial activation is hardware-bound to one (1) authorized Windows
-     workstation per commercial license key.
-   - Linux Community Edition builds remain separate, free, and open-source with
-     international multi-currency support under Linux community terms.
+-------------------------------------------------------------------------------
+1. DEFINITIONS & PARTIES
+-------------------------------------------------------------------------------
+1.1 "Publisher" / "Licensor" refers to WinterShogun Tech, maintained by
+    chronoarchon (support@wintershogun.tech).
+1.2 "Software" refers to the LynTerminal desktop application, compiled binaries,
+    embedded SQLite database schema, ESC/POS thermal spooler, GST calculation
+    helpers, installer packages, update manifests, and accompanying assets.
+1.3 "User Device" refers strictly to the local workstation, operating system,
+    storage drive, printer hardware, and local network controlled by Licensee.
+1.4 "Local Data" refers to all invoices, bills, inventory items, party ledgers,
+    credit collections, staff payroll records, expenses, loans, and SQLite
+    database files (including lynterminal.db, -wal, -shm, and backups) stored
+    exclusively on the User Device.
 
-2. "AS IS" AND "AS AVAILABLE" DISCLAIMER OF WARRANTIES
-   THE SOFTWARE IS PROVIDED STRICTLY "AS IS", "WITH ALL FAULTS", AND
-   "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS, IMPLIED, OR STATUTORY.
-   WINTERSHOGUN TECH AND ITS DEVELOPERS/MAINTAINERS EXPRESSLY DISCLAIM ALL
-   IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
-   ACCURACY, TITLE, QUIET ENJOYMENT, AND NON-INFRINGEMENT. WE DO NOT WARRANT
-   THAT THE SOFTWARE WILL BE ERROR-FREE, UNINTERRUPTED, OR COMPATIBLE WITH ALL
-   OPERATING SYSTEMS, THERMAL PRINTERS, BARCODE SCANNERS, OR HARDWARE DEVICES.
+-------------------------------------------------------------------------------
+2. EDITION SCOPE, LICENSE GRANT & COMMERCIAL TERMS (WINDOWS)
+-------------------------------------------------------------------------------
+2.1 Grant of License: Subject to strict compliance with this Agreement and,
+    where applicable, payment of the one-time commercial license fee,
+    Licensor grants Licensee a limited, non-exclusive, non-transferable,
+    non-sublicensable license to install and run LynTerminal Windows Edition
+    for Licensee's own internal business or personal operations.
+2.2 Currency & Regional Scope (Windows): LynTerminal Windows Edition operates
+    exclusively in Indian Rupees (INR) with selectable Indian GST and No-GST
+    (unregistered shop) billing modes.
+2.3 Hardware Binding: Commercial activation is cryptographically bound using
+    offline Ed25519 certificates to one (1) authorized Windows workstation per
+    purchased license key. Transferring, cloning, reverse-engineering, sharing,
+    reselling, or bypassing activation checks is strictly prohibited.
+2.4 Evaluation Trial: Any 7-day evaluation mode is provided solely to test
+    workflow and hardware compatibility before purchasing a commercial key.
+2.5 Linux Community Edition: Linux Community builds remain separate, free, and
+    open-source with international multi-currency support under their
+    respective Linux distribution license terms.
 
-3. LIMITATION OF LIABILITY & EXCLUSION OF DAMAGES
-   TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE INDIAN LAW, UNDER NO
-   CIRCUMSTANCES SHALL WINTERSHOGUN TECH OR ITS FOUNDER, DEVELOPERS, OR
-   AFFILIATES BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL,
-   EXEMPLARY, OR PUNITIVE DAMAGES, INCLUDING WITHOUT LIMITATION:
-   - SOFTWARE BUGS, CALCULATION DISCREPANCIES, OR UI DEFECTS;
-   - LOCAL SQLITE DATABASE CORRUPTION OR LOSS OF BUSINESS RECORDS;
-   - OPERATING SYSTEM UPDATES, DISK CRASHES, POWER LOSS, OR HARDWARE FAILURE;
-   - LOSS OF REVENUE, PROFITS, CUSTOMERS, INVENTORY, OR GOODWILL; OR
-   - TAX ASSESSMENTS, INTEREST, LATE FEES, PENALTIES, OR AUDIT DISALLOWANCES.
-   IN ALL EVENTS, TOTAL AGGREGATE LIABILITY FOR ANY CLAIM ARISING OUT OF OR
-   RELATING TO THE SOFTWARE SHALL BE STRICTLY LIMITED TO THE LICENSE FEE
-   ACTUALLY PAID BY YOU FOR THE SOFTWARE (INR 0 FOR FREE TRIALS OR FREE BUILDS).
+-------------------------------------------------------------------------------
+3. STRICTLY OFFLINE ARCHITECTURE & ZERO REMOTE ACCESS COVENANT
+-------------------------------------------------------------------------------
+3.1 100% Local-First Execution: LynTerminal is engineered from the ground up
+    as a strictly offline, local-first desktop application. All operational
+    records are persisted inside an embedded local SQLite database on the
+    User Device's own storage drive.
+3.2 Zero Server Storage & Zero Remote Access: WinterShogun Tech does NOT host
+    cloud servers for your business ledgers, does NOT hold copies of your
+    invoices or customer lists, and possesses ZERO technical ability to
+    remotely access, inspect, alter, recover, or restore Local Data on your
+    User Device.
+3.3 No Account Lock-In: Because Licensor has no remote backdoor or central
+    account control over your machine, Licensee retains complete physical and
+    operational custody—and sole operational risk—over the User Device.
 
-4. USER'S 100% RESPONSIBILITY FOR BACKUPS & STATUTORY COMPLIANCE
-   - LOCAL BACKUPS: LynTerminal is an offline-first local application. You bear
-     100% sole responsibility for creating, verifying, encrypting, and storing
-     off-device backups (USB/external drive/archive) of your SQLite database.
-   - TAX & GST FILINGS: Calculation tools, GST splits (CGST/SGST/IGST), HSN/SAC
-     summaries, GSTR-1/GSTR-3B exports, and invoices are assistive templates
-     only. You are 100% solely responsible for verifying every tax rate, HSN
-     code, invoice figure, and statutory return with a qualified Chartered
-     Accountant or tax practitioner prior to filing with the GST portal or any
-     government authority.
+-------------------------------------------------------------------------------
+4. QUALITY ASSURANCE, GOOD-FAITH UPDATES & DEVICE-ORIGINATED ANOMALIES
+-------------------------------------------------------------------------------
+4.1 Pre-Release Testing: Every official LynTerminal release undergoes rigorous
+    automated and manual verification—including cryptographic tests, Rust unit
+    and integration checks, 90-day simulated accounting reconciliations, and
+    multi-screen UI checks—to ensure reliable performance out of the box.
+4.2 Environment-Specific & Update Edge Cases: Despite thorough testing, no
+    software can guarantee universal perfection across every combination of
+    Windows builds, antivirus suites, third-party USB/serial printer drivers,
+    corrupted system registries, failing SSDs/HDDs, sudden power outages,
+    or unanticipated edge-case interactions introduced by OS or app updates.
+4.3 Good-Faith Patch Commitment: If a reproducible software defect is reported
+    to support@wintershogun.tech with clear steps, WinterShogun Tech will
+    make good-faith commercial efforts to investigate and resolve verified
+    software defects in subsequent updates. However, Licensor is under no
+    legal obligation to provide custom on-site fixes, guaranteed turnaround
+    times, or recovery of corrupted local hardware/files.
+4.4 In-App Software Updates: When using the optional in-app updater, the
+    Software verifies cryptographic Minisign signatures and creates a local
+    pre-update SQLite snapshot prior to launching the installer. Licensee
+    nevertheless agrees to close active billing tickets and keep external
+    off-device backups before applying any update.
 
-5. OFFLINE PRIVACY & ZERO TELEMETRY
-   - All POS invoices, inventory, party ledgers, and accounting records stay
-     strictly offline on your computer. Zero business data telemetry is sent
-     to WinterShogun Tech servers.
+-------------------------------------------------------------------------------
+5. "AS IS" AND "AS AVAILABLE" DISCLAIMER OF ALL WARRANTIES
+-------------------------------------------------------------------------------
+5.1 TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED
+    STRICTLY "AS IS" AND "AS AVAILABLE", "WITH ALL FAULTS", AND WITHOUT ANY
+    WARRANTY OF ANY KIND—WHETHER EXPRESS, IMPLIED, STATUTORY, OR OTHERWISE.
+5.2 WINTERSHOGUN TECH AND MAINTAINER (chronoarchon) EXPRESSLY DISCLAIM ALL
+    IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+    ACCURACY OF CALCULATIONS, CONTINUITY OF OPERATION, QUIET ENJOYMENT, TITLE,
+    AND NON-INFRINGEMENT.
+5.3 LICENSOR DOES NOT WARRANT THAT THE SOFTWARE WILL BE COMPLETELY ERROR-FREE,
+    UNINTERRUPTED, IMMUNE TO OPERATING SYSTEM UPDATES, OR COMPATIBLE WITH ALL
+    THERMAL PRINTERS, BARCODE SCANNERS, OR THIRD-PARTY HARDWARE.
 
-6. GOVERNING LAW & JURISDICTION
-   - This Agreement is governed by the laws of India. Any disputes are subject
-     to the exclusive jurisdiction of competent courts in Karnataka, India.
+-------------------------------------------------------------------------------
+6. USER'S 100% SOLE RESPONSIBILITY FOR BACKUPS, DATA & TAX COMPLIANCE
+-------------------------------------------------------------------------------
+6.1 Off-Device Backups: Because LynTerminal stores 100% of Local Data on the
+    User Device with zero cloud copies, you bear 100% sole responsibility for
+    CREATING, VERIFYING, ENCRYPTING, AND STORING REGULAR OFF-DEVICE BACKUPS
+    (SUCH AS EXTERNAL USB DRIVES OR ARCHIVES) OF YOUR SQLITE DATABASE.
+6.2 Unrecoverable Local Failures: Licensor cannot restore deleted databases,
+    forgotten app lock passwords/recovery codes, formatted drives, ransomware
+    damage, or hardware failures because Licensor never possesses your data.
+6.3 Statutory Tax & GST Verification: All GST splits (CGST/SGST/IGST), HSN/SAC
+    summaries, GSTR-1/GSTR-3B exports, rounding helpers, credit ledgers, and
+    printed invoices are assistive accounting tools only. You bear 100% SOLE
+    RESPONSIBILITY for verifying every tax rate, HSN code, invoice figure,
+    and return with a qualified Chartered Accountant or tax practitioner prior
+    to filing with the GST portal or any statutory authority.
 
-===============================================================================
-Copyright (c) 2026 WinterShogun Tech. All rights reserved.
+-------------------------------------------------------------------------------
+7. LIMITATION OF LIABILITY, RELEASE & NON-LITIGATION COVENANT
+-------------------------------------------------------------------------------
+7.1 Exclusion of Consequential Damages: TO THE MAXIMUM EXTENT PERMITTED BY
+    APPLICABLE LAW, UNDER NO CIRCUMSTANCES SHALL WINTERSHOGUN TECH, ITS
+    MAINTAINER (chronoarchon), DEVELOPERS, OR CONTRIBUTORS BE LIABLE FOR ANY
+    DIRECT, INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR
+    PUNITIVE DAMAGES WHATSOEVER, INCLUDING WITHOUT LIMITATION:
+    (a) Software bugs, UI glitches, rounding variances, or update errors;
+    (b) Corruption, deletion, or unavailability of local SQLite databases;
+    (c) Loss of sales, revenue, profits, inventory records, or goodwill;
+    (d) Third-party hardware, thermal printer, OS, or power-loss failures; or
+    (e) Tax assessments, penalties, interest, late fees, or audit disputes.
+7.2 Monetary Cap: IN ALL EVENTS, LICENSOR'S TOTAL AGGREGATE LIABILITY FOR ANY
+    AND ALL CLAIMS ARISING OUT OF OR RELATING TO THIS AGREEMENT OR THE
+    SOFTWARE SHALL BE STRICTLY LIMITED TO THE COMMERCIAL LICENSE FEE ACTUALLY
+    PAID BY YOU TO WINTERSHOGUN TECH FOR THE SPECIFIC LICENSE KEY AT ISSUE
+    (AND INR 0.00 FOR FREE TRIALS OR FREE COMMUNITY EDITIONS).
+7.3 User Acknowledgment & Waiver: BY INSTALLING AND USING THIS OFFLINE SOFTWARE,
+    YOU VOLUNTARILY ACCEPT ALL RISKS ASSOCIATED WITH LOCAL DATA CUSTODY AND
+    DEVICE OPERATION, AND YOU AGREE NOT TO INITIATE LEGAL ACTION, CLAIMS, OR
+    DAMAGES DEMANDS AGAINST WINTERSHOGUN TECH OR chronoarchon FOR LOCAL DATA
+    LOSS, DEVICE-RELATED ISSUES, OR UNBACKED-UP RECORDS BEYOND THE CAP ABOVE.
+
+-------------------------------------------------------------------------------
+8. PRIVACY POLICY & ZERO TELEMETRY STATEMENT
+-------------------------------------------------------------------------------
+8.1 Zero Business Data Collection: LynTerminal does NOT collect, upload, sell,
+    or transmit your sales, customer phone numbers, GSTINs, bank balances, or
+    inventory records to any external server.
+8.2 Optional Network Actions: Network connections occur ONLY when you
+    explicitly trigger or enable (a) checking for signed app updates via the
+    official release endpoint, or (b) opening external help/website links.
+8.3 No Hidden Tracking: Zero advertising SDKs, zero behavioral analytics, and
+    zero third-party trackers are embedded in the desktop application.
+
+-------------------------------------------------------------------------------
+9. GENERAL PROVISIONS & GOVERNING LAW
+-------------------------------------------------------------------------------
+9.1 Severability: If any provision of this Agreement is held unenforceable by
+    a competent court, the remaining provisions shall remain in full force.
+9.2 Entire Agreement: This EULA, together with the online Legal Hub documents
+    at https://wintershogun.tech/legal, constitutes the entire agreement
+    between Licensee and WinterShogun Tech regarding the Software.
+9.3 Governing Law: This Agreement is governed by the laws of the Republic of
+    India, without regard to conflict-of-law principles. Any disputes shall
+    be subject to the exclusive jurisdiction of competent courts in Karnataka,
+    India.
+
+-------------------------------------------------------------------------------
+PUBLISHED BY: WinterShogun Tech | MAINTAINER: chronoarchon
+CONTACT: support@wintershogun.tech
+OFFICIAL LINKS: https://wintershogun.tech | https://lynterminal.wintershogun.tech
+Copyright (c) 2026 WinterShogun Tech (chronoarchon). All rights reserved.
 ===============================================================================

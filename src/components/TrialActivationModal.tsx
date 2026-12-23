@@ -166,7 +166,7 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/15 animate-in fade-in duration-200">
       <div className="relative w-full max-w-xl rounded-3xl bg-white p-6 sm:p-8 shadow-2xl border border-black/[0.08] text-black overflow-hidden max-h-[92vh] flex flex-col lux-modal-card">
         {/* Close Button */}
         <button

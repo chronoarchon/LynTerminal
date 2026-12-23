@@ -373,7 +373,7 @@ export function ManageMoneyModal({
       role="dialog"
       aria-modal="true"
       aria-label="Treasury and Manage Money"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/15 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

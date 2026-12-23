@@ -2462,7 +2462,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* CURRENCY SWITCH CONFIRM MODAL */}
       {pendingCurrency && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm border border-black/[0.08] overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB]">
               <div className="flex items-center gap-2">
@@ -2518,7 +2518,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* SET / UPDATE / DISABLE 4-DIGIT PIN MODAL */}
       {isChangePasswordOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm border border-black/[0.08] p-6 space-y-4 animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="flex items-center justify-between border-b border-black/[0.08] pb-3">
               <div className="flex items-center gap-2">
@@ -2700,7 +2700,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* PRIVACY CHARTER MODAL */}
       {isCharterOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl border border-black/[0.08] flex flex-col max-h-[85vh] overflow-hidden animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-6 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB]">
               <div className="flex items-center gap-2">

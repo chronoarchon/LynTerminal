@@ -40,7 +40,7 @@ export function FeatureModal({ title, onClose, children }: FeatureModalProps) {
   }, []);
   return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/30 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-3 sm:p-6"
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
     >
       <div

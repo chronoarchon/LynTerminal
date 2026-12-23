@@ -172,7 +172,7 @@ export const ImagePasteModal: React.FC<ImagePasteModalProps> = ({ onNavigateTab 
   if (!isOpen || !dataUrl) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 select-none">
+    <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4 animate-in fade-in duration-200 select-none">
       <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md border border-black/[0.08] overflow-hidden flex flex-col text-[#1D1D1F] animate-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="px-5 py-4 border-b border-black/[0.06] flex items-center justify-between bg-neutral-50/70">

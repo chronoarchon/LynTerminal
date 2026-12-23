@@ -2213,7 +2213,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
       {/* Quick Add Customer / Vendor Modal */}
       {showAddCustomerModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4 animate-in fade-in duration-150">
           <div className="bg-white rounded-3xl shadow-2xl border border-black/[0.08] w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150 text-black lux-modal-card">
             <div className="px-5 py-4 border-b border-black/[0.06] flex items-center justify-between bg-[#F9FAFB]">
               <div className="flex items-center gap-2.5">
