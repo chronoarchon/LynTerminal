@@ -46,7 +46,7 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
 
   const vouchers = [
     { key: "F8", label: "Sales Voucher (GST Tax Invoice)", desc: "Rule 46 Outward Supply with HSN & Split Taxes", action: () => onNavigateTab("gst_pos") },
-    { key: "F9", label: "Purchase Voucher (Vendor Inward)", desc: "Record inward stock with Input Tax Credit (ITC)", action: () => onNavigateTab("invoices") },
+    { key: "F9", label: "Purchase Voucher (Vendor Inward)", desc: "Record inward stock with Input Tax Credit (ITC) & RCM", action: () => onNavigateTab("gst_pos") },
     { key: "F6", label: "Receipt Voucher (Sundry Debtor)", desc: "Settle customer credit bill-by-bill", action: () => onNavigateTab("gst_credit") },
     { key: "F5", label: "Payment Voucher (Sundry Creditor)", desc: "Settle supplier bills and recurring liabilities", action: () => onNavigateTab("gst_credit") },
     { key: "F4", label: "Contra Voucher (Bank / Cash)", desc: "Deposit or withdraw cash from commercial banks", action: () => onNavigateTab("dashboard") },

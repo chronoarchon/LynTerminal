@@ -571,21 +571,26 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     };
   });
 
+  const mapHsnRow = (h: Gstr1ReportData["hsn_summary"][number], idx: number) => ({
+    num: idx + 1,
+    hsn_sc: h.hsn_code,
+    desc: h.description,
+    uqc: h.uqc || "PCS",
+    rt: h.tax_rate ?? 0,
+    qty: h.total_quantity,
+    val: h.total_value,
+    txval: h.taxable_value,
+    iamt: h.igst_amount,
+    camt: h.cgst_amount,
+    samt: h.sgst_amount,
+    csamt: h.cess_amount,
+  });
+  const hsnB2b = report.hsn_summary.filter((h) => h.supply_type === "B2B").map(mapHsnRow);
+  const hsnB2c = report.hsn_summary.filter((h) => h.supply_type !== "B2B").map(mapHsnRow);
   const hsnFormatted = {
-    data: report.hsn_summary.map((h, idx) => ({
-      num: idx + 1,
-      hsn_sc: h.hsn_code,
-      desc: h.description,
-      uqc: h.uqc || "PCS",
-      rt: h.tax_rate ?? 0,
-      qty: h.total_quantity,
-      val: h.total_value,
-      txval: h.taxable_value,
-      iamt: h.igst_amount,
-      camt: h.cgst_amount,
-      samt: h.sgst_amount,
-      csamt: h.cess_amount,
-    })),
+    ...(hsnB2b.length > 0 ? { hsn_b2b: hsnB2b } : {}),
+    ...(hsnB2c.length > 0 ? { hsn_b2c: hsnB2c } : {}),
+    data: report.hsn_summary.map(mapHsnRow),
   };
 
   const portalPayload: Record<string, any> = {
@@ -720,7 +725,7 @@ export function generateGstr3bCsv(report: Gstr3bReportData): string {
     `"(a) Outward Taxable Supplies",${report.table31.outward_taxable_value.toFixed(2)},${report.table31.outward_igst.toFixed(2)},${report.table31.outward_cgst.toFixed(2)},${report.table31.outward_sgst.toFixed(2)},${report.table31.outward_cess.toFixed(2)}`
   );
   lines.push(
-    `"(b) Zero Rated Supplies",${report.table31.zero_rated_taxable.toFixed(2)},0.00,0.00,0.00,0.00`
+    `"(b) Zero Rated Supplies",${report.table31.zero_rated_taxable.toFixed(2)},${(report.table31.zero_rated_igst || 0).toFixed(2)},0.00,0.00,${(report.table31.zero_rated_cess || 0).toFixed(2)}`
   );
   lines.push(
     `"(c) Nil Rated / Exempted Supplies",${report.table31.nil_exempt_taxable.toFixed(2)},0.00,0.00,0.00,0.00`
@@ -731,11 +736,26 @@ export function generateGstr3bCsv(report: Gstr3bReportData): string {
   lines.push("");
   lines.push("--- 4. ELIGIBLE INPUT TAX CREDIT (ITC) ---");
   lines.push("Details,Integrated Tax,Central Tax,State/UT Tax,Cess");
+  const rcmIgst = report.table4_itc.rcm_itc_igst || 0;
+  const rcmCgst = report.table4_itc.rcm_itc_cgst || 0;
+  const rcmSgst = report.table4_itc.rcm_itc_sgst || 0;
+  const rcmCess = report.table4_itc.rcm_itc_cess || 0;
+  const otherIgst = Math.max(0, report.table4_itc.itc_igst - rcmIgst);
+  const otherCgst = Math.max(0, report.table4_itc.itc_cgst - rcmCgst);
+  const otherSgst = Math.max(0, report.table4_itc.itc_sgst - rcmSgst);
+  const otherCess = Math.max(0, report.table4_itc.itc_cess - rcmCess);
   lines.push(
-    `"(A)(5) All Other ITC from Inward Supplies & RCM",${report.table4_itc.itc_igst.toFixed(2)},${report.table4_itc.itc_cgst.toFixed(2)},${report.table4_itc.itc_sgst.toFixed(2)},${report.table4_itc.itc_cess.toFixed(2)}`
+    `"(A)(3) Inward Supplies Liable to Reverse Charge (RCM)",${rcmIgst.toFixed(2)},${rcmCgst.toFixed(2)},${rcmSgst.toFixed(2)},${rcmCess.toFixed(2)}`
   );
   lines.push(
-    `"(D) Ineligible ITC",${report.table4_itc.itc_ineligible.toFixed(2)},0.00,0.00,0.00`
+    `"(A)(5) All Other ITC",${otherIgst.toFixed(2)},${otherCgst.toFixed(2)},${otherSgst.toFixed(2)},${otherCess.toFixed(2)}`
+  );
+  const ineligIgst = report.table4_itc.ineligible_igst ?? report.table4_itc.itc_ineligible;
+  const ineligCgst = report.table4_itc.ineligible_cgst ?? 0;
+  const ineligSgst = report.table4_itc.ineligible_sgst ?? 0;
+  const ineligCess = report.table4_itc.ineligible_cess ?? 0;
+  lines.push(
+    `"(D) Ineligible ITC",${ineligIgst.toFixed(2)},${ineligCgst.toFixed(2)},${ineligSgst.toFixed(2)},${ineligCess.toFixed(2)}`
   );
   lines.push("");
   lines.push("--- 6.1 PAYMENT OF TAX SUMMARY ---");

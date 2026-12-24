@@ -288,10 +288,10 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                     <tr className="hover:bg-neutral-50 text-neutral-600">
                       <td className="py-2 px-4 font-sans">(b) Outward taxable supplies (zero rated exports / SEZ)</td>
                       <td className="py-2 px-3 text-right">₹{reportData.table31.zero_rated_taxable.toFixed(2)}</td>
-                      <td className="py-2 px-3 text-right">₹0.00</td>
+                      <td className="py-2 px-3 text-right">₹{(reportData.table31.zero_rated_igst || 0).toFixed(2)}</td>
                       <td className="py-2 px-3 text-right">-</td>
                       <td className="py-2 px-3 text-right">-</td>
-                      <td className="py-2 px-4 text-right">₹0.00</td>
+                      <td className="py-2 px-4 text-right">₹{(reportData.table31.zero_rated_cess || 0).toFixed(2)}</td>
                     </tr>
                     <tr className="hover:bg-neutral-50 text-neutral-600">
                       <td className="py-2 px-4 font-sans">(c) Other outward supplies (nil rated, exempted)</td>

@@ -99,6 +99,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [cart, setCart] = useState<GSTCartItem[]>([]);
+  const [gstBillMode, setGstBillMode] = useState<"SALE" | "PURCHASE">("SALE");
+  const [isReverseCharge, setIsReverseCharge] = useState(false);
 
   // Party Selection
   const [selectedPartyId, setSelectedPartyId] = useState<string>("");
@@ -587,7 +589,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       }));
 
       const payload: CreateGstInvoicePayload = {
-        invoice_type: "SALE",
+        invoice_type: gstBillMode,
         party_id: selectedPartyId ? selectedPartyId : null,
         party_name: partyName,
         invoice_date: todayStr,
@@ -618,14 +620,14 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               )
             : paymentType,
         bank_account_id: selectedBankId || null,
-        notes: notes || (paymentType === "CREDIT" ? "Credit Tax Invoice" : "GST POS Cash Sale"),
+        notes: notes || (gstBillMode === "PURCHASE" ? (isReverseCharge ? "GST RCM Purchase Voucher" : "GST Purchase Voucher (ITC)") : paymentType === "CREDIT" ? "Credit Tax Invoice" : "GST POS Cash Sale"),
         reference: refNumber.trim() || null,
         place_of_supply: placeOfSupplyDesc,
         pos_state_code: posCode,
         pos_state_name: posStateName,
         customer_gstin: customerGstin.trim().toUpperCase(),
         is_interstate: isInterstate,
-        is_reverse_charge: false,
+        is_reverse_charge: gstBillMode === "PURCHASE" && isReverseCharge,
         eway_bill_no: null,
         vehicle_no: null,
         transporter_name: null,
@@ -736,6 +738,40 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           <Receipt className="w-3.5 h-3.5" />
           <span>Bill Register ({cart.length})</span>
         </button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="inline-flex p-1 rounded-xl bg-black/[0.06] border border-black/[0.06]">
+          <button
+            type="button"
+            onClick={() => { setGstBillMode("SALE"); setIsReverseCharge(false); }}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+              gstBillMode === "SALE" ? "bg-white text-[#1D1D1F] shadow-xs" : "text-[#6E6E73]"
+            }`}
+          >
+            Sales Tax Invoice (F8)
+          </button>
+          <button
+            type="button"
+            onClick={() => setGstBillMode("PURCHASE")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+              gstBillMode === "PURCHASE" ? "bg-white text-[#0071E3] shadow-xs" : "text-[#6E6E73]"
+            }`}
+          >
+            Purchase Voucher / ITC (F9)
+          </button>
+        </div>
+        {gstBillMode === "PURCHASE" && (
+          <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isReverseCharge}
+              onChange={(e) => setIsReverseCharge(e.target.checked)}
+              className="rounded border-amber-400"
+            />
+            <span>Reverse Charge (RCM)</span>
+          </label>
+        )}
       </div>
 
       <div className="flex-1 flex flex-col lg:flex-row gap-4 min-h-0">

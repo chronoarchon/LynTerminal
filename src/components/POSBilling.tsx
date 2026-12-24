@@ -579,17 +579,16 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         const quoteItems = cart.map((ci) => {
           const rawLine = ci.unit_price * ci.quantity * (1 - ci.discount_percent / 100) * discountFactor;
           const rate = effectiveItemTaxRate(ci.tax_rate);
-          const exTaxLine = isTaxInclusive && rate > 0 ? rawLine / (1 + rate / 100) : rawLine;
-          const exTaxUnit = ci.quantity > 0 ? exTaxLine / ci.quantity : ci.unit_price;
+          const effectiveUnit = ci.quantity > 0 ? rawLine / ci.quantity : ci.unit_price;
           return {
             item_id: ci.item_id,
             item_name: ci.item_name,
             quantity: ci.quantity,
             unit: ci.unit,
-            unit_price: roundCurrency(exTaxUnit, decimals),
+            unit_price: roundCurrency(effectiveUnit, decimals),
             discount_percent: 0,
             tax_rate: rate,
-            line_total: roundCurrency(exTaxLine, decimals),
+            line_total: roundCurrency(rawLine, decimals),
           };
         });
 
@@ -686,7 +685,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         discount_amount: roundCurrency(effectiveDiscount, decimals),
         gross_discount_amount: grossDiscount,
         discount_percent: resolvedDiscount.percent,
-        tax_amount: isPurchase ? 0 : roundCurrency(taxAmount, decimals),
+        tax_amount: isPurchase && settings.tax_preset === "NO_TAX" ? 0 : roundCurrency(taxAmount, decimals),
         total_amount: roundCurrency(totalAmount, decimals),
         paid_amount: effectivePaid,
         payment_method: paymentMethodDesc,
@@ -711,7 +710,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             unit: ci.unit,
             unit_price: ci.unit_price,
             discount_percent: ci.discount_percent,
-            tax_rate: isPurchase ? 0 : effectiveItemTaxRate(ci.tax_rate),
+            tax_rate: isPurchase && settings.tax_preset === "NO_TAX" ? 0 : effectiveItemTaxRate(ci.tax_rate),
             line_total: roundCurrency(lineTotal, decimals),
             is_additional_charge: false,
           };

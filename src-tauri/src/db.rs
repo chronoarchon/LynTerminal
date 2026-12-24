@@ -595,30 +595,28 @@ impl DatabaseManager {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Create dir failed: {}", e))?;
         }
-        let tmp_dst = dst.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
-        fs::copy(src, &tmp_dst).map_err(|e| format!("Copy to temp failed: {}", e))?;
-        {
-            let check_conn = match Connection::open_with_flags(&tmp_dst, OpenFlags::SQLITE_OPEN_READ_ONLY) {
-                Ok(c) => c,
-                Err(e) => {
-                    let _ = fs::remove_file(&tmp_dst);
-                    return Err(format!("Vault verification open failed: {}", e));
-                }
-            };
-            if let Err(e) = Self::verify_sqlite_quick_check(&check_conn) {
-                drop(check_conn);
-                let _ = fs::remove_file(&tmp_dst);
-                return Err(format!("Vault verification quick_check failed: {}", e));
+        let tmp_dir = std::env::temp_dir().join(format!("lynterminal_copy_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp_dir).map_err(|e| format!("Create temp dir failed: {}", e))?;
+        let tmp_src = tmp_dir.join("source.db");
+        if let Err(e) = fs::copy(src, &tmp_src) {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err(format!("Copy to temp failed: {}", e));
+        }
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = PathBuf::from(format!("{}{}", src.display(), suffix));
+            if sidecar.exists() {
+                let _ = fs::copy(&sidecar, PathBuf::from(format!("{}{}", tmp_src.display(), suffix)));
             }
         }
-        if dst.exists() {
-            let _ = fs::remove_file(dst);
-        }
-        if let Err(e) = fs::rename(&tmp_dst, dst) {
-            let _ = fs::remove_file(&tmp_dst);
-            return Err(format!("Vault finalize rename failed: {}", e));
-        }
-        Ok(())
+        let res = (|| -> std::result::Result<(), String> {
+            let src_conn = Connection::open(&tmp_src)
+                .map_err(|e| format!("Vault verification open failed: {}", e))?;
+            Self::verify_sqlite_quick_check(&src_conn)
+                .map_err(|e| format!("Vault verification quick_check failed: {}", e))?;
+            Self::vacuum_into_verified(&src_conn, dst)
+        })();
+        let _ = fs::remove_dir_all(&tmp_dir);
+        res
     }
 
     fn create_pre_upgrade_snapshot(conn: &Connection, db_path: &Path, from_version: i32) -> Result<()> {
@@ -2299,10 +2297,14 @@ impl DatabaseManager {
         self.get_license_status()
     }
 
+    pub fn check_trial_expired(&self) -> std::result::Result<bool, String> {
+        self.get_license_status().map(|status| status.is_expired)
+    }
+
     pub fn is_trial_expired(&self) -> bool {
         match self.get_license_status() {
             Ok(status) => status.is_expired,
-            Err(_) => false,
+            Err(_) => cfg!(target_os = "windows"),
         }
     }
 

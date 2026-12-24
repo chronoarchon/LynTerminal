@@ -191,8 +191,11 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf.extend_from_slice(divider.as_bytes());
     buf.push(b'\n');
 
+    let is_credit_note = payload.invoice_type.eq_ignore_ascii_case("RETURN");
     let doc_label = if payload.invoice_type.eq_ignore_ascii_case("PURCHASE") {
         "PURCHASE BILL"
+    } else if is_credit_note {
+        "CREDIT NOTE / REFUND"
     } else if payload.tax_amount <= 0.001 {
         "BILL OF SUPPLY / POS RECEIPT"
     } else {
@@ -309,7 +312,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     );
     buf.push(b'\n');
     let due = (payload.total_amount - payload.paid_amount).max(0.0);
-    if due >= 0.01 {
+    if !is_credit_note && due >= 0.01 {
         buf.extend_from_slice(
             pad_two_col("Balance Due:", &format!("{}{:.prec$}", cur, due, prec = dec), cols).as_bytes(),
         );

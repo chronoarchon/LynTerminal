@@ -15,7 +15,6 @@ import type {
   RecordAttendancePayload,
   SalaryPayment,
   PaySalaryPayload,
-  StaffSummaryStats,
   Settings,
   BankAccount,
 } from "../types";
@@ -51,7 +50,6 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [attendanceList, setAttendanceList] = useState<EmployeeAttendance[]>([]);
   const [vouchers, setVouchers] = useState<SalaryPayment[]>([]);
-  const [stats, setStats] = useState<StaffSummaryStats | null>(null);
   const [loading, setLoading] = useState(false);
 
   const [selectedDate, setSelectedDate] = useState<string>(
@@ -119,18 +117,16 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [empData, attData, vouchData, statsData, banks] = await Promise.all([
+      const [empData, attData, vouchData, banks] = await Promise.all([
         api.listEmployees(true),
         api.listAttendance(selectedDate),
         api.listSalaryPayments(),
-        api.getStaffStats().catch(() => null),
         api.listBankAccounts().catch(() => []),
       ]);
 
       setEmployees(empData);
       setAttendanceList(attData);
       setVouchers(vouchData);
-      setStats(statsData);
       setBankAccounts(banks);
     } catch (err) {
       appleAlert({ title: "Staff Data Load Failed", message: String(err), type: "error" });
@@ -163,12 +159,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
         notes: "",
       };
       await api.recordAttendance(payload);
-      const [attData, statsData] = await Promise.all([
-        api.listAttendance(selectedDate),
-        api.getStaffStats(),
-      ]);
-      setAttendanceList(attData);
-      setStats(statsData);
+      setAttendanceList(await api.listAttendance(selectedDate));
       if (onRefreshAll) onRefreshAll();
     } catch (err) {
       alert("Error recording attendance: " + err);
@@ -191,19 +182,13 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
         });
         completed++;
       }
-      const [attData, statsData] = await Promise.all([
-        api.listAttendance(selectedDate),
-        api.getStaffStats(),
-      ]);
-      setAttendanceList(attData);
-      setStats(statsData);
+      setAttendanceList(await api.listAttendance(selectedDate));
       if (onRefreshAll) onRefreshAll();
     } catch (err) {
       appleAlert({ title: "Bulk Attendance Partially Saved", message: `${completed} of ${activeStaff.length} staff marked present. ${String(err)}`, type: "error" });
     } finally {
       try {
         setAttendanceList(await api.listAttendance(selectedDate));
-        setStats(await api.getStaffStats());
       } catch (error) {
         appleAlert({ title: "Attendance Reload Failed", message: String(error), type: "error" });
       }
@@ -410,7 +395,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
           { label: "Net Payable", value: formatCurrency(payroll.netPayable) },
         ].map((kpi) => <div key={kpi.label} className="apple-card p-4 rounded-2xl"><div className="text-[11px] font-medium text-[#86868B]">{kpi.label}</div><div className="text-xl font-bold font-mono mt-1">{kpi.value}</div></div>)}
       </div>
-      <p className="text-xs text-neutral-500">Active staff for {payrollMonth}: base + recorded overtime/bonus ({formatCurrency(payroll.bonus)}) minus recorded advances/deductions and paid salaries ({formatCurrency(payroll.paid)}). Present on {selectedDate}: {stats?.present_today ?? attendanceList.filter((entry) => entry.status === "PRESENT").length}.</p>
+      <p className="text-xs text-neutral-500">Active staff for {payrollMonth}: base + recorded overtime/bonus ({formatCurrency(payroll.bonus)}) minus recorded advances/deductions and paid salaries ({formatCurrency(payroll.paid)}). Present on {selectedDate}: {attendanceList.filter((entry) => entry.status === "PRESENT" || entry.status === "HALF_DAY").length}.</p>
 
       {/* Segmented Switcher & Date Picker */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl apple-card shrink-0">

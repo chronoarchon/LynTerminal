@@ -270,7 +270,7 @@ export interface DaybookEntry {
   date: string;
   reference: string;
   title: string;
-  entry_type: "SALE" | "PURCHASE" | "PAYMENT_IN" | "PAYMENT_OUT" | "EXPENSE" | "SALARY" | "TRANSFER" | "LOAN_DRAWDOWN" | "LOAN_REPAYMENT";
+  entry_type: "SALE" | "PURCHASE" | "RETURN" | "PAYMENT_IN" | "PAYMENT_OUT" | "EXPENSE" | "SALARY" | "TRANSFER" | "DEPOSIT" | "CAPITAL_INJECTION" | "LOAN_DRAWDOWN" | "LOAN_REPAYMENT";
   cash_in: number;
   cash_out: number;
   bank_in?: number;

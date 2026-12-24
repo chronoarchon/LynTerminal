@@ -363,7 +363,7 @@ mod v170_unit_tests {
             VALUES ('e1', 'EST-00001', 'Walk-in', '2026-12-01', '2026-12-31', 270, 0, 270, 'DRAFT', '', '')", []).unwrap();
         conn.execute("INSERT INTO estimate_items (id, estimate_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total)
             VALUES ('ei1', 'e1', 'A', 1, 'pcs', 100, 0, 0, 100), ('ei2', 'e1', 'B', 1, 'pcs', 200, 0, 0, 200)", []).unwrap();
-        let invoice = commands::convert_estimate_to_invoice_internal(&mut conn, "e1".into(), "Credit".into()).unwrap();
+        let invoice = commands::convert_estimate_to_invoice_internal(&mut conn, "e1".into(), "Cash".into()).unwrap();
         let (sum, discounts): (f64, f64) = conn.query_row(
             "SELECT SUM(line_total), SUM(discount_percent) FROM invoice_items WHERE invoice_id = ?1",
             params![invoice.id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
@@ -380,7 +380,7 @@ mod v170_unit_tests {
             VALUES ('e-gst', 'EST-00001', 'Walk-in', '2026-12-01', '2026-12-31', 270, 36.9, 306.9, 'DRAFT', '', '')", []).unwrap();
         conn.execute("INSERT INTO estimate_items (id, estimate_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total)
             VALUES ('eg1', 'e-gst', 'A', 1, 'pcs', 100, 0, 5, 105), ('eg2', 'e-gst', 'B', 1, 'pcs', 200, 0, 18, 236)", []).unwrap();
-        let invoice = commands::convert_estimate_to_invoice_internal(&mut conn, "e-gst".into(), "Credit".into()).unwrap();
+        let invoice = commands::convert_estimate_to_invoice_internal(&mut conn, "e-gst".into(), "Cash".into()).unwrap();
         let (taxable, tax, total): (f64, f64, f64) = conn.query_row(
             "SELECT SUM(taxable_amount), SUM(cgst_amount + sgst_amount + igst_amount), SUM(line_total) FROM gst_invoice_items WHERE invoice_id = ?1",
             params![invoice.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
@@ -488,7 +488,7 @@ mod v170_unit_tests {
             gross_discount_amount: 0.0, discount_percent: 0.0, total_tax: 23.0,
             cgst_amount: 11.5, sgst_amount: 11.5, igst_amount: 0.0,
             cess_amount: 0.0, round_off: 0.0, total_amount: 223.0,
-            paid_amount: 0.0, payment_method: "Credit".into(), notes: "".into(),
+            paid_amount: 0.0, payment_method: "Cash".into(), notes: "".into(),
             reference: None, place_of_supply: "27-Maharashtra".into(),
             pos_state_code: "27".into(), pos_state_name: "Maharashtra".into(),
             customer_gstin: "27AABCU9603R1ZN".into(), is_interstate: false,
@@ -861,7 +861,7 @@ mod v170_unit_tests {
                 round_off: 0.0,
                 total_amount: 1000.0,
                 paid_amount: 0.0,
-                payment_method: "Credit".into(),
+                payment_method: "Cash".into(),
                 notes: "".into(),
                 reference: None,
                 place_of_supply: "27-Maharashtra".into(),

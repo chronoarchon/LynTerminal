@@ -18,9 +18,25 @@ export function useNotifications(items: Item[], parties: Party[], enabled: boole
   const [reminders, setReminders] = useState(() => parseReminders(readStorage(REMINDERS_KEY)));
   const [readIds, setReadIds] = useState(() => parseReadAlerts(readStorage(READ_ALERTS_KEY)));
   const [chimeEnabled, setChimeEnabled] = useState(() => readStorage(CHIME_KEY) === "true");
+  const [pendingChime, setPendingChime] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [error, setError] = useState("");
   const audio = useRef<AudioContext | null>(null);
+  const playChime = useCallback(() => {
+    const context = audio.current;
+    if (!context || context.state !== "running") return false;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.frequency.value = 880;
+    gain.gain.setValueAtTime(0.12, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.7);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.7);
+    oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+    return true;
+  }, []);
   const write = useCallback((key: string, value: unknown) => {
     try { localStorage.setItem(key, JSON.stringify(value)); setError(""); return true; }
     catch { setError("Changes could not be saved. Local storage may be full or unavailable."); return false; }
@@ -46,22 +62,15 @@ export function useNotifications(items: Item[], parties: Party[], enabled: boole
   useEffect(() => {
     if (!enabled) return;
     const due = reminders.filter((reminder) => !reminder.completed && !reminder.notified && reminderDueAt(reminder) <= now);
-    if (!due.length) return;
-    if (chimeEnabled && audio.current?.state === "running") {
-      const context = audio.current;
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      oscillator.frequency.value = 880;
-      gain.gain.setValueAtTime(0.12, context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.7);
-      oscillator.connect(gain);
-      gain.connect(context.destination);
-      oscillator.start();
-      oscillator.stop(context.currentTime + 0.7);
-      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+    if (due.length > 0) {
+      if (chimeEnabled) {
+        if (!playChime()) setPendingChime(true);
+      }
+      updateReminders(reminders.map((reminder) => due.some((entry) => entry.id === reminder.id) ? { ...reminder, notified: true } : reminder));
+    } else if (pendingChime && chimeEnabled && playChime()) {
+      setPendingChime(false);
     }
-    updateReminders(reminders.map((reminder) => due.some((entry) => entry.id === reminder.id) ? { ...reminder, notified: true } : reminder));
-  }, [reminders, now, chimeEnabled, enabled, updateReminders]);
+  }, [reminders, now, chimeEnabled, enabled, pendingChime, playChime, updateReminders]);
   const toggleChime = async () => {
     const next = !chimeEnabled;
     if (next) {

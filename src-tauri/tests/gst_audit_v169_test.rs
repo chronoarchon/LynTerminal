@@ -321,9 +321,10 @@ fn test_gstr1_mixed_rate_fractional_slabs_returns_and_cancelled() {
     let gstr1 = get_gstr1_report_internal(&conn, "2026-11-01", "2026-11-30").unwrap();
     // Cancelled invoice excluded from taxable, included in doc_summary cancelled_count
     assert!((gstr1.total_taxable - 11500.0).abs() < 0.01);
-    assert_eq!(gstr1.doc_summary[0].total_count, 3);
-    assert_eq!(gstr1.doc_summary[0].cancelled_count, 1);
-    assert_eq!(gstr1.doc_summary[0].net_count, 2);
+    let outward_docs: Vec<_> = gstr1.doc_summary.iter().filter(|d| d.doc_type.starts_with("Invoices for Outward Supply")).collect();
+    assert_eq!(outward_docs.iter().map(|d| d.total_count).sum::<usize>(), 3);
+    assert_eq!(outward_docs.iter().map(|d| d.cancelled_count).sum::<usize>(), 1);
+    assert_eq!(outward_docs.iter().map(|d| d.net_count).sum::<usize>(), 2);
 
     // B2CS must have separate 0%, 0.25%, and 18% slabs (NO blended rate!)
     let has_025 = gstr1.b2cs.iter().any(|b| (b.tax_rate - 0.25).abs() < 0.001);

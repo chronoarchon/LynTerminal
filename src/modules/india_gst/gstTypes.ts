@@ -241,6 +241,7 @@ export interface Gstr1B2csSummary {
   cgst_amount: number;
   sgst_amount: number;
   cess_amount: number;
+  supply_type?: string;
 }
 
 export interface Gstr1HsnSummary {
@@ -255,6 +256,7 @@ export interface Gstr1HsnSummary {
   cgst_amount: number;
   sgst_amount: number;
   cess_amount: number;
+  supply_type?: string;
 }
 
 export interface Gstr1DocSummary {
@@ -292,6 +294,8 @@ export interface Gstr3bTable31 {
   outward_sgst: number;
   outward_cess: number;
   zero_rated_taxable: number;
+  zero_rated_igst?: number;
+  zero_rated_cess?: number;
   nil_exempt_taxable: number;
   reverse_charge_taxable: number;
   reverse_charge_igst?: number;
@@ -306,6 +310,17 @@ export interface Gstr3bTable4Itc {
   itc_sgst: number;
   itc_cess: number;
   itc_ineligible: number;
+  rcm_itc_igst?: number;
+  rcm_itc_cgst?: number;
+  rcm_itc_sgst?: number;
+  rcm_itc_cess?: number;
+  ineligible_igst?: number;
+  ineligible_cgst?: number;
+  ineligible_sgst?: number;
+  ineligible_cess?: number;
+  itc_reversal_igst?: number;
+  itc_reversal_cgst?: number;
+  itc_reversal_sgst?: number;
 }
 
 export interface Gstr3bReportData {

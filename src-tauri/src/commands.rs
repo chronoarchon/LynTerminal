@@ -1488,7 +1488,7 @@ pub fn create_invoice(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<InvoiceDetail, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
-    if app.db.is_trial_expired() {
+    if app.db.check_trial_expired()? {
         return Err("7-Day Free Trial has expired. Please acquire and activate a perpetual commercial license to issue new sales and invoices.".into());
     }
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
@@ -1685,6 +1685,9 @@ fn escape_pdf_str(s: &str) -> String {
             '฿' => out.push_str("THB "),
             _ => out.push(' '),
         }
+    }
+    if !s.trim().is_empty() && out.trim().is_empty() {
+        return "[Unicode Item — Use Print/Export PDF]".to_string();
     }
     out
 }
@@ -2499,7 +2502,7 @@ pub fn record_payment_internal(
     }
 
     // If attached to an invoice, update paid_amount & status (capped at due, excess spills FIFO); otherwise FIFO-allocate across open bills
-    if let Some(ref inv_id) = payment.invoice_id {
+            if let Some(ref inv_id) = payment.invoice_id {
         let (total, paid): (f64, f64) = tx
             .query_row(
                 "SELECT total_amount, paid_amount FROM invoices WHERE id = ?1",
@@ -2514,9 +2517,11 @@ pub fn record_payment_internal(
 
         if alloc > 0.005 {
             let new_paid = ((paid + alloc).min(total) * 100.0).round() / 100.0;
-            let new_status = if new_paid >= total - 0.01 {
+            let new_paid_cents = (new_paid * 100.0).round() as i64;
+            let total_cents = (total * 100.0).round() as i64;
+            let new_status = if new_paid_cents >= total_cents {
                 "PAID"
-            } else if new_paid > 0.01 {
+            } else if new_paid_cents > 0 {
                 "PARTIAL"
             } else {
                 "UNPAID"
@@ -2580,7 +2585,7 @@ pub fn record_payment_internal(
                 }
                 let b_alloc = excess.min(b_due);
                 let b_new_paid = ((paid_amt + b_alloc) * 100.0).round() / 100.0;
-                let b_new_status = if b_new_paid >= total_amt - 0.01 { "PAID" } else { "PARTIAL" };
+                let b_new_status = if (b_new_paid * 100.0).round() as i64 >= (total_amt * 100.0).round() as i64 { "PAID" } else { "PARTIAL" };
                 tx.execute(
                     "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
                     params![b_new_paid, b_new_status, bill_id],
@@ -2613,7 +2618,7 @@ pub fn record_payment_internal(
                      WHERE party_id = ?1
                        AND invoice_type = ?2
                        AND status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
-                       AND (total_amount - paid_amount) > 0.01
+                       AND (total_amount - paid_amount) >= 0.005
                      ORDER BY invoice_date ASC, created_at ASC",
                 )
                 .map_err(|e| e.to_string())?;
@@ -5304,13 +5309,31 @@ pub fn void_or_delete_invoice_internal(
         };
 
         // 1. Reverse stock movements!
+        let invoice_had_movements: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM stock_movements WHERE reference_id = ?1)",
+                params![invoice_number],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
         for (item_id_opt, item_name, qty) in &items {
             if let Some(it_id) = item_id_opt.as_ref() {
-                let is_service: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id=?1 AND is_service=1)",
-                    [it_id], |r| r.get(0),
-                ).map_err(|e| e.to_string())?;
-                if is_service { continue; }
+                if invoice_had_movements {
+                    let line_moved: bool = tx
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM stock_movements WHERE reference_id = ?1 AND item_id = ?2)",
+                            params![invoice_number, it_id],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(false);
+                    if !line_moved { continue; }
+                } else {
+                    let is_service: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id=?1 AND is_service=1)",
+                        [it_id], |r| r.get(0),
+                    ).map_err(|e| e.to_string())?;
+                    if is_service { continue; }
+                }
                 if invoice_type == "SALE" {
                     tx.execute(
                         "UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2",
@@ -5450,7 +5473,30 @@ pub fn void_or_delete_invoice_internal(
                     }
                 }
 
-                let mut remaining_to_refund = paid_amount;
+                let null_payment_settled: f64 = tx
+                    .query_row(
+                        "SELECT COALESCE(SUM(settled_amount), 0.0) FROM bill_settlements WHERE invoice_id = ?1 AND payment_id IS NULL",
+                        params![invoice_id],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0.0);
+                if null_payment_settled > 0.0001
+                    && let Some(p_id) = party_id.as_ref()
+                {
+                    if invoice_type == "SALE" {
+                        tx.execute(
+                            "UPDATE parties SET current_balance = current_balance - ?1 WHERE id = ?2",
+                            params![null_payment_settled, p_id],
+                        ).ok();
+                    } else if invoice_type == "PURCHASE" || invoice_type == "RETURN" {
+                        tx.execute(
+                            "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
+                            params![null_payment_settled, p_id],
+                        ).ok();
+                    }
+                }
+
+                let mut remaining_to_refund = (paid_amount - null_payment_settled).max(0.0);
                 let mut actual_chunks: Vec<(f64, String, Option<String>, bool)> = Vec::new();
                 for (amt, method, bid, from_payments) in refund_chunks {
                     if remaining_to_refund <= 0.005 {
@@ -5524,6 +5570,40 @@ pub fn void_or_delete_invoice_internal(
                         ).map_err(|e| e.to_string())?;
                     }
                 }
+            }
+
+            if invoice_type == "PURCHASE" {
+                let dn_id = Uuid::new_v4().to_string();
+                let next_dn = reserve_sequence_number(&tx, "purchase_returns", "return_number", "DN-")?;
+                let dn_number = format!("DN-{:05}", next_dn);
+                tx.execute(
+                    "INSERT INTO purchase_returns (id, return_number, party_id, party_name, return_date, total_amount, reason, notes, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        dn_id,
+                        dn_number,
+                        party_id.as_deref(),
+                        party_name,
+                        today,
+                        total_amount,
+                        reason,
+                        format!("Return of Purchase [{}]", invoice_number),
+                        now,
+                    ],
+                ).map_err(|e| e.to_string())?;
+
+                tx.execute(
+                    "INSERT INTO purchase_return_items (id, return_id, item_id, item_name, quantity, unit, unit_price, line_total, tax_rate, tax_amount)
+                     SELECT lower(hex(randomblob(16))), ?1, ii.item_id, ii.item_name, ii.quantity, ii.unit, ii.unit_price,
+                            COALESCE(gii.line_total, ii.line_total),
+                            ii.tax_rate,
+                            COALESCE(gii.cgst_amount + gii.sgst_amount + gii.igst_amount,
+                                     CASE WHEN ii.tax_rate > 0 THEN ROUND(ii.line_total * ii.tax_rate / 100.0, 2) ELSE 0.0 END)
+                     FROM invoice_items ii
+                     LEFT JOIN gst_invoice_items gii ON gii.id = ii.id
+                     WHERE ii.invoice_id = ?2",
+                    params![dn_id, invoice_id],
+                ).map_err(|e| e.to_string())?;
             }
 
             if credit_note.is_none() {
@@ -5977,10 +6057,25 @@ pub fn transfer_godown_stock_internal(
                AND (
                    (TRIM(?3) != '' AND sku = ?3)
                    OR (TRIM(?4) != '' AND barcode = ?4)
-                   OR (TRIM(?3) = '' AND TRIM(?4) = '' AND LOWER(TRIM(name)) = LOWER(TRIM(?5)) AND LOWER(TRIM(unit)) = LOWER(TRIM(?6)))
+                   OR (
+                       TRIM(?3) = '' AND TRIM(?4) = ''
+                       AND LOWER(TRIM(name)) = LOWER(TRIM(?5))
+                       AND LOWER(TRIM(unit)) = LOWER(TRIM(?6))
+                       AND COALESCE(LOWER(TRIM(size)), '') = LOWER(TRIM(?7))
+                       AND COALESCE(LOWER(TRIM(brand)), '') = LOWER(TRIM(?8))
+                   )
                )
              LIMIT 1",
-            params![to_godown, payload.item_id, sku, barcode, item_name, unit],
+            params![
+                to_godown,
+                payload.item_id,
+                sku,
+                barcode,
+                item_name,
+                unit,
+                size.as_deref().unwrap_or(""),
+                brand.as_deref().unwrap_or(""),
+            ],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok();
@@ -6526,6 +6621,9 @@ pub fn convert_estimate_to_invoice_internal(
         let is_paid = !((upper_pm.contains("CREDIT") && !upper_pm.contains("CREDIT CARD"))
             || upper_pm.contains("UDHAAR")
             || upper_pm.contains("UDHAR"));
+        if !is_paid && estimate.party_id.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            return Err("Select or link a customer before converting a quotation on credit.".into());
+        }
         let paid_amount = if is_paid { total_amount } else { 0.0 };
         validate_explicit_payment_split(&payment_method, paid_amount)?;
         let status = if is_paid { "PAID" } else { "CREDIT" };
@@ -6902,7 +7000,7 @@ pub fn convert_estimate_to_invoice(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<Invoice, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
-    if app.db.is_trial_expired() {
+    if app.db.check_trial_expired()? {
         return Err("7-Day Free Trial has expired. Please acquire and activate a perpetual commercial license to issue new sales and invoices.".into());
     }
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
@@ -6922,6 +7020,7 @@ pub fn get_customer_aging_analysis(
 ) -> Result<Vec<CustomerAging>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut stmt = conn
         .prepare(
@@ -7336,6 +7435,7 @@ pub fn list_bank_accounts(
 ) -> Result<Vec<BankAccount>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut stmt = conn
         .prepare(
@@ -7943,6 +8043,21 @@ pub fn save_business_loan(
         .unwrap_or(false);
 
     if has_txs {
+        let (persisted_principal, persisted_balance): (f64, f64) = tx
+            .query_row(
+                "SELECT principal_amount, current_balance FROM business_loans WHERE id = ?1",
+                params![loan.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        let derived_status = if (persisted_balance * 100.0).round() <= 0.0 {
+            "PAID_OFF".to_string()
+        } else {
+            "ACTIVE".to_string()
+        };
+        loan.principal_amount = persisted_principal;
+        loan.current_balance = persisted_balance;
+        loan.status = derived_status;
         tx.execute(
             "UPDATE business_loans SET
                 loan_name = ?1,
@@ -8095,6 +8210,11 @@ pub fn create_business_loan_with_drawdown_internal(
     )
     .map_err(|e| e.to_string())?;
 
+    let drawdown_ts = if !payload.disbursed_date.trim().is_empty() {
+        format!("{}T00:00:00", payload.disbursed_date.trim())
+    } else {
+        now.clone()
+    };
     tx.execute(
         "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp, principal_amount, interest_amount)
          VALUES (?1, ?2, 'DRAWDOWN', ?3, ?4, ?5, 'Initial loan disbursement', ?6, ?7, 0.0)",
@@ -8104,7 +8224,7 @@ pub fn create_business_loan_with_drawdown_internal(
             if is_cash { "CASH" } else { "BANK" },
             bank_id,
             principal,
-            now,
+            drawdown_ts,
             principal,
         ],
     )
@@ -8292,13 +8412,45 @@ pub fn pay_supplier_bill_internal(
         .map(str::to_string)
         .unwrap_or_else(|| Local::now().format("%Y-%m-%d").to_string());
 
+    let target_bill: Option<(f64, f64)> = if let Some(ref inv_id) = payload.invoice_id {
+        let (total, paid, inv_type, inv_party_id, inv_status): (f64, f64, String, Option<String>, String) = tx
+            .query_row(
+                "SELECT total_amount, paid_amount, invoice_type, party_id, status FROM invoices WHERE id = ?1",
+                params![inv_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .map_err(|_| "Selected purchase invoice does not exist".to_string())?;
+
+        if inv_type != "PURCHASE" {
+            return Err("Selected invoice is not a purchase bill".into());
+        }
+        if inv_party_id.as_deref() != Some(payload.party_id.as_str()) {
+            return Err("Selected purchase invoice belongs to a different supplier".into());
+        }
+        if matches!(inv_status.as_str(), "RETURNED" | "CANCELLED") {
+            return Err("Cannot settle a returned or cancelled purchase bill".into());
+        }
+        Some((total, paid))
+    } else {
+        None
+    };
+
+    let is_multi_bill_spill = target_bill
+        .map(|(t, p)| payload.amount > (t - p).max(0.0) + 0.005)
+        .unwrap_or(false);
+    let stored_payment_invoice_id = if is_multi_bill_spill {
+        None
+    } else {
+        payload.invoice_id.as_deref()
+    };
+
     tx.execute(
         "INSERT INTO payments (id, invoice_id, party_id, party_name, amount,
                               payment_type, payment_method, payment_date, reference, notes, bank_account_id)
          VALUES (?1, ?2, ?3, ?4, ?5, 'OUT', ?6, ?7, ?8, ?9, ?10)",
         params![
             payment_id,
-            payload.invoice_id,
+            stored_payment_invoice_id,
             payload.party_id,
             payload.party_name,
             payload.amount,
@@ -8321,40 +8473,27 @@ pub fn pay_supplier_bill_internal(
     // Deduct from bank account for any bank/card/UPI/transfer tender, falling back to primary bank account
     if bank_part > 0.0 {
         if let Some(ref bid) = payload.bank_account_id {
-            tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
-                params![bank_part, bid],
-            )
-            .ok();
+            let updated = tx
+                .execute(
+                    "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
+                    params![bank_part, bid],
+                )
+                .map_err(|e| e.to_string())?;
+            if updated != 1 {
+                return Err("Selected bank account does not exist".into());
+            }
         } else {
             let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![bank_part, primary_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
         }
     }
 
     // Update specific purchase bill (capped at due, excess spills FIFO) OR FIFO-allocate across unpaid/partial PURCHASE bills
-    if let Some(ref inv_id) = payload.invoice_id {
-        let (total, paid, inv_type, inv_party_id, inv_status): (f64, f64, String, Option<String>, String) = tx
-            .query_row(
-                "SELECT total_amount, paid_amount, invoice_type, party_id, status FROM invoices WHERE id = ?1",
-                params![inv_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .map_err(|_| "Selected purchase invoice does not exist".to_string())?;
-
-        if inv_type != "PURCHASE" {
-            return Err("Selected invoice is not a purchase bill".into());
-        }
-        if inv_party_id.as_deref() != Some(payload.party_id.as_str()) {
-            return Err("Selected purchase invoice belongs to a different supplier".into());
-        }
-        if matches!(inv_status.as_str(), "RETURNED" | "CANCELLED") {
-            return Err("Cannot settle a returned or cancelled purchase bill".into());
-        }
+    if let (Some(inv_id), Some((total, paid))) = (&payload.invoice_id, target_bill) {
 
         let due = (total - paid).max(0.0);
         let alloc = payload.amount.min(due);
@@ -8362,9 +8501,11 @@ pub fn pay_supplier_bill_internal(
 
         if alloc > 0.005 {
             let new_paid = ((paid + alloc).min(total) * 100.0).round() / 100.0;
-            let new_status = if new_paid >= total - 0.01 {
+            let new_paid_cents = (new_paid * 100.0).round() as i64;
+            let total_cents = (total * 100.0).round() as i64;
+            let new_status = if new_paid_cents >= total_cents {
                 "PAID"
-            } else if new_paid > 0.01 {
+            } else if new_paid_cents > 0 {
                 "PARTIAL"
             } else {
                 "UNPAID"
@@ -8424,7 +8565,9 @@ pub fn pay_supplier_bill_internal(
                 }
                 let b_alloc = excess.min(b_due);
                 let b_new_paid = ((paid_amt + b_alloc) * 100.0).round() / 100.0;
-                let b_new_status = if b_new_paid >= total_amt - 0.01 { "PAID" } else { "PARTIAL" };
+                let b_new_paid_cents = (b_new_paid * 100.0).round() as i64;
+                let b_total_cents = (total_amt * 100.0).round() as i64;
+                let b_new_status = if b_new_paid_cents >= b_total_cents { "PAID" } else { "PARTIAL" };
                 tx.execute(
                     "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
                     params![b_new_paid, b_new_status, bill_id],
@@ -8455,7 +8598,7 @@ pub fn pay_supplier_bill_internal(
                      WHERE party_id = ?1
                        AND invoice_type = 'PURCHASE'
                        AND status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
-                       AND (total_amount - paid_amount) > 0.01
+                       AND (total_amount - paid_amount) >= 0.005
                      ORDER BY invoice_date ASC, created_at ASC",
                 )
                 .map_err(|e| e.to_string())?;
@@ -9160,18 +9303,22 @@ pub fn pay_salary_internal(
     let (_, bank_part) = parse_payment_liquidity(&payload.payment_source, payload.amount);
     if bank_part > 0.0 {
         if let Some(ref bid) = payload.bank_account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            tx.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
-                params![bank_part, bid],
-            )
-            .ok();
+            let updated = tx
+                .execute(
+                    "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
+                    params![bank_part, bid],
+                )
+                .map_err(|e| e.to_string())?;
+            if updated != 1 {
+                return Err("Selected bank account does not exist".into());
+            }
         } else {
             let primary_id = ensure_primary_bank_account(&tx);
             tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![bank_part, primary_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
         }
     }
 
