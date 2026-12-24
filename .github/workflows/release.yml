@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      publish_linux_tag:
+        description: 'Optional existing GitHub release tag (e.g. v1.8.3) to upload Linux packages to'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -102,13 +107,32 @@ jobs:
 
       - name: Verify Release Binary (Keygen Stripped) & Stage OS Packages (Linux)
         if: matrix.platform == 'ubuntu-22.04' && (github.event_name == 'workflow_dispatch' && inputs.build_linux == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISH_TAG: ${{ inputs.publish_linux_tag }}
         run: |
           set -euo pipefail
           bun run release verify-binary src-tauri/target/release/lynterminal
           mkdir -p staging
           gzip -9 -c src-tauri/target/release/lynterminal > staging/lynterminal.gz
           find src-tauri/target/release/bundle -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" \) -exec cp {} staging/ \;
-          ls -lh staging/
+          echo "=== Verifying .deb install & shared libraries ==="
+          sudo dpkg -i staging/*.deb
+          test -x /usr/bin/lynterminal
+          ldd /usr/bin/lynterminal | grep -q "libwebkit2gtk-4.1"
+          ! ldd /usr/bin/lynterminal | grep -q "not found"
+          sudo dpkg -r lynterminal
+          echo "=== Linux Package Sizes & SHA256 ==="
+          stat -c '%n %s' staging/*
+          (cd staging && sha256sum lynterminal.gz *.deb *.rpm)
+          if [ -n "${PUBLISH_TAG}" ]; then
+            echo "=== Publishing Linux packages to ${PUBLISH_TAG} ==="
+            if gh release download "${PUBLISH_TAG}" -p "SHA256SUMS.txt" -D /tmp/relsums 2>/dev/null; then
+              grep -v -E 'lynterminal\.gz|\.deb$|\.rpm$' /tmp/relsums/SHA256SUMS.txt > staging/SHA256SUMS.txt || true
+            fi
+            (cd staging && sha256sum lynterminal.gz *.deb *.rpm >> SHA256SUMS.txt)
+            gh release upload "${PUBLISH_TAG}" --clobber staging/*
+          fi
 
       - name: Verify Release Binary (Keygen Stripped) & Stage OS Packages (Windows)
         if: matrix.platform == 'windows-latest'
