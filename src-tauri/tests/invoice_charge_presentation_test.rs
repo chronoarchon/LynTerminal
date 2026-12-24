@@ -62,6 +62,7 @@ fn thermal_receipt_lists_charges_below_items_total() {
     let settings = Settings {
         tax_mode: "INCLUSIVE".into(),
         currency_code: "INR".into(),
+        currency_symbol: "₹".into(),
         ..Settings::default()
     };
     let payload = ReceiptPrintPayload {
