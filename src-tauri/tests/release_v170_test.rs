@@ -679,6 +679,7 @@ fn test_v170_escpos_58mm_80mm_and_settings_defaults() {
     assert!(!simple.contains("GST:"));
 
     settings.tax_preset = "INDIA_GST".into();
+    settings.tax_name = "GST".into();
     let mut gst_payload = payload;
     gst_payload.force_show_tax = true;
     let gst_receipt = String::from_utf8_lossy(&format_escpos_receipt(&settings, &gst_payload)).into_owned();
