@@ -281,7 +281,7 @@ mod v170_unit_tests {
 
     fn configure_test_gst(conn: &Connection) {
         conn.execute("UPDATE gst_settings SET is_enabled = 1, gstin = '27AABCU9603R1ZN', legal_name = 'Test Store', state_code = '27', state_name = 'Maharashtra' WHERE id = 1", []).unwrap();
-        conn.execute("UPDATE settings SET tax_mode = 'EXCLUSIVE' WHERE id = 1", []).unwrap();
+        conn.execute("UPDATE settings SET currency_code = 'INR', tax_mode = 'EXCLUSIVE' WHERE id = 1", []).unwrap();
     }
 
     #[test]
@@ -608,7 +608,7 @@ mod v170_unit_tests {
     fn test_gstr3b_rcm_composition_and_debit_note_itc() {
         let db = DatabaseManager::in_memory().expect("in_memory db");
         let mut conn = db.conn.lock().unwrap();
-        conn.execute("UPDATE settings SET tax_mode = 'EXCLUSIVE' WHERE id = 1", []).unwrap();
+        conn.execute("UPDATE settings SET currency_code = 'INR', tax_mode = 'EXCLUSIVE' WHERE id = 1", []).unwrap();
 
         gst::save_gst_settings_internal(
             &conn,
