@@ -38,7 +38,7 @@ jobs:
         include:
           - platform: 'ubuntu-22.04'
             artifact_name: 'linux-packages'
-            args: '--bundles deb,rpm'
+            args: '--bundles deb,rpm --config {"bundle":{"createUpdaterArtifacts":false}}'
           - platform: 'windows-latest'
             artifact_name: 'windows-packages'
             args: '--bundles nsis,msi'
