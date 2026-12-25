@@ -665,6 +665,40 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     docGroups.set(docNum, group);
   }
 
+  const expGroups = new Map<string, any[]>();
+  for (const inv of report.exports ?? []) {
+    const expTyp = inv.igst_amount > 0 ? "WPAY" : "WOPAY";
+    const datePart = (inv.invoice_date || "").split("T")[0].slice(0, 10);
+    const idt = datePart.split("-").reverse().join("-");
+    const itms = inv.rate_items?.length
+      ? inv.rate_items.map((sl) => ({
+          txval: Math.abs(sl.taxable_value),
+          rt: sl.tax_rate,
+          iamt: Math.abs(sl.igst_amount),
+          csamt: Math.abs(sl.cess_amount),
+        }))
+      : [
+          {
+            txval: Math.abs(inv.taxable_value),
+            rt: inv.taxable_value > 0 ? Math.round((inv.igst_amount / inv.taxable_value) * 10000) / 100 : 0,
+            iamt: Math.abs(inv.igst_amount),
+            csamt: Math.abs(inv.cess_amount),
+          },
+        ];
+    const list = expGroups.get(expTyp) || [];
+    list.push({
+      inum: inv.invoice_number,
+      idt,
+      val: Math.abs(inv.invoice_value),
+      itms,
+    });
+    expGroups.set(expTyp, list);
+  }
+  const expFormatted = Array.from(expGroups.entries()).map(([exp_typ, inv]) => ({
+    exp_typ,
+    inv,
+  }));
+
   const portalPayload: Record<string, any> = {
     gstin: report.gstin,
     fp: report.fp,
@@ -673,6 +707,7 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     b2b: b2bFormatted,
     b2cl: b2clFormatted,
     b2cs: b2csFormatted,
+    ...(expFormatted.length > 0 ? { exp: expFormatted } : {}),
     ...(nilFormatted ? { nil: nilFormatted } : {}),
     ...(cdnrFormatted.length > 0 ? { cdnr: cdnrFormatted } : {}),
     ...(cdnurFormatted.length > 0 ? { cdnur: cdnurFormatted } : {}),

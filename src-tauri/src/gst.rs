@@ -547,6 +547,8 @@ pub struct Gstr1ReportData {
     pub nil_exempt_intra: f64,
     #[serde(default)]
     pub nil_exempt_inter: f64,
+    #[serde(default)]
+    pub exports: Vec<Gstr1B2bInvoice>,
 }
 
 // ----------------------------------------------------------------------------
@@ -2420,7 +2422,8 @@ pub fn get_gstr1_report_internal(
                     COALESCE(g.cess_amount, 0.0),
                     COALESCE(source.invoice_date, i.invoice_date),
                     COALESCE(source.total_amount, i.total_amount),
-                    COALESCE(i.tax_mode, '')
+                    COALESCE(i.tax_mode, ''),
+                    COALESCE(gp.gst_type, '')
              FROM invoices i
              LEFT JOIN invoices source ON i.return_of_invoice_id = source.id
              LEFT JOIN gst_invoices g ON i.id = g.invoice_id
@@ -2491,12 +2494,14 @@ pub fn get_gstr1_report_internal(
                 r.get::<_, String>(20)?,
                 r.get::<_, f64>(21)?,
                 r.get::<_, String>(22)?,
+                r.get::<_, String>(23)?,
             ))
         })
         .map_err(|e| e.to_string())?;
 
     let mut b2b = Vec::new();
     let mut b2cl = Vec::new();
+    let mut exports = Vec::new();
     type B2csAmounts = (f64, f64, f64, f64, f64);
     let mut b2cs_map: std::collections::HashMap<(String, i64), B2csAmounts> =
         std::collections::HashMap::new();
@@ -2537,6 +2542,7 @@ pub fn get_gstr1_report_internal(
             source_date,
             source_total,
             inv_tax_mode,
+            party_gst_type,
         ) = row.map_err(|e| e.to_string())?;
         let row_inclusive = if inv_tax_mode.trim().is_empty() {
             is_tax_inclusive
@@ -2617,7 +2623,29 @@ pub fn get_gstr1_report_internal(
         }
         let rate_items: Vec<Gstr1RateItem> = by_rate.into_values().collect();
 
-        if has_valid_gstin {
+        let is_export_supply = (party_gst_type.eq_ignore_ascii_case("OVERSEAS")
+            || party_gst_type.eq_ignore_ascii_case("SEZ")
+            || place_of_supply.starts_with("96"))
+            && inv_type != "RETURN";
+
+        if is_export_supply {
+            exports.push(Gstr1B2bInvoice {
+                customer_gstin: cust_gstin.trim().to_string(),
+                customer_name: party_name,
+                invoice_number: inv_number,
+                invoice_date: inv_date,
+                invoice_value: sign * total_amt,
+                place_of_supply,
+                reverse_charge: "N".into(),
+                invoice_type: if igst > 0.001 { "WPAY".into() } else { "WOPAY".into() },
+                taxable_value: sign * taxable,
+                igst_amount: sign * igst,
+                cgst_amount: 0.0,
+                sgst_amount: 0.0,
+                cess_amount: sign * cess,
+                rate_items,
+            });
+        } else if has_valid_gstin {
             b2b.push(Gstr1B2bInvoice {
                 customer_gstin: cust_gstin.trim().to_string(),
                 customer_name: party_name,
@@ -2820,6 +2848,7 @@ pub fn get_gstr1_report_internal(
         doc_summary,
         nil_exempt_intra: nil_exempt_intra.max(0.0),
         nil_exempt_inter: nil_exempt_inter.max(0.0),
+        exports,
     })
 }
 
@@ -2986,27 +3015,57 @@ pub fn get_gstr3b_report_internal(
         }
     }
 
-    // Table 3.1(d): Inward supplies liable to reverse charge
-    let (reverse_charge_taxable, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess): (f64, f64, f64, f64, f64) = conn
-        .query_row(
-            "SELECT COALESCE(SUM(MAX(0.0, i.subtotal - i.discount_amount)), 0.0),
-                    COALESCE(SUM(COALESCE(g.igst_amount, 0.0)), 0.0),
-                    COALESCE(SUM(COALESCE(g.cgst_amount, CASE WHEN g.invoice_id IS NOT NULL THEN g.cgst_amount ELSE i.tax_amount / 2.0 END)), 0.0),
-                    COALESCE(SUM(COALESCE(g.sgst_amount, CASE WHEN g.invoice_id IS NOT NULL THEN g.sgst_amount ELSE i.tax_amount / 2.0 END)), 0.0),
-                    COALESCE(SUM(COALESCE(g.cess_amount, 0.0)), 0.0)
-             FROM invoices i
-             JOIN gst_invoices g ON i.id = g.invoice_id
-             WHERE i.invoice_type = 'PURCHASE'
-               AND (i.status NOT IN ('RETURNED', 'CANCELLED')
-                    OR (i.status = 'RETURNED' AND EXISTS (
-                        SELECT 1 FROM purchase_returns pr WHERE pr.notes LIKE '%[' || i.invoice_number || ']%'
-                    )))
-               AND g.is_reverse_charge = 1
-               AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
-            params![start_date, end_date],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    // Table 3.1(d): Inward supplies liable to reverse charge (net of RCM purchase returns in the period)
+    let (reverse_charge_taxable, rcm_igst, rcm_cgst, rcm_sgst, rcm_cess): (f64, f64, f64, f64, f64) = {
+        let (orig_tx, orig_i, orig_c, orig_s, orig_cs): (f64, f64, f64, f64, f64) = conn
+            .query_row(
+                "SELECT COALESCE(SUM(MAX(0.0, i.subtotal - i.discount_amount)), 0.0),
+                        COALESCE(SUM(COALESCE(g.igst_amount, 0.0)), 0.0),
+                        COALESCE(SUM(COALESCE(g.cgst_amount, CASE WHEN g.invoice_id IS NOT NULL THEN g.cgst_amount ELSE i.tax_amount / 2.0 END)), 0.0),
+                        COALESCE(SUM(COALESCE(g.sgst_amount, CASE WHEN g.invoice_id IS NOT NULL THEN g.sgst_amount ELSE i.tax_amount / 2.0 END)), 0.0),
+                        COALESCE(SUM(COALESCE(g.cess_amount, 0.0)), 0.0)
+                 FROM invoices i
+                 JOIN gst_invoices g ON i.id = g.invoice_id
+                 WHERE i.invoice_type = 'PURCHASE'
+                   AND (i.status NOT IN ('RETURNED', 'CANCELLED')
+                        OR (i.status = 'RETURNED' AND EXISTS (
+                            SELECT 1 FROM purchase_returns pr
+                            WHERE pr.return_of_invoice_id = i.id
+                               OR pr.notes LIKE '%[' || i.invoice_number || ']%'
+                        )))
+                   AND g.is_reverse_charge = 1
+                   AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
+                params![start_date, end_date],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
+
+        let (ret_tx, ret_i, ret_c, ret_s, ret_cs): (f64, f64, f64, f64, f64) = conn
+            .query_row(
+                "SELECT COALESCE(SUM(MAX(0.0, i.subtotal - i.discount_amount)), 0.0),
+                        COALESCE(SUM(COALESCE(g.igst_amount, 0.0)), 0.0),
+                        COALESCE(SUM(COALESCE(g.cgst_amount, 0.0)), 0.0),
+                        COALESCE(SUM(COALESCE(g.sgst_amount, 0.0)), 0.0),
+                        COALESCE(SUM(COALESCE(g.cess_amount, 0.0)), 0.0)
+                 FROM purchase_returns pr
+                 JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes = 'Return of Purchase [' || i.invoice_number || ']')
+                 JOIN gst_invoices g ON i.id = g.invoice_id
+                 WHERE i.invoice_type = 'PURCHASE'
+                   AND g.is_reverse_charge = 1
+                   AND pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
+                params![start_date, end_date],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
+
+        (
+            (orig_tx - ret_tx).max(0.0),
+            (orig_i - ret_i).max(0.0),
+            (orig_c - ret_c).max(0.0),
+            (orig_s - ret_s).max(0.0),
+            (orig_cs - ret_cs).max(0.0),
         )
-        .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
+    };
 
     // Table 4: Eligible ITC (only from registered non-composition vendors with valid 15-char GSTIN;
     // RCM purchases generate eligible ITC once RCM tax is paid; composition dealers cannot claim ITC;
@@ -3185,16 +3244,19 @@ pub fn get_gstr3b_report_internal(
                             rcm_cs = (rcm_cs - effective_cess).max(0.0);
                         }
                     }
-                    if src_rcm && item_count > 0 && (src_igst + src_cgst + src_sgst) > 0.001 {
+                    if item_count > 0 && (src_igst + src_cgst + src_sgst) > 0.001 {
+                        // Reverse the source GST invoice's exact recorded tax heads regardless of later vendor edits
                         elig_i -= src_igst;
                         elig_c -= src_cgst;
                         elig_s -= src_sgst;
-                        rcm_i = (rcm_i - src_igst).max(0.0);
-                        rcm_c = (rcm_c - src_cgst).max(0.0);
-                        rcm_s = (rcm_s - src_sgst).max(0.0);
+                        if src_rcm {
+                            rcm_i = (rcm_i - src_igst).max(0.0);
+                            rcm_c = (rcm_c - src_cgst).max(0.0);
+                            rcm_s = (rcm_s - src_sgst).max(0.0);
+                        }
                         continue;
                     }
-                } else if src_rcm {
+                } else if (src_igst + src_cgst + src_sgst) > 0.001 {
                     continue;
                 }
 

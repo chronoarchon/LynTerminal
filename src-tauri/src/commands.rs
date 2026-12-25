@@ -2959,11 +2959,14 @@ pub fn delete_expense_internal(conn: &mut Connection, id: &str) -> Result<bool, 
         let (_, bank_part) = parse_payment_liquidity(&old_method, old_amt);
         if bank_part > 0.0 {
             let bank_id = if old_bank.is_empty() { ensure_primary_bank_account(&tx) } else { old_bank };
-            tx.execute(
+            let updated = tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
                 params![bank_part, bank_id],
             )
             .map_err(|e| e.to_string())?;
+            if updated != 1 {
+                return Err(format!("Bank account '{}' no longer exists; cannot reverse expense.", bank_id));
+            }
         }
     }
 
@@ -3034,7 +3037,7 @@ pub fn parse_payment_liquidity(method: &str, amount: f64) -> (f64, f64) {
     // Check for Split or Partial payment string e.g.
     // "Split ($20.00 Cash + $30.00 Card)" or "Partial Credit ($50.00 Cash + $50.00 Credit)"
     // or "Partial Credit (₹4307.00 UPI + ₹4307.00 Credit)" or "Partial Credit ($40.00 Wise + $60.00 Credit)"
-    if upper.starts_with("SPLIT") || upper.starts_with("PARTIAL") || upper.contains('+') {
+    if upper.starts_with("SPLIT") || upper.starts_with("PARTIAL") || upper.contains('+') || upper.contains('|') {
         let mut cash_part = 0.0;
         let mut bank_part = 0.0;
         let mut has_credit_part = false;
@@ -3048,7 +3051,7 @@ pub fn parse_payment_liquidity(method: &str, amount: f64) -> (f64, f64) {
         } else {
             upper.as_str()
         };
-        let parts: Vec<&str> = inner.split('+').collect();
+        let parts: Vec<&str> = inner.split(['+', '|']).collect();
         for part in &parts {
             let has_cash = part.contains("CASH");
             let has_credit = is_credit_tender_token(part);
@@ -5795,7 +5798,7 @@ pub fn void_or_delete_invoice_internal(
                             let rem_cash = from_paise((orig_cash_p - rev_cash_p).max(0));
                             let rem_bank = from_paise((orig_bank_p - rev_bank_p).max(0));
                             let updated_method = if rem_cash > 0.0 && rem_bank > 0.0 {
-                                format!("Cash ₹{:.2} | Card/UPI ₹{:.2}", rem_cash, rem_bank)
+                                format!("Split ({:.2} Cash + {:.2} Card/UPI)", rem_cash, rem_bank)
                             } else if rem_bank > 0.0 {
                                 if pay_method.to_uppercase().contains("UPI") {
                                     "UPI".to_string()
@@ -6142,9 +6145,9 @@ pub fn transfer_godown_stock_internal(
     let transfer_qty = payload.quantity.min(source_stock);
 
     // Check if matching product row already exists in destination godown
-    let dest_match: Option<(String, f64)> = tx
+    let dest_match: Option<(String, f64, f64)> = tx
         .query_row(
-            "SELECT id, stock_quantity FROM items
+            "SELECT id, stock_quantity, purchase_price FROM items
              WHERE LOWER(TRIM(godown)) = LOWER(TRIM(?1))
                AND id != ?2
                AND (
@@ -6169,7 +6172,7 @@ pub fn transfer_godown_stock_internal(
                 size.as_deref().unwrap_or(""),
                 brand.as_deref().unwrap_or(""),
             ],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok();
 
@@ -6221,11 +6224,16 @@ pub fn transfer_godown_stock_internal(
             ],
         ).ok();
 
-        if let Some((dest_id, dest_stock)) = dest_match {
+        if let Some((dest_id, dest_stock, dest_cost)) = dest_match {
             let dest_after = ((dest_stock + transfer_qty) * 1000.0).round() / 1000.0;
+            let weighted_cost = if dest_after > 0.0001 {
+                (((dest_stock.max(0.0) * dest_cost) + (transfer_qty * purchase_price)) / dest_after * 100.0).round() / 100.0
+            } else {
+                dest_cost
+            };
             tx.execute(
-                "UPDATE items SET stock_quantity = ?1 WHERE id = ?2",
-                params![dest_after, dest_id],
+                "UPDATE items SET stock_quantity = ?1, purchase_price = ?2 WHERE id = ?3",
+                params![dest_after, weighted_cost, dest_id],
             ).map_err(|e| e.to_string())?;
 
             tx.execute(
@@ -6918,10 +6926,10 @@ pub fn convert_estimate_to_invoice_internal(
                 };
                 let line_disc = (base_before_disc - taxable).max(0.0);
                 let hsn: String = if let Some(ref it_id) = item.item_id {
-                    tx.query_row("SELECT hsn_code FROM gst_items WHERE item_id = ?1", params![it_id], |r| r.get(0))
-                        .unwrap_or_else(|_| "8471".into())
+                    tx.query_row("SELECT COALESCE(hsn_code, '') FROM gst_items WHERE item_id = ?1", params![it_id], |r| r.get(0))
+                        .unwrap_or_default()
                 } else {
-                    "8471".into()
+                    String::new()
                 };
                 let (cg_r, sg_r, ig_r, cg_a, sg_a, ig_a) = if is_interstate {
                     (0.0, 0.0, item.tax_rate, 0.0, 0.0, line_tax)
@@ -7712,6 +7720,24 @@ pub fn delete_bank_account_internal(
 
     if balance.abs() > 0.01 {
         return Err("Transfer or withdraw remaining funds before deleting this bank account.".to_string());
+    }
+
+    let history_refs: i64 = conn
+        .query_row(
+            "SELECT
+                (SELECT COUNT(*) FROM payments WHERE bank_account_id = ?1)
+              + (SELECT COUNT(*) FROM expenses WHERE bank_id = ?1)
+              + (SELECT COUNT(*) FROM invoices WHERE bank_account_id = ?1)
+              + (SELECT COUNT(*) FROM deposits WHERE bank_account_id = ?1)
+              + (SELECT COUNT(*) FROM cash_bank_transfers WHERE bank_account_id = ?1)
+              + (SELECT COUNT(*) FROM loan_transactions WHERE bank_account_id = ?1)
+              + (SELECT COUNT(*) FROM salary_payments WHERE bank_account_id = ?1)",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap_or(1);
+    if history_refs > 0 {
+        return Err("Cannot delete a bank account that has posted transactions. Keep it for ledger audit integrity.".to_string());
     }
 
     conn.execute("DELETE FROM bank_accounts WHERE id = ?1", params![id])
@@ -8947,9 +8973,27 @@ pub fn pay_recurring_bill_internal(conn: &mut Connection, payload: PayRecurringB
                 return Err(format!("'{}' is already marked PAID for {}. Wait until next cycle to pay again.", title, pay_ym));
             }
         }
+    let already_settled_period: bool = !pay_ym.is_empty() && tx
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM recurring_bill_payments WHERE bill_id = ?1 AND billing_period = ?2",
+            params![payload.bill_id, pay_ym],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if already_settled_period {
+        return Err(format!("'{}' has already been paid for period {}.", title, pay_ym));
+    }
 
     // 2. Insert into official expenses table
     let exp_id = format!("EXP-REC-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    if !pay_ym.is_empty() {
+        tx.execute(
+            "INSERT INTO recurring_bill_payments (bill_id, billing_period, expense_id, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![payload.bill_id, pay_ym, exp_id, chrono::Local::now().to_rfc3339()],
+        )
+        .map_err(|_| format!("'{}' has already been paid for period {}.", title, pay_ym))?;
+    }
     let note = if payload.reference.trim().is_empty() {
         format!("{}. Paid via {}", payload.notes, payload.payment_source)
     } else {
@@ -9052,6 +9096,7 @@ pub fn list_employees(
 ) -> Result<Vec<Employee>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let show_inactive = include_inactive.unwrap_or(false);
 
     let sql = if show_inactive {
@@ -9451,6 +9496,7 @@ pub fn list_salary_payments(
 ) -> Result<Vec<SalaryPayment>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let filtered_eid = employee_id
         .as_deref()

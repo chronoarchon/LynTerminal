@@ -287,6 +287,7 @@ export interface Gstr1ReportData {
   doc_summary: Gstr1DocSummary[];
   nil_exempt_intra?: number;
   nil_exempt_inter?: number;
+  exports?: Gstr1B2bInvoice[];
 }
 
 export interface Gstr3bTable31 {

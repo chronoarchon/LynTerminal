@@ -930,20 +930,36 @@ impl DatabaseManager {
                 match migration {
                     Ok(()) => {
                         let old_name = app_dir.join("lyndesk.db");
-                        if let Err(error) = fs::rename(&old_name, &target) {
-                            eprintln!(
-                                "[LynTerminal Migration] Could not rename legacy database {:?}: {}",
-                                old_name, error
-                            );
-                            return old_name;
-                        }
-                        for suffix in ["-wal", "-shm"] {
-                            let old_sidecar = app_dir.join(format!("lyndesk.db{}", suffix));
-                            let new_sidecar = app_dir.join(format!("lynterminal.db{}", suffix));
-                            let _ = fs::rename(old_sidecar, new_sidecar);
+                        let tmp_target = app_dir.join("lynterminal.db.migrating");
+                        let _ = fs::remove_file(&tmp_target);
+                        match Self::copy_file_verified(&old_name, &tmp_target) {
+                            Ok(()) => {
+                                if let Err(error) = fs::rename(&tmp_target, &target) {
+                                    let _ = fs::remove_file(&tmp_target);
+                                    eprintln!(
+                                        "[LynTerminal Migration] Could not publish migrated database {:?}: {}",
+                                        target, error
+                                    );
+                                    return old_name;
+                                }
+                                for suffix in ["", "-wal", "-shm"] {
+                                    let legacy_file = app_dir.join(format!("lyndesk.db{}", suffix));
+                                    if legacy_file.exists() {
+                                        let _ = fs::remove_file(&legacy_file);
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                let _ = fs::remove_file(&tmp_target);
+                                eprintln!(
+                                    "[LynTerminal Migration] Could not snapshot legacy database {:?}: {}",
+                                    old_name, error
+                                );
+                                return old_name;
+                            }
                         }
                         eprintln!(
-                            "[LynTerminal Migration] Moved legacy Lyndesk data into the Tauri purgeable folder: {:?}",
+                            "[LynTerminal Migration] Migrated legacy Lyndesk data into the Tauri purgeable folder: {:?}",
                             app_dir
                         );
                     }
@@ -1687,6 +1703,15 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "purchase_returns", "return_of_invoice_id", "TEXT DEFAULT NULL")?;
         Self::add_column_if_missing(conn, "purchase_returns", "source_gstin", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "purchase_returns", "cess_amount", "REAL NOT NULL DEFAULT 0.0")?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS recurring_bill_payments (
+                bill_id TEXT NOT NULL,
+                billing_period TEXT NOT NULL,
+                expense_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (bill_id, billing_period)
+            );"
+        )?;
 
         // Idempotent v1.7.0 data & status reconciliation (integer minor-unit / paise precision)
         conn.execute_batch(
