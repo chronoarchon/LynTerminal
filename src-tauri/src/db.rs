@@ -605,7 +605,11 @@ impl DatabaseManager {
         for suffix in ["-wal", "-shm"] {
             let sidecar = PathBuf::from(format!("{}{}", src.display(), suffix));
             if sidecar.exists() {
-                let _ = fs::copy(&sidecar, PathBuf::from(format!("{}{}", tmp_src.display(), suffix)));
+                let tmp_sidecar = PathBuf::from(format!("{}{}", tmp_src.display(), suffix));
+                if let Err(e) = fs::copy(&sidecar, &tmp_sidecar) {
+                    let _ = fs::remove_dir_all(&tmp_dir);
+                    return Err(format!("Copy sidecar {} to temp failed: {}", suffix, e));
+                }
             }
         }
         let res = (|| -> std::result::Result<(), String> {
@@ -1680,8 +1684,11 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "settings", "open_cash_drawer", "INTEGER NOT NULL DEFAULT 0")?;
         Self::add_column_if_missing(conn, "app_license", "machine_hash", "TEXT NOT NULL DEFAULT ''")?;
         Self::add_column_if_missing(conn, "app_license", "activation_cert", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "purchase_returns", "return_of_invoice_id", "TEXT DEFAULT NULL")?;
+        Self::add_column_if_missing(conn, "purchase_returns", "source_gstin", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "purchase_returns", "cess_amount", "REAL NOT NULL DEFAULT 0.0")?;
 
-        // Idempotent v1.7.0 data & status reconciliation
+        // Idempotent v1.7.0 data & status reconciliation (integer minor-unit / paise precision)
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1693,14 +1700,14 @@ impl DatabaseManager {
             SET status = 'PAID'
             WHERE status NOT IN ('CANCELLED', 'RETURNED', 'PAID')
               AND total_amount > 0
-              AND paid_amount >= total_amount - 0.01;
+              AND ROUND(paid_amount * 100) >= ROUND(total_amount * 100);
 
             UPDATE invoices
             SET status = 'PARTIAL'
             WHERE status NOT IN ('CANCELLED', 'RETURNED', 'PARTIAL', 'PAID')
               AND total_amount > 0
-              AND paid_amount > 0.01
-              AND paid_amount < total_amount - 0.01;
+              AND ROUND(paid_amount * 100) > 0
+              AND ROUND(paid_amount * 100) < ROUND(total_amount * 100);
             "
         )?;
 
@@ -1914,13 +1921,28 @@ impl DatabaseManager {
             )?;
         }
 
-        // Normalize blank FK strings that older versions or imported snapshots could contain
+        // Normalize blank FK strings and legacy multi-bill parent payments (v1.8.3 upgrades)
         conn.execute(
             "UPDATE payments SET party_id = NULL WHERE TRIM(COALESCE(party_id, '')) = '' AND party_id IS NOT NULL",
             [],
         )?;
         conn.execute(
             "UPDATE payments SET invoice_id = NULL WHERE TRIM(COALESCE(invoice_id, '')) = '' AND invoice_id IS NOT NULL",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE payments
+             SET invoice_id = NULL
+             WHERE invoice_id IS NOT NULL
+               AND id IN (
+                 SELECT bs.payment_id
+                 FROM bill_settlements bs
+                 JOIN payments p2 ON p2.id = bs.payment_id
+                 WHERE bs.payment_id IS NOT NULL
+                 GROUP BY bs.payment_id
+                 HAVING COUNT(DISTINCT bs.invoice_id) > 1
+                     OR MAX(CASE WHEN bs.invoice_id != p2.invoice_id THEN 1 ELSE 0 END) = 1
+               )",
             [],
         )?;
 

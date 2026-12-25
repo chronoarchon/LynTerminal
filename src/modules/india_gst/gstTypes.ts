@@ -285,6 +285,8 @@ export interface Gstr1ReportData {
   b2cs: Gstr1B2csSummary[];
   hsn_summary: Gstr1HsnSummary[];
   doc_summary: Gstr1DocSummary[];
+  nil_exempt_intra?: number;
+  nil_exempt_inter?: number;
 }
 
 export interface Gstr3bTable31 {

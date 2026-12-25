@@ -88,6 +88,7 @@ const defaultSettings: Settings = {
 };
 
 export function AppContent() {
+  const [gstModeSignal, setGstModeSignal] = useState<{ mode: "SALE" | "PURCHASE"; seq: number } | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (typeof window !== "undefined") {
       const p = new URLSearchParams(window.location.search).get("tab");
@@ -335,7 +336,12 @@ export function AppContent() {
         setActiveTab("pos");
       } else if (e.key === "F8") {
         e.preventDefault();
-        setActiveTab(isGstActive ? "gst_pos" : "pos");
+        if (isGstActive) {
+          setActiveTab("gst_pos");
+          setGstModeSignal((prev) => ({ mode: "SALE", seq: (prev?.seq ?? 0) + 1 }));
+        } else {
+          setActiveTab("pos");
+        }
       } else if (e.key === "F6") {
         e.preventDefault();
         setActiveTab(isGstActive ? "gst_credit" : "invoices");
@@ -344,7 +350,12 @@ export function AppContent() {
         setActiveTab("expenses");
       } else if (e.key === "F9") {
         e.preventDefault();
-        setActiveTab("invoices");
+        if (isGstActive) {
+          setActiveTab("gst_pos");
+          setGstModeSignal((prev) => ({ mode: "PURCHASE", seq: (prev?.seq ?? 0) + 1 }));
+        } else {
+          setActiveTab("invoices");
+        }
       } else if (e.key === "F1") {
         e.preventDefault();
         setActiveTab(isGstActive ? "gst_hub" : "dashboard");
@@ -573,6 +584,7 @@ export function AppContent() {
               parties={parties}
               licenseStatus={licenseStatus}
               isActive={activeTab === "gst_pos"}
+              requestedBillMode={gstModeSignal}
               onInvoiceCreated={refreshOperationalData}
               onRefreshData={refreshOperationalData}
               onOpenLicenseModal={() => setIsLicenseModalOpen(true)}

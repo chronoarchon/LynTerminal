@@ -20,6 +20,9 @@ export interface HeldBillDraft {
   label: string;
   createdAt: string;
   billMode?: "SALE" | "QUOTATION" | "PURCHASE";
+  isReverseCharge?: boolean;
+  customerGstin?: string;
+  posStateCode?: string;
   partyId: string;
   customCustomerName: string;
   notes: string;

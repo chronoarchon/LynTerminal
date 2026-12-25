@@ -18,18 +18,46 @@
   ${EndIf}
   ${If} ${FileExists} "$R0\lynterminal.db"
     CreateDirectory "$R0\backups"
+    System::Call 'kernel32::GetTickCount() i .R1'
+    StrCpy $R2 "$R0\backups\lynterminal_preinstall_$R1"
+    StrCpy $R3 0
+
     ClearErrors
-    CopyFiles /SILENT "$R0\lynterminal.db" "$R0\backups\lynterminal_preinstall_latest.db"
+    CopyFiles /SILENT "$R0\lynterminal.db" "$R2.db"
     ${If} ${Errors}
-      DetailPrint "Warning: could not snapshot lynterminal.db before upgrade"
+      StrCpy $R3 1
     ${EndIf}
-    ${If} ${FileExists} "$R0\lynterminal.db-wal"
-      ClearErrors
-      CopyFiles /SILENT "$R0\lynterminal.db-wal" "$R0\backups\lynterminal_preinstall_latest.db-wal"
+
+    ${If} $R3 = 0
+      ${If} ${FileExists} "$R0\lynterminal.db-wal"
+        ClearErrors
+        CopyFiles /SILENT "$R0\lynterminal.db-wal" "$R2.db-wal"
+        ${If} ${Errors}
+          StrCpy $R3 1
+        ${EndIf}
+      ${EndIf}
     ${EndIf}
-    ${If} ${FileExists} "$R0\lynterminal.db-shm"
-      ClearErrors
-      CopyFiles /SILENT "$R0\lynterminal.db-shm" "$R0\backups\lynterminal_preinstall_latest.db-shm"
+
+    ${If} $R3 = 0
+      ${If} ${FileExists} "$R0\lynterminal.db-shm"
+        ClearErrors
+        CopyFiles /SILENT "$R0\lynterminal.db-shm" "$R2.db-shm"
+        ${If} ${Errors}
+          StrCpy $R3 1
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+
+    ${If} $R3 <> 0
+      Delete "$R2.db"
+      Delete "$R2.db-wal"
+      Delete "$R2.db-shm"
+      DetailPrint "Warning: could not snapshot complete lynterminal database before upgrade"
+    ${Else}
+      ; Remove legacy fixed-name snapshot so no stale WAL/main pair remains
+      Delete "$R0\backups\lynterminal_preinstall_latest.db"
+      Delete "$R0\backups\lynterminal_preinstall_latest.db-wal"
+      Delete "$R0\backups\lynterminal_preinstall_latest.db-shm"
     ${EndIf}
   ${EndIf}
 !macroend

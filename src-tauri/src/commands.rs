@@ -1,12 +1,22 @@
 use crate::db::DatabaseManager;
 use crate::models::*;
 use chrono::Local;
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use tauri::{Emitter, State};
 use uuid::Uuid;
+
+#[inline]
+fn to_paise(amount: f64) -> i64 {
+    (amount * 100.0).round() as i64
+}
+
+#[inline]
+fn from_paise(paise: i64) -> f64 {
+    paise as f64 / 100.0
+}
 
 pub struct AppState {
     pub db: DatabaseManager,
@@ -21,7 +31,7 @@ pub fn ensure_app_unlocked(conn: &Connection) -> Result<(), String> {
             [],
             |r| Ok(r.get::<_, i32>(0)? != 0),
         )
-        .unwrap_or(false);
+        .map_err(|e| format!("Failed verifying application lock state: {}", e))?;
     if is_locked {
         return Err("Application is locked. Unlock LynTerminal before performing sensitive actions.".into());
     }
@@ -2752,6 +2762,7 @@ pub fn list_payments(
 ) -> Result<Vec<Payment>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     list_payments_internal(&conn, party_id.as_deref())
 }
 
@@ -3075,17 +3086,14 @@ pub fn parse_payment_liquidity(method: &str, amount: f64) -> (f64, f64) {
         }
 
         if cash_part > 0.0 || bank_part > 0.0 {
-            if has_credit_part {
-                // Never let parsed front tokens exceed actual collected `amount`
-                let total_parsed = cash_part + bank_part;
-                if total_parsed > amount + 0.01 && total_parsed > 0.0 {
-                    let ratio = amount / total_parsed;
-                    cash_part = ((cash_part * ratio) * 100.0).round() / 100.0;
-                    bank_part = ((amount - cash_part) * 100.0).round() / 100.0;
-                }
-            } else {
+            let total_parsed = cash_part + bank_part;
+            if total_parsed > amount + 0.005 && total_parsed > 0.0 {
+                // Never let parsed tender chunks exceed the payment's actual remaining amount
+                let ratio = amount / total_parsed;
+                cash_part = ((cash_part * ratio) * 100.0).round() / 100.0;
+                bank_part = ((amount - cash_part).max(0.0) * 100.0).round() / 100.0;
+            } else if !has_credit_part {
                 if cash_part > 0.0 && bank_part == 0.0 && (amount - cash_part).abs() > 0.005 {
-                    // Preserve split remainder when only cash chunk parsed in a split
                     if parts.len() > 1 {
                         bank_part = (amount - cash_part).max(0.0);
                     }
@@ -3361,9 +3369,21 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
     let net_sales_ex_tax = ((total_sales - total_tax_collected) * 100.0).round() / 100.0;
 
     // 2. Total Purchases (Gross Purchases - Purchase Returns)
+    // Include original purchases that have a linked purchase_returns record so they are deducted once, not twice.
     let gross_purchases: f64 = conn
         .query_row(
-            "SELECT COALESCE(SUM(total_amount), 0.0) FROM invoices WHERE invoice_type = 'PURCHASE' AND status NOT IN ('RETURNED', 'CANCELLED')",
+            "SELECT COALESCE(SUM(total_amount), 0.0)
+             FROM invoices
+             WHERE invoice_type = 'PURCHASE'
+               AND status != 'CANCELLED'
+               AND (
+                 status != 'RETURNED'
+                 OR EXISTS (
+                   SELECT 1 FROM purchase_returns pr
+                   WHERE pr.return_of_invoice_id = invoices.id
+                      OR pr.notes = 'Return of Purchase [' || invoices.invoice_number || ']'
+                 )
+               )",
             [],
             |r| r.get(0),
         )
@@ -4851,9 +4871,25 @@ pub fn restore_database_backup_conn(
         return Err("Selected backup file does not exist".into());
     }
 
-    // 1. Validate backup file integrity, core tables, and settings BEFORE creating safety snapshot or modifying live data
-    let source_conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| format!("Failed to open backup file: {}", e))?;
+    // 1. Copy backup and any WAL/SHM sidecars into private writable staging first so
+    // read-only media (e.g. a .db + -wal without -shm) can still be opened and validated.
+    let stage = RestoreStage(std::env::temp_dir().join(format!("lyn_restore_{}", Uuid::new_v4())));
+    std::fs::create_dir_all(&stage.0).map_err(|e| e.to_string())?;
+    let incoming_path = stage.0.join("incoming.db");
+    std::fs::copy(source, &incoming_path)
+        .map_err(|e| format!("Failed copying backup file to staging: {}", e))?;
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = std::path::PathBuf::from(format!("{}{}", source.display(), suffix));
+        if sidecar.exists() {
+            let dst_sidecar = std::path::PathBuf::from(format!("{}{}", incoming_path.display(), suffix));
+            std::fs::copy(&sidecar, &dst_sidecar)
+                .map_err(|e| format!("Failed copying backup {} file to staging: {}", suffix, e))?;
+        }
+    }
+
+    // 2. Validate backup file integrity, core tables, and settings BEFORE creating safety snapshot or modifying live data
+    let source_conn = Connection::open(&incoming_path)
+        .map_err(|e| format!("Failed to open staged backup file: {}", e))?;
     DatabaseManager::verify_sqlite_quick_check(&source_conn)
         .map_err(|e| format!("Corrupted backup rejected before restore: {}", e))?;
 
@@ -4899,8 +4935,6 @@ pub fn restore_database_backup_conn(
 
     // Migrations may rebuild tables and rewrite data. Complete them on an isolated
     // snapshot, including WAL contents, before opening a live restore transaction.
-    let stage = RestoreStage(std::env::temp_dir().join(format!("lyn_restore_{}", Uuid::new_v4())));
-    std::fs::create_dir_all(&stage.0).map_err(|e| e.to_string())?;
     let stage_path = stage.0.join("staged.db");
     DatabaseManager::vacuum_into_verified(&source_conn, &stage_path)?;
     drop(source_conn);
@@ -5535,18 +5569,19 @@ pub fn void_or_delete_invoice_internal(
                     }
 
                     // Persist the original walk-in tender before RETURNED removes it from the
-                    // derived invoice liquidity. The refund then belongs to the credit-note date.
-                    if credit_note.is_some() && party_id.is_none() && !from_payments {
+                    // derived invoice liquidity. The refund then belongs to the return date.
+                    if (credit_note.is_some() || invoice_type == "PURCHASE") && party_id.is_none() && !from_payments {
+                        let orig_type = if invoice_type == "PURCHASE" { "OUT" } else { "IN" };
                         tx.execute(
                             "INSERT INTO payments (id, invoice_id, party_id, party_name, amount, payment_type,
                                                    payment_method, payment_date, reference, notes, bank_account_id)
-                             SELECT ?1, id, NULL, party_name, ?2, 'IN', ?3, invoice_date, invoice_number,
-                                    'Original walk-in tender', ?4 FROM invoices WHERE id = ?5",
-                            params![Uuid::new_v4().to_string(), chunk_amt, refund_method,
+                             SELECT ?1, id, NULL, party_name, ?2, ?3, ?4, invoice_date, invoice_number,
+                                    'Original walk-in tender', ?5 FROM invoices WHERE id = ?6",
+                            params![Uuid::new_v4().to_string(), chunk_amt, orig_type, refund_method,
                                     refund_bank_id.as_deref().unwrap_or(""), invoice_id],
                         ).map_err(|e| e.to_string())?;
                     }
-                    if credit_note.is_some() || party_id.is_some() || from_payments {
+                    if credit_note.is_some() || invoice_type == "PURCHASE" || party_id.is_some() || from_payments {
                         let refund_type = if invoice_type == "PURCHASE" { "IN" } else { "OUT" };
                         let (refund_id, refund_number) = credit_note.as_ref()
                             .map(|(id, number)| (id.as_str(), number.as_str()))
@@ -5576,9 +5611,17 @@ pub fn void_or_delete_invoice_internal(
                 let dn_id = Uuid::new_v4().to_string();
                 let next_dn = reserve_sequence_number(&tx, "purchase_returns", "return_number", "DN-")?;
                 let dn_number = format!("DN-{:05}", next_dn);
+                let (source_gstin, source_cess): (String, f64) = tx
+                    .query_row(
+                        "SELECT COALESCE(NULLIF(TRIM(party_gstin), ''), ''), COALESCE(cess_amount, 0.0)
+                         FROM gst_invoices WHERE id = ?1",
+                        params![invoice_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap_or_else(|_| (String::new(), 0.0));
                 tx.execute(
-                    "INSERT INTO purchase_returns (id, return_number, party_id, party_name, return_date, total_amount, reason, notes, created_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    "INSERT INTO purchase_returns (id, return_number, party_id, party_name, return_date, total_amount, reason, notes, created_at, return_of_invoice_id, source_gstin, cess_amount)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         dn_id,
                         dn_number,
@@ -5589,6 +5632,9 @@ pub fn void_or_delete_invoice_internal(
                         reason,
                         format!("Return of Purchase [{}]", invoice_number),
                         now,
+                        invoice_id,
+                        source_gstin,
+                        source_cess,
                     ],
                 ).map_err(|e| e.to_string())?;
 
@@ -5691,12 +5737,44 @@ pub fn void_or_delete_invoice_internal(
                         r.get::<_, String>(4)?,
                     )),
                 ) {
-                    // Only handle multi-bill / lump-sum parent payments here; direct invoice_id payments are handled below
-                    if pay_inv_id.as_deref() != Some(&invoice_id) {
-                        let rev_amt = settled_amt.min(pay_amt);
-                        let (_, bank_part) = parse_payment_liquidity(&pay_method, rev_amt);
-                        if bank_part > 0.0 {
-                            let bank_delta = if pay_type == "IN" { -bank_part } else { bank_part };
+                    let other_allocs: i64 = tx
+                        .query_row(
+                            "SELECT COUNT(*) FROM bill_settlements WHERE payment_id = ?1 AND invoice_id != ?2",
+                            params![pay_id, invoice_id],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(0);
+                    let is_multi_bill = other_allocs > 0 || pay_inv_id.as_deref() != Some(&invoice_id);
+
+                    if is_multi_bill {
+                        // Detach legacy direct invoice_id if this payment also backs other bills
+                        if pay_inv_id.as_deref() == Some(&invoice_id) && other_allocs > 0 {
+                            tx.execute(
+                                "UPDATE payments SET invoice_id = NULL WHERE id = ?1",
+                                params![pay_id],
+                            ).ok();
+                        }
+
+                        let pay_paise = to_paise(pay_amt).max(0);
+                        let settled_paise = to_paise(settled_amt).max(0);
+                        let rev_paise = settled_paise.min(pay_paise);
+                        let rem_paise = pay_paise - rev_paise;
+                        let _rev_amt = from_paise(rev_paise);
+
+                        let (orig_cash, orig_bank) = parse_payment_liquidity(&pay_method, pay_amt);
+                        let orig_cash_p = to_paise(orig_cash).max(0);
+                        let orig_bank_p = to_paise(orig_bank).max(0);
+                        let (rev_cash_p, rev_bank_p) = if pay_paise > 0 && rev_paise < pay_paise {
+                            let rc = ((orig_cash_p as i128 * rev_paise as i128) / pay_paise as i128) as i64;
+                            let rb = (rev_paise - rc).min(orig_bank_p);
+                            (rc.min(orig_cash_p), rb.max(0))
+                        } else {
+                            (orig_cash_p, orig_bank_p)
+                        };
+                        let rev_bank = from_paise(rev_bank_p);
+
+                        if rev_bank > 0.0 {
+                            let bank_delta = if pay_type == "IN" { -rev_bank } else { rev_bank };
                             if !pay_bank_id.is_empty() {
                                 tx.execute(
                                     "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
@@ -5711,12 +5789,27 @@ pub fn void_or_delete_invoice_internal(
                             }
                         }
 
-                        if (pay_amt - rev_amt).abs() <= 0.01 {
+                        if rem_paise <= 0 && other_allocs == 0 {
                             tx.execute("DELETE FROM payments WHERE id = ?1", params![pay_id]).ok();
                         } else {
+                            let rem_cash = from_paise((orig_cash_p - rev_cash_p).max(0));
+                            let rem_bank = from_paise((orig_bank_p - rev_bank_p).max(0));
+                            let updated_method = if rem_cash > 0.0 && rem_bank > 0.0 {
+                                format!("Cash ₹{:.2} | Card/UPI ₹{:.2}", rem_cash, rem_bank)
+                            } else if rem_bank > 0.0 {
+                                if pay_method.to_uppercase().contains("UPI") {
+                                    "UPI".to_string()
+                                } else {
+                                    "BANK".to_string()
+                                }
+                            } else if rem_cash > 0.0 {
+                                "CASH".to_string()
+                            } else {
+                                pay_method.clone()
+                            };
                             tx.execute(
-                                "UPDATE payments SET amount = amount - ?1 WHERE id = ?2",
-                                params![rev_amt, pay_id],
+                                "UPDATE payments SET amount = ?1, payment_method = ?2 WHERE id = ?3",
+                                params![from_paise(rem_paise), updated_method, pay_id],
                             ).ok();
                         }
                     }
@@ -7311,7 +7404,7 @@ pub fn create_purchase_return_internal(
                          WHERE party_id = ?1
                            AND invoice_type = 'PURCHASE'
                            AND status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
-                           AND (total_amount - paid_amount) > 0.01
+                           AND ROUND((total_amount - paid_amount) * 100) > 0
                          ORDER BY invoice_date ASC, created_at ASC",
                     )
                     .map_err(|e| e.to_string())?;
@@ -7333,8 +7426,8 @@ pub fn create_purchase_return_internal(
                     continue;
                 }
                 let alloc = remaining.min(due);
-                let new_paid = ((b_paid + alloc) * 100.0).round() / 100.0;
-                let new_status = if new_paid >= b_total - 0.01 { "PAID" } else { "PARTIAL" };
+                let new_paid = from_paise(to_paise(b_paid + alloc));
+                let new_status = if to_paise(new_paid) >= to_paise(b_total) { "PAID" } else { "PARTIAL" };
                 tx.execute(
                     "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
                     params![new_paid, new_status, bill_id],
@@ -8598,7 +8691,7 @@ pub fn pay_supplier_bill_internal(
                      WHERE party_id = ?1
                        AND invoice_type = 'PURCHASE'
                        AND status NOT IN ('PAID', 'RETURNED', 'CANCELLED')
-                       AND (total_amount - paid_amount) >= 0.005
+                       AND ROUND((total_amount - paid_amount) * 100) > 0
                      ORDER BY invoice_date ASC, created_at ASC",
                 )
                 .map_err(|e| e.to_string())?;
@@ -8622,8 +8715,8 @@ pub fn pay_supplier_bill_internal(
                 continue;
             }
             let alloc = remaining.min(due);
-            let new_paid = ((paid_amt + alloc) * 100.0).round() / 100.0;
-            let new_status = if new_paid >= total_amt - 0.01 { "PAID" } else { "PARTIAL" };
+            let new_paid = from_paise(to_paise(paid_amt + alloc));
+            let new_status = if to_paise(new_paid) >= to_paise(total_amt) { "PAID" } else { "PARTIAL" };
 
             tx.execute(
                 "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",

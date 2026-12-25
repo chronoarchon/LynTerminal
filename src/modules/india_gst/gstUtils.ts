@@ -419,7 +419,11 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
   const cdnrMap = new Map<string, any[]>();
 
   for (const inv of report.b2b) {
-    const isCreditNote = inv.invoice_type === "C" || inv.invoice_value < 0 || inv.taxable_value < 0;
+    const isCreditNote =
+      inv.invoice_type === "C" ||
+      inv.invoice_type === "Credit Note" ||
+      inv.invoice_value < 0 ||
+      inv.taxable_value < 0;
     const datePart = (inv.invoice_date || "").split("T")[0].slice(0, 10);
     const idt = datePart.split("-").reverse().join("-"); // DD-MM-YYYY
     const pos = inv.place_of_supply.split("-")[0].padStart(2, "0");
@@ -587,11 +591,79 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
   });
   const hsnB2b = report.hsn_summary.filter((h) => h.supply_type === "B2B").map(mapHsnRow);
   const hsnB2c = report.hsn_summary.filter((h) => h.supply_type !== "B2B").map(mapHsnRow);
-  const hsnFormatted = {
-    ...(hsnB2b.length > 0 ? { hsn_b2b: hsnB2b } : {}),
-    ...(hsnB2c.length > 0 ? { hsn_b2c: hsnB2c } : {}),
-    data: report.hsn_summary.map(mapHsnRow),
-  };
+  const fpMonth = parseInt((report.fp || "").slice(0, 2), 10);
+  const fpYear = parseInt((report.fp || "").slice(2, 6), 10);
+  const isSplitHsnPeriod =
+    Number.isFinite(fpYear) &&
+    Number.isFinite(fpMonth) &&
+    (fpYear > 2025 || (fpYear === 2025 && fpMonth >= 5));
+
+  const legacyHsnMap = new Map<string, Gstr1ReportData["hsn_summary"][number]>();
+  if (!isSplitHsnPeriod) {
+    for (const h of report.hsn_summary) {
+      const key = `${h.hsn_code}|${h.uqc || "PCS"}|${Math.round((h.tax_rate ?? 0) * 100)}`;
+      const existing = legacyHsnMap.get(key);
+      if (existing) {
+        existing.total_quantity += h.total_quantity;
+        existing.total_value += h.total_value;
+        existing.taxable_value += h.taxable_value;
+        existing.igst_amount += h.igst_amount;
+        existing.cgst_amount += h.cgst_amount;
+        existing.sgst_amount += h.sgst_amount;
+        existing.cess_amount += h.cess_amount;
+      } else {
+        legacyHsnMap.set(key, { ...h });
+      }
+    }
+  }
+
+  const hsnFormatted = isSplitHsnPeriod
+    ? {
+        ...(hsnB2b.length > 0 ? { hsn_b2b: hsnB2b } : {}),
+        ...(hsnB2c.length > 0 ? { hsn_b2c: hsnB2c } : {}),
+      }
+    : {
+        data: Array.from(legacyHsnMap.values()).map(mapHsnRow),
+      };
+
+  const nilIntra = report.nil_exempt_intra ?? 0;
+  const nilInter = report.nil_exempt_inter ?? 0;
+  const nilFormatted =
+    nilIntra > 0 || nilInter > 0
+      ? {
+          inv: [
+            ...(nilIntra > 0
+              ? [{ sply_ty: "INTRAB2C", nil_amt: nilIntra, expt_amt: 0, ngsup_amt: 0 }]
+              : []),
+            ...(nilInter > 0
+              ? [{ sply_ty: "INTERB2C", nil_amt: nilInter, expt_amt: 0, ngsup_amt: 0 }]
+              : []),
+          ],
+        }
+      : undefined;
+
+  const docGroups = new Map<number, { doc_num: number; doc_typ: string; docs: any[] }>();
+  for (const d of report.doc_summary) {
+    const lowerType = (d.doc_type || "").toLowerCase();
+    const isCredit = lowerType.includes("credit");
+    const isDebit = lowerType.includes("debit");
+    const docNum = isCredit ? 5 : isDebit ? 4 : 1;
+    const docTyp = isCredit
+      ? "Credit Note"
+      : isDebit
+        ? "Debit Note"
+        : "Invoices for outward supply";
+    const group = docGroups.get(docNum) || { doc_num: docNum, doc_typ: docTyp, docs: [] };
+    group.docs.push({
+      num: group.docs.length + 1,
+      from: d.from_serial,
+      to: d.to_serial,
+      totnum: d.total_count,
+      cancel: d.cancelled_count,
+      net_issue: d.net_count,
+    });
+    docGroups.set(docNum, group);
+  }
 
   const portalPayload: Record<string, any> = {
     gstin: report.gstin,
@@ -601,24 +673,12 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     b2b: b2bFormatted,
     b2cl: b2clFormatted,
     b2cs: b2csFormatted,
+    ...(nilFormatted ? { nil: nilFormatted } : {}),
     ...(cdnrFormatted.length > 0 ? { cdnr: cdnrFormatted } : {}),
     ...(cdnurFormatted.length > 0 ? { cdnur: cdnurFormatted } : {}),
     hsn: hsnFormatted,
     doc_issue: {
-      doc_det: report.doc_summary.map((d, idx) => ({
-        doc_num: idx + 1,
-        doc_typ: d.doc_type,
-        docs: [
-          {
-            num: 1,
-            from: d.from_serial,
-            to: d.to_serial,
-            totnum: d.total_count,
-            canc: d.cancelled_count,
-            net_issue: d.net_count,
-          },
-        ],
-      })),
+      doc_det: Array.from(docGroups.values()).sort((a, b) => a.doc_num - b.doc_num),
     },
   };
 
@@ -760,7 +820,7 @@ export function generateGstr3bCsv(report: Gstr3bReportData): string {
   lines.push("");
   lines.push("--- 6.1 PAYMENT OF TAX SUMMARY ---");
   lines.push("Description,Integrated Tax,Central Tax,State/UT Tax,Cess,Total");
-  lines.push(`"Total Tax Liability (Outward + RCM)",${(report.table31.outward_igst + (report.table31.reverse_charge_igst || 0)).toFixed(2)},${(report.table31.outward_cgst + (report.table31.reverse_charge_cgst || 0)).toFixed(2)},${(report.table31.outward_sgst + (report.table31.reverse_charge_sgst || 0)).toFixed(2)},${(report.table31.outward_cess + (report.table31.reverse_charge_cess || 0)).toFixed(2)},${report.total_tax_payable.toFixed(2)}`);
+  lines.push(`"Total Tax Liability (Outward + RCM)",${(report.table31.outward_igst + (report.table31.zero_rated_igst || 0) + (report.table31.reverse_charge_igst || 0)).toFixed(2)},${(report.table31.outward_cgst + (report.table31.reverse_charge_cgst || 0)).toFixed(2)},${(report.table31.outward_sgst + (report.table31.reverse_charge_sgst || 0)).toFixed(2)},${(report.table31.outward_cess + (report.table31.zero_rated_cess || 0) + (report.table31.reverse_charge_cess || 0)).toFixed(2)},${report.total_tax_payable.toFixed(2)}`);
   lines.push(`"Total Input Tax Credit (ITC)",${report.table4_itc.itc_igst.toFixed(2)},${report.table4_itc.itc_cgst.toFixed(2)},${report.table4_itc.itc_sgst.toFixed(2)},${report.table4_itc.itc_cess.toFixed(2)},${report.total_itc_available.toFixed(2)}`);
   lines.push(`"Net Cash Tax Payable",${report.net_igst_payable.toFixed(2)},${report.net_cgst_payable.toFixed(2)},${report.net_sgst_payable.toFixed(2)},${report.net_cess_payable.toFixed(2)},${report.net_cash_payable.toFixed(2)}`);
 

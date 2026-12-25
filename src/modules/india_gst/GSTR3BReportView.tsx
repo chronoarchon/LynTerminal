@@ -341,27 +341,53 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                   <>
                     <tr className="hover:bg-neutral-50">
                       <td className="py-3 px-4 font-sans font-medium text-black">
-                        (A)(5) All other ITC (Inward B2B Purchase Bills from Registered Vendors & RCM)
+                        (A)(3) Inward Supplies Liable to Reverse Charge (RCM)
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#FF9500]">
-                        ₹{reportData.table4_itc.itc_igst.toFixed(2)}
+                        ₹{(reportData.table4_itc.rcm_itc_igst || 0).toFixed(2)}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#34C759]">
-                        ₹{reportData.table4_itc.itc_cgst.toFixed(2)}
+                        ₹{(reportData.table4_itc.rcm_itc_cgst || 0).toFixed(2)}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#34C759]">
-                        ₹{reportData.table4_itc.itc_sgst.toFixed(2)}
+                        ₹{(reportData.table4_itc.rcm_itc_sgst || 0).toFixed(2)}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        ₹{reportData.table4_itc.itc_cess.toFixed(2)}
+                        ₹{(reportData.table4_itc.rcm_itc_cess || 0).toFixed(2)}
+                      </td>
+                    </tr>
+                    <tr className="hover:bg-neutral-50">
+                      <td className="py-3 px-4 font-sans font-medium text-black">
+                        (A)(5) All other ITC (Inward B2B Purchase Bills from Registered Vendors)
+                      </td>
+                      <td className="py-3 px-3 text-right font-bold text-[#FF9500]">
+                        ₹{Math.max(0, reportData.table4_itc.itc_igst - (reportData.table4_itc.rcm_itc_igst || 0)).toFixed(2)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-bold text-[#34C759]">
+                        ₹{Math.max(0, reportData.table4_itc.itc_cgst - (reportData.table4_itc.rcm_itc_cgst || 0)).toFixed(2)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-bold text-[#34C759]">
+                        ₹{Math.max(0, reportData.table4_itc.itc_sgst - (reportData.table4_itc.rcm_itc_sgst || 0)).toFixed(2)}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        ₹{Math.max(0, reportData.table4_itc.itc_cess - (reportData.table4_itc.rcm_itc_cess || 0)).toFixed(2)}
                       </td>
                     </tr>
                     <tr className="hover:bg-neutral-50 text-neutral-600">
                       <td className="py-2.5 px-4 font-sans">
                         (D) Ineligible ITC (Unregistered / Composition Vendors / Blocked Credits)
                       </td>
-                      <td colSpan={4} className="py-2.5 px-4 text-right font-semibold text-rose-600">
-                        Total Ineligible: ₹{reportData.table4_itc.itc_ineligible.toFixed(2)}
+                      <td className="py-2.5 px-3 text-right font-semibold text-rose-600">
+                        ₹{(reportData.table4_itc.ineligible_igst ?? reportData.table4_itc.itc_ineligible).toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-semibold text-rose-600">
+                        ₹{(reportData.table4_itc.ineligible_cgst ?? 0).toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-semibold text-rose-600">
+                        ₹{(reportData.table4_itc.ineligible_sgst ?? 0).toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-semibold text-rose-600">
+                        ₹{(reportData.table4_itc.ineligible_cess ?? 0).toFixed(2)}
                       </td>
                     </tr>
                   </>

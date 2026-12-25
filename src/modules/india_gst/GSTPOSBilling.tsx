@@ -66,6 +66,7 @@ interface GSTPOSBillingProps {
   parties: Party[];
   licenseStatus?: LicenseStatus | null;
   isActive?: boolean;
+  requestedBillMode?: { mode: "SALE" | "PURCHASE"; seq: number } | null;
   onInvoiceCreated: () => void;
   onRefreshData: () => void;
   onOpenLicenseModal?: () => void;
@@ -92,6 +93,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   parties,
   licenseStatus,
   isActive = true,
+  requestedBillMode = null,
   onInvoiceCreated,
   onRefreshData,
   onOpenLicenseModal,
@@ -190,7 +192,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         if (cancelled) return;
         if (prof) {
           if (prof.gstin) setCustomerGstin(prof.gstin);
-          if (prof.state_code) setPosStateCode(prof.state_code);
+          if (gstBillMode === "SALE" && prof.state_code) setPosStateCode(prof.state_code);
           if (prof.credit_period_days) setCreditDays(prof.credit_period_days);
           if (prof.credit_limit) setPartyCreditLimit(prof.credit_limit);
         }
@@ -204,7 +206,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedParty, gstSettings.state_code]);
+  }, [selectedParty, gstSettings.state_code, gstBillMode]);
 
   const categories = useMemo(() => {
     return ["All", ...Array.from(new Set(items.map((i) => i.category))).filter(Boolean)];
@@ -264,7 +266,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           hsn_code: "",
           quantity: 1,
           unit: item.unit || "PCS",
-          rate: item.sale_price,
+          rate: gstBillMode === "PURCHASE" ? item.purchase_price : item.sale_price,
           discount_amount: 0,
           tax_rate: item.tax_rate ?? settings.default_tax_rate ?? 18,
           cess_rate: 0,
@@ -346,8 +348,13 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   };
 
   // Calculations with Place of Supply & INCLUSIVE/EXCLUSIVE tax mode logic
-  const supplierCode = gstSettings.state_code || "27";
-  const posCode = posStateCode || supplierCode;
+  const shopStateCode = gstSettings.state_code || "27";
+  const purchaseVendorStateCode =
+    /^\d{2}/.test(customerGstin.trim())
+      ? customerGstin.trim().slice(0, 2)
+      : shopStateCode;
+  const supplierCode = gstBillMode === "PURCHASE" ? purchaseVendorStateCode : shopStateCode;
+  const posCode = posStateCode || shopStateCode;
   const isInterstate = supplierCode !== posCode;
   const isTaxInclusive = (settings.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
 
@@ -418,37 +425,39 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   // Keep the entered whole-bill discount exact; use paise correction only for line tax rounding.
   const roundedGrandTotal = Math.round((grossCartTotal - effectiveBillDiscount) * 100) / 100;
   const roundOff = Math.round((roundedGrandTotal - rawTotal) * 100) / 100;
+  const reportableRcmTax = gstBillMode === "PURCHASE" && isReverseCharge ? Math.round(totalTax * 100) / 100 : 0;
+  const payableGrandTotal = Math.max(0, Math.round((roundedGrandTotal - reportableRcmTax) * 100) / 100);
 
-  // Default paid amount based on payment type
+  // Default paid amount based on payment type (for RCM purchases, vendor payable excludes RCM tax)
   const effectivePaidAmount =
     paymentType === "CREDIT"
       ? parseFloat(paidAmountStr) || 0
-      : roundedGrandTotal;
+      : payableGrandTotal;
 
-  const dueBalance = Math.max(0, roundedGrandTotal - effectivePaidAmount);
+  const dueBalance = Math.max(0, Math.round((payableGrandTotal - effectivePaidAmount) * 100) / 100);
 
   const splitValidation = useMemo(
     () =>
       validateSplitTender(
         splitCash,
         splitCard,
-        roundedGrandTotal,
+        payableGrandTotal,
         (n) => `₹${n.toFixed(2)}`
       ),
-    [splitCash, splitCard, roundedGrandTotal]
+    [splitCash, splitCard, payableGrandTotal]
   );
 
   useEffect(() => {
     if (paymentType !== "SPLIT") return;
-    if (roundedGrandTotal <= 0) {
+    if (payableGrandTotal <= 0) {
       setSplitCash("0.00");
       setSplitCard("0.00");
       return;
     }
     const existingCash = Number(splitCash);
     if (splitCash.trim() !== "" && Number.isFinite(existingCash) && existingCash >= 0) {
-      const clampedCash = Math.min(roundedGrandTotal, roundCurrency(existingCash));
-      const remCard = roundCurrency(roundedGrandTotal - clampedCash);
+      const clampedCash = Math.min(payableGrandTotal, roundCurrency(existingCash));
+      const remCard = roundCurrency(payableGrandTotal - clampedCash);
       const nextCash = clampedCash.toFixed(2);
       const nextCard = remCard.toFixed(2);
       if (nextCash !== splitCash || nextCard !== splitCard) {
@@ -456,11 +465,44 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         setSplitCard(nextCard);
       }
     } else {
-      const init = createInitialSplit(roundedGrandTotal);
+      const init = createInitialSplit(payableGrandTotal);
       setSplitCash(init.cash);
       setSplitCard(init.card);
     }
-  }, [paymentType, roundedGrandTotal]);
+  }, [paymentType, payableGrandTotal]);
+
+  const switchBillMode = (mode: "SALE" | "PURCHASE") => {
+    setGstBillMode(mode);
+    if (mode === "SALE") {
+      setIsReverseCharge(false);
+    }
+    if (selectedPartyId) {
+      const party = parties.find((p) => p.id === selectedPartyId);
+      const expectedType = mode === "PURCHASE" ? "VENDOR" : "CUSTOMER";
+      if (!party || party.party_type !== expectedType) {
+        setSelectedPartyId("");
+        setCustomerGstin("");
+        setPartyCreditLimit(0);
+      }
+    }
+    setCart((prev) =>
+      prev.map((ci) => {
+        if (!ci.item_id) return ci;
+        const catalogItem = items.find((it) => it.id === ci.item_id);
+        if (!catalogItem) return ci;
+        return {
+          ...ci,
+          rate: mode === "PURCHASE" ? catalogItem.purchase_price : catalogItem.sale_price,
+        };
+      })
+    );
+  };
+
+  useEffect(() => {
+    if (!requestedBillMode) return;
+    switchBillMode(requestedBillMode.mode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedBillMode?.seq]);
 
   // Credit Limit Warning Check
   const isCreditOverLimit = useMemo(() => {
@@ -481,10 +523,12 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       alert({ title: "Invalid GST Item", message: `Check ${invalidLine.item_name || "cart item"}: invalid quantity, price, or missing catalog item.`, type: "warning" });
       return;
     }
-    const insufficient = cart.find((line) => line.item_id && !line.is_service && (items.find((item) => item.id === line.item_id)?.stock_quantity ?? 0) < line.quantity);
-    if (insufficient) {
-      alert({ title: "Insufficient Stock", message: `${insufficient.item_name} does not have enough stock. Refresh inventory or reduce its quantity.`, type: "warning" });
-      return;
+    if (gstBillMode === "SALE") {
+      const insufficient = cart.find((line) => line.item_id && !line.is_service && (items.find((item) => item.id === line.item_id)?.stock_quantity ?? 0) < line.quantity);
+      if (insufficient) {
+        alert({ title: "Insufficient Stock", message: `${insufficient.item_name} does not have enough stock. Refresh inventory or reduce its quantity.`, type: "warning" });
+        return;
+      }
     }
 
     if (paymentType === "SPLIT" && !splitValidation.isValid) {
@@ -492,7 +536,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         title: "Invalid Split Tender",
         message:
           splitValidation.error ||
-          `Cash + Card/UPI must equal ₹${roundedGrandTotal.toFixed(2)}.`,
+          `Cash + Card/UPI must equal ₹${payableGrandTotal.toFixed(2)}.`,
         type: "warning",
       });
       return;
@@ -500,8 +544,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
     if (paymentType === "CREDIT" && !selectedPartyId) {
       alert({
-        title: "Customer Required for Credit",
-        message: "Credit sales require selecting a Sundry Debtor customer. Walk-in consumers cannot be billed on Credit.",
+        title: gstBillMode === "PURCHASE" ? "Vendor Required for Credit" : "Customer Required for Credit",
+        message:
+          gstBillMode === "PURCHASE"
+            ? "Credit purchases require selecting a Sundry Creditor (Vendor)."
+            : "Credit sales require selecting a Sundry Debtor customer. Walk-in consumers cannot be billed on Credit.",
         type: "warning",
       });
       return;
@@ -509,10 +556,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
     if (paymentType === "CREDIT" && paidAmountStr.trim() !== "") {
       const parsedAdv = parseFloat(paidAmountStr);
-      if (Number.isNaN(parsedAdv) || parsedAdv < 0 || parsedAdv > roundedGrandTotal) {
+      if (Number.isNaN(parsedAdv) || parsedAdv < 0 || parsedAdv > payableGrandTotal) {
         alert({
           title: "Invalid Advance Amount",
-          message: `Advance paid must be between ₹0 and ₹${roundedGrandTotal.toFixed(2)}.`,
+          message: `Advance paid must be between ₹0 and ₹${payableGrandTotal.toFixed(2)}.`,
           type: "warning",
         });
         return;
@@ -604,7 +651,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         igst_amount: totalIgst,
         cess_amount: totalCess,
         round_off: roundOff,
-        total_amount: roundedGrandTotal,
+        total_amount: payableGrandTotal,
         paid_amount: effectivePaidAmount,
         payment_method:
           paymentType === "CREDIT"
@@ -744,7 +791,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         <div className="inline-flex p-1 rounded-xl bg-black/[0.06] border border-black/[0.06]">
           <button
             type="button"
-            onClick={() => { setGstBillMode("SALE"); setIsReverseCharge(false); }}
+            onClick={() => switchBillMode("SALE")}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
               gstBillMode === "SALE" ? "bg-white text-[#1D1D1F] shadow-xs" : "text-[#6E6E73]"
             }`}
@@ -753,7 +800,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setGstBillMode("PURCHASE")}
+            onClick={() => switchBillMode("PURCHASE")}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
               gstBillMode === "PURCHASE" ? "bg-white text-[#0071E3] shadow-xs" : "text-[#6E6E73]"
             }`}
@@ -894,6 +941,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                       : customCustomerName.trim() || "Walk-in Consumer";
                     const updated = saveHeldBill("gst_pos", {
                       label: customerLabel,
+                      billMode: gstBillMode,
+                      isReverseCharge: gstBillMode === "PURCHASE" && isReverseCharge,
+                      customerGstin,
+                      posStateCode,
                       partyId: selectedPartyId,
                       customCustomerName,
                       notes,
@@ -968,7 +1019,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                           hb.cart.map((line) => ({
                             item_id: line.item_id,
                             item_name: line.item_name,
-                            hsn_code: line.hsn_code || "8471",
+                            hsn_code: line.hsn_code || "",
                             quantity: line.quantity,
                             unit: line.unit,
                             rate: line.unit_price,
@@ -978,6 +1029,14 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                             is_service: Boolean(line.is_service),
                           }))
                         );
+                        if (hb.billMode === "PURCHASE" || hb.billMode === "SALE") {
+                          setGstBillMode(hb.billMode);
+                        }
+                        setIsReverseCharge(hb.billMode === "PURCHASE" && Boolean(hb.isReverseCharge));
+                        setCustomerGstin(hb.customerGstin || "");
+                        if (hb.posStateCode) {
+                          setPosStateCode(hb.posStateCode);
+                        }
                         setSelectedPartyId(hb.partyId || "");
                         setCustomCustomerName(hb.customCustomerName || "");
                         setNotes(hb.notes || "");
@@ -1013,19 +1072,21 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           <div className="grid grid-cols-2 gap-2 pt-1">
             <div>
               <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-0.5">
-                Sundry Debtor (Customer)
+                {gstBillMode === "PURCHASE" ? "Sundry Creditor (Vendor)" : "Sundry Debtor (Customer)"}
               </label>
               <select
                 value={selectedPartyId}
                 onChange={(e) => setSelectedPartyId(e.target.value)}
                 className="w-full text-xs font-semibold px-2.5 py-1.5 rounded-xl bg-white border border-black/[0.12] text-black focus:outline-hidden"
               >
-                <option value="">Walk-in Consumer</option>
+                <option value="">
+                  {gstBillMode === "PURCHASE" ? "Walk-in / Cash Supplier" : "Walk-in Consumer"}
+                </option>
                 {parties
-                  .filter((p) => p.party_type === "CUSTOMER")
+                  .filter((p) => p.party_type === (gstBillMode === "PURCHASE" ? "VENDOR" : "CUSTOMER"))
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} {p.current_balance > 0 ? `(Due: ₹${p.current_balance.toFixed(0)})` : ""}
+                      {p.name} {p.current_balance !== 0 ? `(Bal: ₹${Math.abs(p.current_balance).toFixed(0)})` : ""}
                     </option>
                   ))}
               </select>
@@ -1066,14 +1127,14 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               onChange={(e) => {
                 const val = e.target.value.toUpperCase();
                 setCustomerGstin(val);
-                if (val.length >= 2 && /^\d{2}/.test(val)) {
+                if (gstBillMode === "SALE" && val.length >= 2 && /^\d{2}/.test(val)) {
                   const stCode = val.slice(0, 2);
                   if (INDIAN_STATES.some((s) => s.code === stCode)) {
                     setPosStateCode(stCode);
                   }
                 }
               }}
-              placeholder="Customer GSTIN (e.g. 27AABCR9999R1ZZ)"
+              placeholder={gstBillMode === "PURCHASE" ? "Vendor GSTIN (e.g. 29AABCR9999R1ZZ)" : "Customer GSTIN (e.g. 27AABCR9999R1ZZ)"}
               className="flex-1 text-[11px] font-mono px-2 py-1 rounded-lg bg-white border border-black/[0.08] focus:outline-hidden"
             />
             {customerGstin && (
@@ -1292,13 +1353,13 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 <input
                   type="number"
                   min="0"
-                  max={roundedGrandTotal}
+                  max={payableGrandTotal}
                   step="0.01"
                   inputMode="decimal"
                   aria-label="GST Split Cash Amount"
                   value={splitCash}
                   onChange={(e) => {
-                    const next = calculateCounterSplit("cash", e.target.value, roundedGrandTotal);
+                    const next = calculateCounterSplit("cash", e.target.value, payableGrandTotal);
                     setSplitCash(next.cash);
                     setSplitCard(next.card);
                   }}
@@ -1314,13 +1375,13 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 <input
                   type="number"
                   min="0"
-                  max={roundedGrandTotal}
+                  max={payableGrandTotal}
                   step="0.01"
                   inputMode="decimal"
                   aria-label="GST Split Card Amount"
                   value={splitCard}
                   onChange={(e) => {
-                    const next = calculateCounterSplit("card", e.target.value, roundedGrandTotal);
+                    const next = calculateCounterSplit("card", e.target.value, payableGrandTotal);
                     setSplitCash(next.cash);
                     setSplitCard(next.card);
                   }}
@@ -1334,7 +1395,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               <div className="flex items-center justify-between pt-1 border-t border-black/[0.06] text-[10px] font-mono">
                 <span className="text-neutral-500 font-sans">Combined Split:</span>
                 <span className={`font-bold ${splitValidation.isValid ? "text-emerald-700" : "text-rose-600"}`}>
-                  ₹{splitValidation.combinedTotal.toFixed(2)} / ₹{roundedGrandTotal.toFixed(2)}
+                  ₹{splitValidation.combinedTotal.toFixed(2)} / ₹{payableGrandTotal.toFixed(2)}
                 </span>
               </div>
               {!splitValidation.isValid && splitValidation.error && (
@@ -1551,14 +1612,21 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               </div>
             )}
 
+            {reportableRcmTax > 0 && (
+              <div className="flex justify-between text-amber-700 text-[11px] font-semibold">
+                <span className="font-sans">RCM Tax (Self-Assessed, excluded from vendor):</span>
+                <span>-₹{reportableRcmTax.toFixed(2)}</span>
+              </div>
+            )}
+
             <div className="flex justify-between text-base font-black text-black pt-1 border-t border-black/[0.08]">
-              <span className="font-sans">Grand Total:</span>
-              <span>₹{roundedGrandTotal.toFixed(2)}</span>
+              <span className="font-sans">{gstBillMode === "PURCHASE" ? "Vendor Payable:" : "Grand Total:"}</span>
+              <span>₹{payableGrandTotal.toFixed(2)}</span>
             </div>
 
             {/* Indian Words Preview */}
             <div className="text-[10px] font-sans text-neutral-400 pt-0.5 italic truncate">
-              {amountToIndianWords(roundedGrandTotal)}
+              {amountToIndianWords(payableGrandTotal)}
             </div>
           </div>
           </div>
@@ -1582,7 +1650,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               {licenseStatus?.is_expired ? (
                 <>
                   <Lock className="w-4 h-4" />
-                  <span>Trial Expired — Commercial License Required (₹{roundedGrandTotal.toFixed(2)})</span>
+                  <span>Trial Expired — Commercial License Required (₹{payableGrandTotal.toFixed(2)})</span>
                 </>
               ) : (
                 <>
@@ -1590,7 +1658,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   <span>
                     {isSubmitting
                       ? "Generating GST Tax Invoice..."
-                      : `Generate GST Bill (₹${roundedGrandTotal.toFixed(2)})`}
+                      : `Generate GST Bill (₹${payableGrandTotal.toFixed(2)})`}
                   </span>
                 </>
               )}

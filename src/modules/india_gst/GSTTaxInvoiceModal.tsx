@@ -587,10 +587,12 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 {/* Billed To */}
                 <div className="space-y-1">
                   <div className="text-[10px] font-bold uppercase text-neutral-400">
-                    Billed To (Recipient / Buyer)
+                    {invoice.invoice_type === "PURCHASE"
+                      ? "Supplier / Vendor (Billed From)"
+                      : "Billed To (Recipient / Buyer)"}
                   </div>
                   <div className="font-bold text-sm text-black">
-                    {invoice.party_name || "Cash Walk-in Consumer"}
+                    {invoice.party_name || (invoice.invoice_type === "PURCHASE" ? "Cash Supplier" : "Cash Walk-in Consumer")}
                   </div>
                   <div className="text-neutral-600">
                     GSTIN / UIN:{" "}

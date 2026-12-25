@@ -624,10 +624,10 @@ export function buildGstr3bPdf(report: Gstr3bReportData): jsPDF {
       [
         "(b) Outward taxable supplies (zero rated exports / SEZ)",
         fmtNum(report.table31.zero_rated_taxable),
-        "0.00",
+        fmtNum(report.table31.zero_rated_igst || 0),
         "-",
         "-",
-        "0.00",
+        fmtNum(report.table31.zero_rated_cess || 0),
       ],
       [
         "(c) Other outward supplies (nil rated, exempted)",
@@ -663,18 +663,25 @@ export function buildGstr3bPdf(report: Gstr3bReportData): jsPDF {
     ],
     [
       [
+        "(A)(3) Inward Supplies Liable to Reverse Charge (RCM)",
+        fmtNum(report.table4_itc.rcm_itc_igst || 0),
+        fmtNum(report.table4_itc.rcm_itc_cgst || 0),
+        fmtNum(report.table4_itc.rcm_itc_sgst || 0),
+        fmtNum(report.table4_itc.rcm_itc_cess || 0),
+      ],
+      [
         "(A)(5) All other ITC (Inward B2B Purchase Bills from Registered Vendors)",
-        fmtNum(report.table4_itc.itc_igst),
-        fmtNum(report.table4_itc.itc_cgst),
-        fmtNum(report.table4_itc.itc_sgst),
-        fmtNum(report.table4_itc.itc_cess),
+        fmtNum(Math.max(0, report.table4_itc.itc_igst - (report.table4_itc.rcm_itc_igst || 0))),
+        fmtNum(Math.max(0, report.table4_itc.itc_cgst - (report.table4_itc.rcm_itc_cgst || 0))),
+        fmtNum(Math.max(0, report.table4_itc.itc_sgst - (report.table4_itc.rcm_itc_sgst || 0))),
+        fmtNum(Math.max(0, report.table4_itc.itc_cess - (report.table4_itc.rcm_itc_cess || 0))),
       ],
       [
         "(D) Ineligible ITC (Blocked Credits u/s 17(5) CGST Act)",
-        fmtNum(report.table4_itc.itc_ineligible),
-        "0.00",
-        "0.00",
-        "0.00",
+        fmtNum(report.table4_itc.ineligible_igst ?? report.table4_itc.itc_ineligible),
+        fmtNum(report.table4_itc.ineligible_cgst ?? 0),
+        fmtNum(report.table4_itc.ineligible_sgst ?? 0),
+        fmtNum(report.table4_itc.ineligible_cess ?? 0),
       ],
     ],
     "No ITC entries."

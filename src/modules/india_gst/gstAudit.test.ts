@@ -155,7 +155,13 @@ describe("Indian GST Frontend Math & Portal JSON", () => {
     expect(b2b1.inv[0].itms[0].itm_det.rt).toBe(0.25);
     expect(b2b2.inv[0].itms[0].itm_det.rt).toBe(0);
     expect(parsed.b2cs[0].rt).toBe(2.5);
-    expect(parsed.hsn.data[0].rt).toBe(0.25);
+    const hsnRows = parsed.hsn.hsn_b2b ?? parsed.hsn.hsn_b2c ?? parsed.hsn.data;
+    expect(hsnRows[0].rt).toBe(0.25);
+
+    const legacyParsed = JSON.parse(generateGstr1PortalJson({ ...report, fp: "042025" }));
+    expect(legacyParsed.hsn.data[0].rt).toBe(0.25);
+    expect(legacyParsed.hsn.hsn_b2b).toBeUndefined();
+    expect(legacyParsed.hsn.hsn_b2c).toBeUndefined();
   });
 
   test("validateGSTIN checks 15-char checksum format", () => {
