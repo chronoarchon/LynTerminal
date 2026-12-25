@@ -7773,12 +7773,11 @@ pub fn delete_bank_account_internal(
               + (SELECT COUNT(*) FROM invoices WHERE bank_account_id = ?1)
               + (SELECT COUNT(*) FROM deposits WHERE bank_account_id = ?1)
               + (SELECT COUNT(*) FROM cash_bank_transfers WHERE bank_account_id = ?1)
-              + (SELECT COUNT(*) FROM loan_transactions WHERE bank_account_id = ?1)
-              + (SELECT COUNT(*) FROM salary_payments WHERE bank_account_id = ?1)",
+              + (SELECT COUNT(*) FROM loan_transactions WHERE bank_account_id = ?1)",
             params![id],
             |r| r.get(0),
         )
-        .unwrap_or(1);
+        .map_err(|e| format!("Failed to verify bank account history: {}", e))?;
     if history_refs > 0 {
         return Err("Cannot delete a bank account that has posted transactions. Keep it for ledger audit integrity.".to_string());
     }
