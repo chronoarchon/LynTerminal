@@ -922,51 +922,43 @@ impl DatabaseManager {
                 if let Some(parent) = target.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                let migration = if !app_dir.exists() {
-                    fs::rename(&legacy_lyndesk_dir, &app_dir)
-                } else {
-                    move_missing_data(&legacy_lyndesk_dir, &app_dir)
-                };
-                match migration {
+                let tmp_target = app_dir.join("lynterminal.db.migrating");
+                let _ = fs::remove_file(&tmp_target);
+                match Self::copy_file_verified(&old_db, &tmp_target) {
                     Ok(()) => {
-                        let old_name = app_dir.join("lyndesk.db");
-                        let tmp_target = app_dir.join("lynterminal.db.migrating");
-                        let _ = fs::remove_file(&tmp_target);
-                        match Self::copy_file_verified(&old_name, &tmp_target) {
-                            Ok(()) => {
-                                if let Err(error) = fs::rename(&tmp_target, &target) {
-                                    let _ = fs::remove_file(&tmp_target);
-                                    eprintln!(
-                                        "[LynTerminal Migration] Could not publish migrated database {:?}: {}",
-                                        target, error
-                                    );
-                                    return old_name;
-                                }
-                                for suffix in ["", "-wal", "-shm"] {
-                                    let legacy_file = app_dir.join(format!("lyndesk.db{}", suffix));
-                                    if legacy_file.exists() {
-                                        let _ = fs::remove_file(&legacy_file);
-                                    }
-                                }
+                        if let Err(error) = fs::rename(&tmp_target, &target) {
+                            let _ = fs::remove_file(&tmp_target);
+                            eprintln!(
+                                "[LynTerminal Migration] Could not publish migrated database {:?}: {}",
+                                target, error
+                            );
+                            return old_db;
+                        }
+                        for suffix in ["", "-wal", "-shm"] {
+                            let legacy_file = legacy_lyndesk_dir.join(format!("lyndesk.db{}", suffix));
+                            if legacy_file.exists() {
+                                let _ = fs::remove_file(&legacy_file);
                             }
-                            Err(error) => {
-                                let _ = fs::remove_file(&tmp_target);
-                                eprintln!(
-                                    "[LynTerminal Migration] Could not snapshot legacy database {:?}: {}",
-                                    old_name, error
-                                );
-                                return old_name;
-                            }
+                        }
+                        if let Err(error) = move_missing_data(&legacy_lyndesk_dir, &app_dir) {
+                            eprintln!(
+                                "[LynTerminal Migration] Could not move remaining legacy assets into {:?}: {}",
+                                app_dir, error
+                            );
                         }
                         eprintln!(
                             "[LynTerminal Migration] Migrated legacy Lyndesk data into the Tauri purgeable folder: {:?}",
                             app_dir
                         );
                     }
-                    Err(error) => eprintln!(
-                        "[LynTerminal Migration] Could not move legacy Lyndesk data into {:?}: {}",
-                        app_dir, error
-                    ),
+                    Err(error) => {
+                        let _ = fs::remove_file(&tmp_target);
+                        eprintln!(
+                            "[LynTerminal Migration] Could not snapshot legacy database {:?}: {}",
+                            old_db, error
+                        );
+                        return old_db;
+                    }
                 }
             }
             (target, old_db)
@@ -1703,6 +1695,7 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "purchase_returns", "return_of_invoice_id", "TEXT DEFAULT NULL")?;
         Self::add_column_if_missing(conn, "purchase_returns", "source_gstin", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "purchase_returns", "cess_amount", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "gst_invoices", "vendor_gst_type", "TEXT NOT NULL DEFAULT ''")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS recurring_bill_payments (
                 bill_id TEXT NOT NULL,

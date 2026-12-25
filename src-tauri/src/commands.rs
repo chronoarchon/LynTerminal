@@ -127,6 +127,7 @@ pub fn get_settings_internal(conn: &rusqlite::Connection) -> Result<Settings, St
 pub fn get_settings(state: State<'_, Mutex<AppState>>) -> Result<Settings, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     get_settings_internal(&conn)
 }
 
@@ -329,6 +330,7 @@ pub fn list_items(
 ) -> Result<Vec<Item>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut query = "SELECT id, name, sku, barcode, category, unit, purchase_price,
                             sale_price, stock_quantity, min_stock_alert, godown, created_at,
@@ -690,6 +692,7 @@ pub fn get_stock_movements(
 ) -> Result<Vec<StockMovement>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut query = "SELECT id, item_id, item_name, change_quantity, quantity_after,
                             movement_type, reference_id, timestamp, notes
@@ -2342,7 +2345,15 @@ fn open_file_windows_shell(path: &std::path::Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_invoice_pdf(invoice_number: String) -> Result<bool, String> {
+pub fn open_invoice_pdf(
+    invoice_number: String,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<bool, String> {
+    {
+        let app = state.lock().map_err(|e| e.to_string())?;
+        let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+        ensure_app_unlocked(&conn)?;
+    }
     let bills_dir = get_bills_storage_dir();
     let safe_name = sanitize_invoice_filename(&invoice_number)?;
     let dest_pdf = bills_dir.join(format!("{}.pdf", safe_name));
@@ -2777,6 +2788,7 @@ pub fn list_expenses(
 ) -> Result<Vec<Expense>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut query = "SELECT id, title, category, amount, expense_date, payment_method, notes
                      FROM expenses WHERE id NOT LIKE 'EXP-SAL-%'".to_string();
@@ -2951,6 +2963,27 @@ pub fn delete_expense_internal(conn: &mut Connection, id: &str) -> Result<bool, 
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok();
+
+    let linked_recurring: Option<(String, String)> = tx
+        .query_row(
+            "SELECT bill_id, billing_period FROM recurring_bill_payments WHERE expense_id = ?1 LIMIT 1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .ok();
+    if let Some((ref bill_id, ref billing_period)) = linked_recurring {
+        tx.execute("DELETE FROM recurring_bill_payments WHERE expense_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE recurring_bills
+             SET status = 'DUE',
+                 last_paid_date = CASE WHEN substr(COALESCE(last_paid_date, ''), 1, 7) = ?2 THEN NULL ELSE last_paid_date END,
+                 last_paid_amount = CASE WHEN substr(COALESCE(last_paid_date, ''), 1, 7) = ?2 THEN 0.0 ELSE last_paid_amount END
+             WHERE id = ?1",
+            params![bill_id, billing_period],
+        )
+        .map_err(|e| e.to_string())?;
+    }
 
     tx.execute("DELETE FROM expenses WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
@@ -3324,6 +3357,7 @@ pub fn get_dashboard_summary(
 ) -> Result<DashboardSummary, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     get_dashboard_summary_internal(&conn)
 }
 
@@ -3522,17 +3556,6 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
 
     // 10 & 11. Deterministic Master Liquidity Reconciliation
     let (cash_in_hand, cash_in_bank) = calculate_liquidity_internal(conn)?;
-
-    // Only auto-sync primary bank account when there is a single bank account (never overwrite multi-bank balances on read)
-    let bank_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
-        .unwrap_or(0);
-    if bank_count == 1 {
-        let _ = conn.execute(
-            "UPDATE bank_accounts SET current_balance = ?1 WHERE is_primary = 1",
-            params![cash_in_bank],
-        );
-    }
 
     // 12. Active Loans Liability
     let active_loans: f64 = {
@@ -4192,6 +4215,7 @@ pub fn get_cash_shift_internal(conn: &Connection, date: &str) -> Result<CashShif
 pub fn get_cash_shift(date: String, state: State<'_, Mutex<AppState>>) -> Result<CashShift, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     get_cash_shift_internal(&conn, &date)
 }
 
@@ -4199,6 +4223,7 @@ pub fn get_cash_shift(date: String, state: State<'_, Mutex<AppState>>) -> Result
 pub fn get_daybook(date: String, state: State<'_, Mutex<AppState>>) -> Result<Vec<DaybookEntry>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     get_daybook_internal(&conn, &date)
 }
 
@@ -4213,6 +4238,7 @@ pub fn get_audit_logs(
 ) -> Result<Vec<AuditLog>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let row_limit = limit.unwrap_or(200);
 
     let mut stmt = conn
@@ -4798,7 +4824,12 @@ pub fn create_database_backup(state: State<'_, Mutex<AppState>>) -> Result<Strin
 }
 
 #[tauri::command]
-pub fn list_database_backups() -> Result<Vec<BackupInfo>, String> {
+pub fn list_database_backups(state: State<'_, Mutex<AppState>>) -> Result<Vec<BackupInfo>, String> {
+    {
+        let app = state.lock().map_err(|e| e.to_string())?;
+        let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+        ensure_app_unlocked(&conn)?;
+    }
     let (backup_dir, _) = get_backups_storage_dir();
     list_database_backups_from_dir(&backup_dir)
 }
@@ -5565,10 +5596,13 @@ pub fn void_or_delete_invoice_internal(
                             refund_bank_id = Some(primary_id.clone());
                             primary_id
                         };
-                        tx.execute(
+                        let updated = tx.execute(
                             "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
                             params![bank_delta, target_bank],
-                        ).ok();
+                        ).map_err(|e| e.to_string())?;
+                        if updated != 1 {
+                            return Err(format!("Bank account '{}' no longer exists; cannot reverse invoice refund.", target_bank));
+                        }
                     }
 
                     // Persist the original walk-in tender before RETURNED removes it from the
@@ -5616,8 +5650,8 @@ pub fn void_or_delete_invoice_internal(
                 let dn_number = format!("DN-{:05}", next_dn);
                 let (source_gstin, source_cess): (String, f64) = tx
                     .query_row(
-                        "SELECT COALESCE(NULLIF(TRIM(party_gstin), ''), ''), COALESCE(cess_amount, 0.0)
-                         FROM gst_invoices WHERE id = ?1",
+                        "SELECT COALESCE(NULLIF(TRIM(customer_gstin), ''), ''), COALESCE(cess_amount, 0.0)
+                         FROM gst_invoices WHERE invoice_id = ?1",
                         params![invoice_id],
                         |r| Ok((r.get(0)?, r.get(1)?)),
                     )
@@ -5778,17 +5812,17 @@ pub fn void_or_delete_invoice_internal(
 
                         if rev_bank > 0.0 {
                             let bank_delta = if pay_type == "IN" { -rev_bank } else { rev_bank };
-                            if !pay_bank_id.is_empty() {
-                                tx.execute(
-                                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                                    params![bank_delta, pay_bank_id],
-                                ).ok();
+                            let target_bank = if !pay_bank_id.is_empty() {
+                                pay_bank_id.clone()
                             } else {
-                                let primary_id = ensure_primary_bank_account(&tx);
-                                tx.execute(
-                                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                                    params![bank_delta, primary_id],
-                                ).ok();
+                                ensure_primary_bank_account(&tx)
+                            };
+                            let updated = tx.execute(
+                                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                                params![bank_delta, target_bank],
+                            ).map_err(|e| e.to_string())?;
+                            if updated != 1 {
+                                return Err(format!("Bank account '{}' no longer exists; cannot reverse payment allocation.", target_bank));
                             }
                         }
 
@@ -5837,17 +5871,17 @@ pub fn void_or_delete_invoice_internal(
                 let (_, bank_part) = parse_payment_liquidity(&p_method, amt);
                 if bank_part > 0.0 {
                     let bank_delta = if p_type == "IN" { -bank_part } else { bank_part };
-                    if !p_bank_id.is_empty() {
-                        tx.execute(
-                            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                            params![bank_delta, p_bank_id],
-                        ).ok();
+                    let target_bank = if !p_bank_id.is_empty() {
+                        p_bank_id.clone()
                     } else {
-                        let primary_id = ensure_primary_bank_account(&tx);
-                        tx.execute(
-                            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                            params![bank_delta, primary_id],
-                        ).ok();
+                        ensure_primary_bank_account(&tx)
+                    };
+                    let updated = tx.execute(
+                        "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                        params![bank_delta, target_bank],
+                    ).map_err(|e| e.to_string())?;
+                    if updated != 1 {
+                        return Err(format!("Bank account '{}' no longer exists; cannot reverse direct invoice payment.", target_bank));
                     }
                 }
             }
@@ -5857,17 +5891,17 @@ pub fn void_or_delete_invoice_internal(
                     let (_, bank_part) = parse_payment_liquidity(&payment_method, walkin_front);
                     if bank_part > 0.0 {
                         let bank_delta = if invoice_type == "PURCHASE" { bank_part } else { -bank_part };
-                        if let Some(ref bid) = inv_bank_opt {
-                            tx.execute(
-                                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                                params![bank_delta, bid],
-                            ).ok();
+                        let target_bank = if let Some(ref bid) = inv_bank_opt {
+                            bid.clone()
                         } else {
-                            let primary_id = ensure_primary_bank_account(&tx);
-                            tx.execute(
-                                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                                params![bank_delta, primary_id],
-                            ).ok();
+                            ensure_primary_bank_account(&tx)
+                        };
+                        let updated = tx.execute(
+                            "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                            params![bank_delta, target_bank],
+                        ).map_err(|e| e.to_string())?;
+                        if updated != 1 {
+                            return Err(format!("Bank account '{}' no longer exists; cannot reverse walk-in tender.", target_bank));
                         }
                     }
                 }
@@ -5984,6 +6018,7 @@ pub fn list_purchase_orders(
 ) -> Result<Vec<PurchaseOrder>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut stmt = conn.prepare(
         "SELECT id, po_number, vendor_name, total_cost, status, items_count, created_at
@@ -6075,6 +6110,7 @@ pub fn list_cash_closings(
 ) -> Result<Vec<CashClosing>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut stmt = conn.prepare(
         "SELECT id, shift_date, opening_cash, sales_cash, expected_cash, actual_cash, variance, notes, closed_at
@@ -6520,6 +6556,7 @@ pub fn list_estimates(
 ) -> Result<Vec<Estimate>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut stmt = conn
         .prepare(
@@ -6562,6 +6599,7 @@ pub fn get_estimate(
 ) -> Result<EstimateDetail, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let estimate = conn
         .query_row(
@@ -7246,7 +7284,7 @@ pub fn create_purchase_return_internal(
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     let return_id = Uuid::new_v4().to_string();
-    let next_dn = next_sequence_number(&tx, "purchase_returns", "return_number", "DN-");
+    let next_dn = reserve_sequence_number(&tx, "purchase_returns", "return_number", "DN-")?;
     let return_number = format!("DN-{:05}", next_dn);
     let now = Local::now().to_rfc3339();
 
@@ -7351,7 +7389,11 @@ pub fn create_purchase_return_internal(
                 it.unit_price,
                 line_tot,
                 it.tax_rate,
-                (line_tot - line_tot / (1.0 + it.tax_rate / 100.0)).max(0.0),
+                (if is_inclusive {
+                    line_tot - line_tot / (1.0 + it.tax_rate / 100.0)
+                } else {
+                    line_tot - (it.unit_price * it.quantity * (1.0 - it.discount_percent / 100.0))
+                }).max(0.0),
                 it.discount_percent,
                 tax_mode,
             ],
@@ -7495,6 +7537,7 @@ pub fn list_purchase_returns(
 ) -> Result<Vec<PurchaseReturn>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut stmt = conn
         .prepare(
@@ -7851,9 +7894,9 @@ pub fn record_deposit_internal(
         payload.reference.trim().to_string()
     };
 
-    let apply_bank_deposit = |bank_amt: f64| {
+    let apply_bank_deposit = |bank_amt: f64| -> Result<(), String> {
         if bank_amt <= 0.005 {
-            return;
+            return Ok(());
         }
         let explicit_bid = payload
             .bank_account_id
@@ -7861,28 +7904,25 @@ pub fn record_deposit_internal(
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        let mut updated = if let Some(bid) = explicit_bid {
-            conn.execute(
-                "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
-                params![bank_amt, bid],
-            )
-            .unwrap_or(0)
-        } else {
-            conn.execute(
+        if let Some(bid) = explicit_bid {
+            let updated = conn
+                .execute(
+                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
+                    params![bank_amt, bid],
+                )
+                .map_err(|e| e.to_string())?;
+            if updated != 1 {
+                return Err(format!("Bank account '{}' not found.", bid));
+            }
+            return Ok(());
+        }
+
+        let mut updated = conn
+            .execute(
                 "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
                 params![bank_amt],
             )
-            .unwrap_or(0)
-        };
-
-        if updated == 0 && explicit_bid.is_some() {
-            updated = conn
-                .execute(
-                    "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
-                    params![bank_amt],
-                )
-                .unwrap_or(0);
-        }
+            .unwrap_or(0);
 
         if updated == 0 {
             updated = conn
@@ -7895,12 +7935,14 @@ pub fn record_deposit_internal(
 
         if updated == 0 {
             let (_, bank_bal) = calculate_liquidity_internal(conn).unwrap_or((0.0, 0.0));
-            let _ = conn.execute(
+            conn.execute(
                 "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
                  VALUES ('BANK-PRIMARY', 'Primary Operating Account', 'Commercial Bank', '0001', ?1, 1, ?2)",
                 params![bank_bal, now_ts],
-            );
+            )
+            .map_err(|e| e.to_string())?;
         }
+        Ok(())
     };
 
     if upper_dest == "CASH" {
@@ -7945,7 +7987,7 @@ pub fn record_deposit_internal(
         )
         .map_err(|e| e.to_string())?;
 
-        apply_bank_deposit(payload.amount);
+        apply_bank_deposit(payload.amount)?;
 
         DatabaseManager::log_audit(
             conn,
@@ -7990,7 +8032,7 @@ pub fn record_deposit_internal(
         .map_err(|e| e.to_string())?;
 
         if bank_inj > 0.005 {
-            apply_bank_deposit(bank_inj);
+            apply_bank_deposit(bank_inj)?;
         }
 
         let target_bank = payload.bank_account_id.as_deref().unwrap_or("").trim().to_string();
@@ -8052,6 +8094,7 @@ pub fn list_business_loans(
 ) -> Result<Vec<BusinessLoan>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let mut stmt = conn
         .prepare(
@@ -8108,6 +8151,7 @@ pub fn list_business_loan_transactions(
 ) -> Result<Vec<BusinessLoanTransaction>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     let mut stmt = conn.prepare(
         "SELECT id, loan_id, transaction_type, account_type, bank_account_id, amount, principal_amount, interest_amount, notes, timestamp
          FROM loan_transactions WHERE loan_id = ?1 ORDER BY timestamp DESC, rowid DESC",
@@ -8802,6 +8846,7 @@ pub fn pay_supplier_bill(
 pub fn list_recurring_bills(state: State<'_, Mutex<AppState>>) -> Result<Vec<RecurringBill>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     // Automatically cycle PAID recurring bills from prior months back to DUE at month rollover
     let current_ym = chrono::Local::now().format("%Y-%m").to_string();
@@ -9030,11 +9075,12 @@ pub fn pay_recurring_bill_internal(conn: &mut Connection, payload: PayRecurringB
         } else {
             let primary_id = ensure_primary_bank_account(&tx);
             tx.execute("UPDATE expenses SET bank_id=?1 WHERE id=?2", params![primary_id, exp_id]).map_err(|e| e.to_string())?;
-            tx.execute(
+            let updated = tx.execute(
                 "UPDATE bank_accounts SET current_balance = current_balance - ?1 WHERE id = ?2",
                 params![bank_part, primary_id],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
+            if updated != 1 { return Err(format!("Bank account {} not found", primary_id)); }
         }
     }
 
@@ -9310,6 +9356,7 @@ pub fn list_attendance(
 ) -> Result<Vec<EmployeeAttendance>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
 
     let target_date = date.unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
 
@@ -9607,6 +9654,7 @@ pub fn get_staff_stats_internal(conn: &Connection) -> Result<StaffSummaryStats, 
 pub fn get_staff_stats(state: State<'_, Mutex<AppState>>) -> Result<StaffSummaryStats, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
     get_staff_stats_internal(&conn)
 }
 

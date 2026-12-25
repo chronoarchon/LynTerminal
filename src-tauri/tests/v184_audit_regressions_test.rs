@@ -223,3 +223,203 @@ fn v186_bank_history_delete_blocked_and_duplicate_recurring_period_blocked() {
         "duplicate payment for same recurring billing period must fail"
     );
 }
+
+#[test]
+fn v187_helium_audit_regressions_fixed() {
+    let db = setup_test_db();
+    let mut conn = db.conn.lock().unwrap();
+
+    // 1. Deleting a recurring-bill expense reopens the billing period for repayment
+    pay_recurring_bill_internal(&mut conn, PayRecurringBillPayload {
+        bill_id: "REC-01".into(),
+        amount: 10000.0,
+        payment_source: "CASH".into(),
+        payment_date: "2026-10-05".into(),
+        reference: "".into(),
+        notes: "".into(),
+        bank_account_id: None,
+    }).unwrap();
+    let exp_id: String = conn.query_row(
+        "SELECT expense_id FROM recurring_bill_payments WHERE bill_id='REC-01' AND billing_period='2026-10'",
+        [],
+        |r| r.get(0),
+    ).unwrap();
+    delete_expense_internal(&mut conn, &exp_id).unwrap();
+    assert!(
+        pay_recurring_bill_internal(&mut conn, PayRecurringBillPayload {
+            bill_id: "REC-01".into(),
+            amount: 10000.0,
+            payment_source: "CASH".into(),
+            payment_date: "2026-10-06".into(),
+            reference: "".into(),
+            notes: "".into(),
+            bank_account_id: None,
+        }).is_ok(),
+        "deleting a recurring expense must reopen that billing period"
+    );
+
+    // 2. Explicit nonexistent bank_account_id in deposit must fail instead of falling back to primary
+    assert!(
+        record_deposit_internal(&conn, &DepositPayload {
+            amount: 500.0,
+            destination: "BANK".into(),
+            source: "Owner".into(),
+            date: "2026-10-10".into(),
+            reference: "".into(),
+            notes: "".into(),
+            bank_account_id: Some("NONEXISTENT-BANK".into()),
+        }).is_err(),
+        "deposit with bogus bank_account_id must error"
+    );
+
+    // 3. Purchase return populates source_gstin & cess_amount from gst_invoices, and partial return scales tax proportionally
+    conn.execute(
+        "INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
+         VALUES ('v_mh','MH Vendor','VENDOR','','','','27AABCU9603R1ZW',0,0,'2026-10-01T00:00:00Z')",
+        [],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO gst_parties (party_id, gstin, state_code, state_name, pan, gst_type)
+         VALUES ('v_mh','27AABCU9603R1ZW','27','Maharashtra','AABCU9603R','REGULAR')",
+        [],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO items (id, name, sku, barcode, category, unit, purchase_price, sale_price, stock_quantity, min_stock_alert, godown, tax_rate, created_at)
+         VALUES ('it_a','Item A','A','A','G','pcs',1000,1500,10,1,'Main Store',18,'2026-10-01T00:00:00Z')",
+        [],
+    ).unwrap();
+    let rcm_pur = create_gst_invoice_internal(&mut conn, CreateGstInvoicePayload {
+        invoice_type: "PURCHASE".into(),
+        party_id: Some("v_mh".into()),
+        party_name: "MH Vendor".into(),
+        invoice_date: "2026-11-05".into(),
+        due_date: "2026-11-05".into(),
+        subtotal: 2000.0,
+        discount_amount: 0.0,
+        gross_discount_amount: 0.0,
+        discount_percent: 0.0,
+        total_tax: 600.0,
+        cgst_amount: 180.0,
+        sgst_amount: 180.0,
+        igst_amount: 0.0,
+        cess_amount: 240.0,
+        round_off: 0.0,
+        total_amount: 2000.0,
+        paid_amount: 0.0,
+        payment_method: "CREDIT".into(),
+        notes: "".into(),
+        reference: None,
+        place_of_supply: "27-Maharashtra".into(),
+        pos_state_code: "27".into(),
+        pos_state_name: "Maharashtra".into(),
+        customer_gstin: "27AABCU9603R1ZW".into(),
+        is_interstate: false,
+        is_reverse_charge: true,
+        eway_bill_no: None,
+        vehicle_no: None,
+        transporter_name: None,
+        bill_reference_type: "New Ref".into(),
+        bank_account_id: None,
+        items: vec![CreateGstItemPayload {
+            item_id: Some("it_a".into()),
+            item_name: "Item A".into(),
+            hsn_code: "8544".into(),
+            quantity: 2.0,
+            unit: "pcs".into(),
+            rate: 1000.0,
+            discount_amount: 0.0,
+            taxable_amount: 2000.0,
+            tax_rate: 18.0,
+            cgst_rate: 9.0,
+            cgst_amount: 180.0,
+            sgst_rate: 9.0,
+            sgst_amount: 180.0,
+            igst_rate: 0.0,
+            igst_amount: 0.0,
+            cess_rate: 12.0,
+            cess_amount: 240.0,
+            line_total: 2600.0,
+            is_additional_charge: false,
+        }],
+    }).unwrap();
+    // Linked 50% partial return in same month -> must leave 50% RCM liability & ITC intact
+    conn.execute(
+        "INSERT INTO purchase_returns (id, return_number, party_id, party_name, return_date, total_amount, reason, notes, created_at, return_of_invoice_id, source_gstin, cess_amount)
+         VALUES ('pr-50','DN-00001','v_mh','MH Vendor','2026-11-10',1000,'Partial','Partial','2026-11-10T00:00:00Z',?1,'27AABCU9603R1ZW',0)",
+        rusqlite::params![rcm_pur.invoice.id],
+    ).unwrap();
+    conn.execute(
+        "INSERT INTO purchase_return_items (id, return_id, item_id, item_name, quantity, unit, unit_price, line_total, tax_rate, tax_amount)
+         VALUES ('pri-50','pr-50','it_a','Item A',1,'pcs',1000,1000,18,180)",
+        [],
+    ).unwrap();
+    let nov = get_gstr3b_report_internal(&conn, "2026-11-01", "2026-11-30").unwrap();
+    assert!((nov.table31.reverse_charge_taxable - 1000.0).abs() < 0.01, "got {}", nov.table31.reverse_charge_taxable);
+    assert!((nov.table31.reverse_charge_cgst - 90.0).abs() < 0.01, "got {}", nov.table31.reverse_charge_cgst);
+    assert!((nov.table4_itc.itc_cgst - 90.0).abs() < 0.01, "got {}", nov.table4_itc.itc_cgst);
+    assert!((nov.table4_itc.itc_cess - 120.0).abs() < 0.01, "got {}", nov.table4_itc.itc_cess);
+
+    // 4. Full purchase return via void_or_delete_invoice_internal saves source_gstin & cess_amount
+    let full_pur = create_gst_invoice_internal(&mut conn, CreateGstInvoicePayload {
+        invoice_type: "PURCHASE".into(),
+        party_id: Some("v_mh".into()),
+        party_name: "MH Vendor".into(),
+        invoice_date: "2026-12-01".into(),
+        due_date: "2026-12-01".into(),
+        subtotal: 1000.0,
+        discount_amount: 0.0,
+        gross_discount_amount: 0.0,
+        discount_percent: 0.0,
+        total_tax: 300.0,
+        cgst_amount: 90.0,
+        sgst_amount: 90.0,
+        igst_amount: 0.0,
+        cess_amount: 120.0,
+        round_off: 0.0,
+        total_amount: 1300.0,
+        paid_amount: 1300.0,
+        payment_method: "CASH".into(),
+        notes: "".into(),
+        reference: None,
+        place_of_supply: "27-Maharashtra".into(),
+        pos_state_code: "27".into(),
+        pos_state_name: "Maharashtra".into(),
+        customer_gstin: "27AABCU9603R1ZW".into(),
+        is_interstate: false,
+        is_reverse_charge: false,
+        eway_bill_no: None,
+        vehicle_no: None,
+        transporter_name: None,
+        bill_reference_type: "New Ref".into(),
+        bank_account_id: None,
+        items: vec![CreateGstItemPayload {
+            item_id: Some("it_a".into()),
+            item_name: "Item A".into(),
+            hsn_code: "8544".into(),
+            quantity: 1.0,
+            unit: "pcs".into(),
+            rate: 1000.0,
+            discount_amount: 0.0,
+            taxable_amount: 1000.0,
+            tax_rate: 18.0,
+            cgst_rate: 9.0,
+            cgst_amount: 90.0,
+            sgst_rate: 9.0,
+            sgst_amount: 90.0,
+            igst_rate: 0.0,
+            igst_amount: 0.0,
+            cess_rate: 12.0,
+            cess_amount: 120.0,
+            line_total: 1300.0,
+            is_additional_charge: false,
+        }],
+    }).unwrap();
+    void_or_delete_invoice_internal(&mut conn, full_pur.invoice.id.clone(), "RETURN".into(), "Defective".into()).unwrap();
+    let (saved_gstin, saved_cess): (String, f64) = conn.query_row(
+        "SELECT COALESCE(source_gstin,''), COALESCE(cess_amount,0) FROM purchase_returns WHERE return_of_invoice_id=?1",
+        rusqlite::params![full_pur.invoice.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ).unwrap();
+    assert_eq!(saved_gstin, "27AABCU9603R1ZW");
+    assert!((saved_cess - 120.0).abs() < 0.01);
+}

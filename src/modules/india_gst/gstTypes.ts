@@ -324,6 +324,7 @@ export interface Gstr3bTable4Itc {
   itc_reversal_igst?: number;
   itc_reversal_cgst?: number;
   itc_reversal_sgst?: number;
+  itc_reversal_cess?: number;
 }
 
 export interface Gstr3bReportData {

@@ -462,6 +462,13 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
           },
         ];
 
+    const upperType = (inv.invoice_type || "").toUpperCase();
+    const portalInvType = upperType.includes("SEWP")
+      ? "SEWP"
+      : upperType.includes("SEWOP")
+        ? "SEWOP"
+        : "R";
+
     if (isCreditNote) {
       const ntList = cdnrMap.get(inv.customer_gstin) || [];
       ntList.push({
@@ -471,7 +478,7 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
         val: Math.abs(inv.invoice_value),
         pos,
         rchrg: inv.reverse_charge,
-        inv_typ: "R",
+        inv_typ: portalInvType,
         itms,
       });
       cdnrMap.set(inv.customer_gstin, ntList);
@@ -483,7 +490,7 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
         val: inv.invoice_value,
         pos,
         rchrg: inv.reverse_charge,
-        inv_typ: "R",
+        inv_typ: portalInvType,
         itms,
       });
       b2bMap.set(inv.customer_gstin, list);
@@ -579,7 +586,7 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     num: idx + 1,
     hsn_sc: h.hsn_code,
     desc: h.description,
-    uqc: h.uqc || "PCS",
+    uqc: (h.uqc || "PCS").trim().toUpperCase(),
     rt: h.tax_rate ?? 0,
     qty: h.total_quantity,
     val: h.total_value,
@@ -667,32 +674,59 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
 
   const expGroups = new Map<string, any[]>();
   for (const inv of report.exports ?? []) {
-    const expTyp = inv.igst_amount > 0 ? "WPAY" : "WOPAY";
+    const isCreditNote = inv.invoice_value < 0 || inv.taxable_value < 0;
+    const isWpay = Math.abs(inv.igst_amount) > 0.001;
+    const expTyp = isWpay ? "WPAY" : "WOPAY";
     const datePart = (inv.invoice_date || "").split("T")[0].slice(0, 10);
     const idt = datePart.split("-").reverse().join("-");
     const itms = inv.rate_items?.length
-      ? inv.rate_items.map((sl) => ({
-          txval: Math.abs(sl.taxable_value),
-          rt: sl.tax_rate,
-          iamt: Math.abs(sl.igst_amount),
-          csamt: Math.abs(sl.cess_amount),
+      ? inv.rate_items.map((sl, idx) => ({
+          ...(isCreditNote ? { num: idx + 1, itm_det: { txval: Math.abs(sl.taxable_value), rt: sl.tax_rate, iamt: Math.abs(sl.igst_amount), camt: 0, samt: 0, csamt: Math.abs(sl.cess_amount) } } : {
+            txval: Math.abs(sl.taxable_value),
+            rt: sl.tax_rate,
+            iamt: Math.abs(sl.igst_amount),
+            csamt: Math.abs(sl.cess_amount),
+          }),
         }))
       : [
-          {
-            txval: Math.abs(inv.taxable_value),
-            rt: inv.taxable_value > 0 ? Math.round((inv.igst_amount / inv.taxable_value) * 10000) / 100 : 0,
-            iamt: Math.abs(inv.igst_amount),
-            csamt: Math.abs(inv.cess_amount),
-          },
+          isCreditNote
+            ? {
+                num: 1,
+                itm_det: {
+                  txval: Math.abs(inv.taxable_value),
+                  rt: Math.abs(inv.taxable_value) > 0 ? Math.round((Math.abs(inv.igst_amount) / Math.abs(inv.taxable_value)) * 10000) / 100 : 0,
+                  iamt: Math.abs(inv.igst_amount),
+                  camt: 0,
+                  samt: 0,
+                  csamt: Math.abs(inv.cess_amount),
+                },
+              }
+            : {
+                txval: Math.abs(inv.taxable_value),
+                rt: inv.taxable_value > 0 ? Math.round((inv.igst_amount / inv.taxable_value) * 10000) / 100 : 0,
+                iamt: Math.abs(inv.igst_amount),
+                csamt: Math.abs(inv.cess_amount),
+              },
         ];
-    const list = expGroups.get(expTyp) || [];
-    list.push({
-      inum: inv.invoice_number,
-      idt,
-      val: Math.abs(inv.invoice_value),
-      itms,
-    });
-    expGroups.set(expTyp, list);
+    if (isCreditNote) {
+      cdnurFormatted.push({
+        typ: isWpay ? "EXPWP" : "EXPWOP",
+        ntty: "C",
+        nt_num: inv.invoice_number,
+        nt_dt: idt,
+        val: Math.abs(inv.invoice_value),
+        itms,
+      });
+    } else {
+      const list = expGroups.get(expTyp) || [];
+      list.push({
+        inum: inv.invoice_number,
+        idt,
+        val: Math.abs(inv.invoice_value),
+        itms,
+      });
+      expGroups.set(expTyp, list);
+    }
   }
   const expFormatted = Array.from(expGroups.entries()).map(([exp_typ, inv]) => ({
     exp_typ,
@@ -849,13 +883,24 @@ export function generateGstr3bCsv(report: Gstr3bReportData): string {
   const ineligCgst = report.table4_itc.ineligible_cgst ?? 0;
   const ineligSgst = report.table4_itc.ineligible_sgst ?? 0;
   const ineligCess = report.table4_itc.ineligible_cess ?? 0;
+  const revIgst = report.table4_itc.itc_reversal_igst || 0;
+  const revCgst = report.table4_itc.itc_reversal_cgst || 0;
+  const revSgst = report.table4_itc.itc_reversal_sgst || 0;
+  const revCess = report.table4_itc.itc_reversal_cess || 0;
+  lines.push(
+    `"(B) ITC Reversed (Debit Notes / Returns)",${revIgst.toFixed(2)},${revCgst.toFixed(2)},${revSgst.toFixed(2)},${revCess.toFixed(2)}`
+  );
   lines.push(
     `"(D) Ineligible ITC",${ineligIgst.toFixed(2)},${ineligCgst.toFixed(2)},${ineligSgst.toFixed(2)},${ineligCess.toFixed(2)}`
   );
   lines.push("");
   lines.push("--- 6.1 PAYMENT OF TAX SUMMARY ---");
   lines.push("Description,Integrated Tax,Central Tax,State/UT Tax,Cess,Total");
-  lines.push(`"Total Tax Liability (Outward + RCM)",${(report.table31.outward_igst + (report.table31.zero_rated_igst || 0) + (report.table31.reverse_charge_igst || 0)).toFixed(2)},${(report.table31.outward_cgst + (report.table31.reverse_charge_cgst || 0)).toFixed(2)},${(report.table31.outward_sgst + (report.table31.reverse_charge_sgst || 0)).toFixed(2)},${(report.table31.outward_cess + (report.table31.zero_rated_cess || 0) + (report.table31.reverse_charge_cess || 0)).toFixed(2)},${report.total_tax_payable.toFixed(2)}`);
+  const liabIgst = report.table31.outward_igst + (report.table31.zero_rated_igst || 0) + Math.max(0, report.table31.reverse_charge_igst || 0) + revIgst;
+  const liabCgst = report.table31.outward_cgst + Math.max(0, report.table31.reverse_charge_cgst || 0) + revCgst;
+  const liabSgst = report.table31.outward_sgst + Math.max(0, report.table31.reverse_charge_sgst || 0) + revSgst;
+  const liabCess = report.table31.outward_cess + (report.table31.zero_rated_cess || 0) + Math.max(0, report.table31.reverse_charge_cess || 0) + revCess;
+  lines.push(`"Total Tax Liability (Outward + RCM + 4B)",${liabIgst.toFixed(2)},${liabCgst.toFixed(2)},${liabSgst.toFixed(2)},${liabCess.toFixed(2)},${report.total_tax_payable.toFixed(2)}`);
   lines.push(`"Total Input Tax Credit (ITC)",${report.table4_itc.itc_igst.toFixed(2)},${report.table4_itc.itc_cgst.toFixed(2)},${report.table4_itc.itc_sgst.toFixed(2)},${report.table4_itc.itc_cess.toFixed(2)},${report.total_itc_available.toFixed(2)}`);
   lines.push(`"Net Cash Tax Payable",${report.net_igst_payable.toFixed(2)},${report.net_cgst_payable.toFixed(2)},${report.net_sgst_payable.toFixed(2)},${report.net_cess_payable.toFixed(2)},${report.net_cash_payable.toFixed(2)}`);
 

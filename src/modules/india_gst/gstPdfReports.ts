@@ -677,6 +677,13 @@ export function buildGstr3bPdf(report: Gstr3bReportData): jsPDF {
         fmtNum(Math.max(0, report.table4_itc.itc_cess - (report.table4_itc.rcm_itc_cess || 0))),
       ],
       [
+        "(B) ITC Reversed (Debit Notes / Returns)",
+        fmtNum(report.table4_itc.itc_reversal_igst || 0),
+        fmtNum(report.table4_itc.itc_reversal_cgst || 0),
+        fmtNum(report.table4_itc.itc_reversal_sgst || 0),
+        fmtNum(report.table4_itc.itc_reversal_cess || 0),
+      ],
+      [
         "(D) Ineligible ITC (Blocked Credits u/s 17(5) CGST Act)",
         fmtNum(report.table4_itc.ineligible_igst ?? report.table4_itc.itc_ineligible),
         fmtNum(report.table4_itc.ineligible_cgst ?? 0),
@@ -701,25 +708,25 @@ export function buildGstr3bPdf(report: Gstr3bReportData): jsPDF {
     [
       [
         "Integrated Tax (IGST)",
-        fmtNum(report.table31.outward_igst + (report.table31.reverse_charge_igst || 0)),
+        fmtNum(report.table31.outward_igst + (report.table31.zero_rated_igst || 0) + Math.max(0, report.table31.reverse_charge_igst || 0) + (report.table4_itc.itc_reversal_igst || 0)),
         fmtNum(report.itc_utilized_igst),
         fmtNum(report.net_igst_payable),
       ],
       [
         "Central Tax (CGST)",
-        fmtNum(report.table31.outward_cgst + (report.table31.reverse_charge_cgst || 0)),
+        fmtNum(report.table31.outward_cgst + Math.max(0, report.table31.reverse_charge_cgst || 0) + (report.table4_itc.itc_reversal_cgst || 0)),
         fmtNum(report.itc_utilized_cgst),
         fmtNum(report.net_cgst_payable),
       ],
       [
         "State / UT Tax (SGST)",
-        fmtNum(report.table31.outward_sgst + (report.table31.reverse_charge_sgst || 0)),
+        fmtNum(report.table31.outward_sgst + Math.max(0, report.table31.reverse_charge_sgst || 0) + (report.table4_itc.itc_reversal_sgst || 0)),
         fmtNum(report.itc_utilized_sgst),
         fmtNum(report.net_sgst_payable),
       ],
       [
         "Cess",
-        fmtNum(report.table31.outward_cess + (report.table31.reverse_charge_cess || 0)),
+        fmtNum(report.table31.outward_cess + (report.table31.zero_rated_cess || 0) + Math.max(0, report.table31.reverse_charge_cess || 0) + (report.table4_itc.itc_reversal_cess || 0)),
         fmtNum(report.itc_utilized_cess),
         fmtNum(report.net_cess_payable),
       ],

@@ -604,6 +604,8 @@ pub struct Gstr3bTable4Itc {
     pub itc_reversal_cgst: f64,
     #[serde(default)]
     pub itc_reversal_sgst: f64,
+    #[serde(default)]
+    pub itc_reversal_cess: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1059,13 +1061,25 @@ pub fn create_gst_invoice_internal(
     )
     .map_err(|e| e.to_string())?;
 
+    let snap_party_gst_type: String = valid_party_id
+        .as_deref()
+        .and_then(|pid| {
+            tx.query_row(
+                "SELECT COALESCE(gst_type, '') FROM gst_parties WHERE party_id = ?1",
+                params![pid],
+                |r| r.get(0),
+            )
+            .ok()
+        })
+        .unwrap_or_default();
+
     tx.execute(
         "INSERT INTO gst_invoices (
             invoice_id, place_of_supply, pos_state_code, pos_state_name,
             supplier_gstin, customer_gstin, is_interstate, is_reverse_charge,
             cgst_amount, sgst_amount, igst_amount, cess_amount, round_off,
-            eway_bill_no, vehicle_no, transporter_name, bill_reference_type
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            eway_bill_no, vehicle_no, transporter_name, bill_reference_type, vendor_gst_type
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             invoice_id,
             payload.place_of_supply,
@@ -1084,6 +1098,7 @@ pub fn create_gst_invoice_internal(
             payload.vehicle_no.as_deref().unwrap_or(""),
             payload.transporter_name.as_deref().unwrap_or(""),
             payload.bill_reference_type,
+            snap_party_gst_type,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -1716,13 +1731,13 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
         for ci in &core_items {
             let hsn = if let Some(ref it_id) = ci.item_id {
                 conn.query_row(
-                    "SELECT hsn_code FROM gst_items WHERE item_id = ?1",
+                    "SELECT COALESCE(NULLIF(TRIM(hsn_code), ''), '') FROM gst_items WHERE item_id = ?1",
                     params![it_id],
                     |r| r.get(0),
                 )
-                .unwrap_or_else(|_| "8471".to_string())
+                .unwrap_or_default()
             } else {
-                "8471".to_string()
+                String::new()
             };
 
             let tax_rate = ci.tax_rate;
@@ -2574,11 +2589,15 @@ pub fn get_gstr1_report_internal(
             .map_err(|e| e.to_string())?;
         for line in &lines {
             let rate_bps = (line.tax_rate * 100.0).round() as i64;
-            let entry = hsn.entry((line.hsn_code.clone(), line.uqc.clone(), rate_bps, supply_type.clone()))
+            let uqc_norm = {
+                let u = line.uqc.trim().to_uppercase();
+                if u.is_empty() { "PCS".to_string() } else { u }
+            };
+            let entry = hsn.entry((line.hsn_code.clone(), uqc_norm.clone(), rate_bps, supply_type.clone()))
                 .or_insert_with(|| Gstr1HsnSummary {
                     hsn_code: line.hsn_code.clone(),
                     description: line.description.clone(),
-                    uqc: line.uqc.clone(),
+                    uqc: uqc_norm,
                     tax_rate: line.tax_rate,
                     total_quantity: 0.0,
                     total_value: 0.0,
@@ -2623,12 +2642,12 @@ pub fn get_gstr1_report_internal(
         }
         let rate_items: Vec<Gstr1RateItem> = by_rate.into_values().collect();
 
-        let is_export_supply = (party_gst_type.eq_ignore_ascii_case("OVERSEAS")
-            || party_gst_type.eq_ignore_ascii_case("SEZ")
-            || place_of_supply.starts_with("96"))
-            && inv_type != "RETURN";
+        let is_sez_party = party_gst_type.eq_ignore_ascii_case("SEZ");
+        let is_overseas_export = party_gst_type.eq_ignore_ascii_case("OVERSEAS")
+            || (place_of_supply.starts_with("96") && !is_sez_party)
+            || (is_sez_party && !has_valid_gstin);
 
-        if is_export_supply {
+        if is_overseas_export {
             exports.push(Gstr1B2bInvoice {
                 customer_gstin: cust_gstin.trim().to_string(),
                 customer_name: party_name,
@@ -2646,6 +2665,19 @@ pub fn get_gstr1_report_internal(
                 rate_items,
             });
         } else if has_valid_gstin {
+            let b2b_inv_type = if is_sez_party {
+                if inv_type == "RETURN" {
+                    if igst > 0.001 { "Credit Note (SEWP)" } else { "Credit Note (SEWOP)" }
+                } else if igst > 0.001 {
+                    "SEWP"
+                } else {
+                    "SEWOP"
+                }
+            } else if inv_type == "RETURN" {
+                "Credit Note"
+            } else {
+                "Regular"
+            };
             b2b.push(Gstr1B2bInvoice {
                 customer_gstin: cust_gstin.trim().to_string(),
                 customer_name: party_name,
@@ -2654,7 +2686,7 @@ pub fn get_gstr1_report_internal(
                 invoice_value: sign * total_amt,
                 place_of_supply,
                 reverse_charge: if is_reverse_charge { "Y".into() } else { "N".into() },
-                invoice_type: if inv_type == "RETURN" { "Credit Note".into() } else { "Regular".into() },
+                invoice_type: b2b_inv_type.into(),
                 taxable_value: sign * taxable,
                 igst_amount: sign * igst,
                 cgst_amount: sign * cgst,
@@ -3042,13 +3074,13 @@ pub fn get_gstr3b_report_internal(
 
         let (ret_tx, ret_i, ret_c, ret_s, ret_cs): (f64, f64, f64, f64, f64) = conn
             .query_row(
-                "SELECT COALESCE(SUM(MAX(0.0, i.subtotal - i.discount_amount)), 0.0),
-                        COALESCE(SUM(COALESCE(g.igst_amount, 0.0)), 0.0),
-                        COALESCE(SUM(COALESCE(g.cgst_amount, 0.0)), 0.0),
-                        COALESCE(SUM(COALESCE(g.sgst_amount, 0.0)), 0.0),
-                        COALESCE(SUM(COALESCE(g.cess_amount, 0.0)), 0.0)
+                "SELECT COALESCE(SUM(MAX(0.0, i.subtotal - i.discount_amount) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
+                        COALESCE(SUM(COALESCE(g.igst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
+                        COALESCE(SUM(COALESCE(g.cgst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
+                        COALESCE(SUM(COALESCE(g.sgst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
+                        COALESCE(SUM(COALESCE(g.cess_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0)
                  FROM purchase_returns pr
-                 JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes = 'Return of Purchase [' || i.invoice_number || ']')
+                 JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes LIKE '%[' || i.invoice_number || ']%')
                  JOIN gst_invoices g ON i.id = g.invoice_id
                  WHERE i.invoice_type = 'PURCHASE'
                    AND g.is_reverse_charge = 1
@@ -3059,11 +3091,11 @@ pub fn get_gstr3b_report_internal(
             .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
 
         (
-            (orig_tx - ret_tx).max(0.0),
-            (orig_i - ret_i).max(0.0),
-            (orig_c - ret_c).max(0.0),
-            (orig_s - ret_s).max(0.0),
-            (orig_cs - ret_cs).max(0.0),
+            orig_tx - ret_tx,
+            orig_i - ret_i,
+            orig_c - ret_c,
+            orig_s - ret_s,
+            orig_cs - ret_cs,
         )
     };
 
@@ -3075,7 +3107,7 @@ pub fn get_gstr3b_report_internal(
         let mut pur_stmt = conn
             .prepare(
                 "SELECT COALESCE(NULLIF(TRIM(g.customer_gstin), ''), NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), ''),
-                        COALESCE(gp.gst_type, ''),
+                        COALESCE(NULLIF(TRIM(g.vendor_gst_type), ''), gp.gst_type, ''),
                         COALESCE(g.is_reverse_charge, 0),
                         g.invoice_id IS NOT NULL,
                         COALESCE(NULLIF(TRIM(gp.state_code), ''), ''),
@@ -3091,7 +3123,9 @@ pub fn get_gstr3b_report_internal(
                  WHERE i.invoice_type = 'PURCHASE'
                    AND (i.status NOT IN ('RETURNED', 'CANCELLED')
                         OR (i.status = 'RETURNED' AND EXISTS (
-                            SELECT 1 FROM purchase_returns pr WHERE pr.notes LIKE '%[' || i.invoice_number || ']%'
+                            SELECT 1 FROM purchase_returns pr
+                            WHERE pr.return_of_invoice_id = i.id
+                               OR pr.notes LIKE '%[' || i.invoice_number || ']%'
                         )))
                    AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
             )
@@ -3178,7 +3212,7 @@ pub fn get_gstr3b_report_internal(
             let mut dn_stmt = conn
                 .prepare(
                     "SELECT COALESCE(NULLIF(TRIM(pr.source_gstin), ''), NULLIF(TRIM(src_g.customer_gstin), ''), NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), ''),
-                            COALESCE(gp.gst_type, ''),
+                            COALESCE(NULLIF(TRIM(src_g.vendor_gst_type), ''), gp.gst_type, ''),
                             COALESCE(NULLIF(TRIM(gp.state_code), ''), ''),
                             pri.unit_price * pri.quantity,
                             pri.line_total,
@@ -3191,9 +3225,12 @@ pub fn get_gstr3b_report_internal(
                             COALESCE(src_g.sgst_amount, 0.0),
                             COALESCE(src_g.cess_amount, 0.0),
                             (SELECT COUNT(*) FROM purchase_return_items pri2 WHERE pri2.return_id = pr.id),
-                            pr.id
+                            pr.id,
+                            pr.total_amount,
+                            COALESCE(src_i.total_amount, 0.0)
                      FROM purchase_returns pr
                      JOIN purchase_return_items pri ON pri.return_id = pr.id
+                     LEFT JOIN invoices src_i ON src_i.id = pr.return_of_invoice_id
                      LEFT JOIN gst_invoices src_g ON src_g.invoice_id = pr.return_of_invoice_id
                      LEFT JOIN items it ON pri.item_id = it.id
                      LEFT JOIN parties p ON pr.party_id = p.id
@@ -3220,6 +3257,8 @@ pub fn get_gstr3b_report_internal(
                         r.get::<_, f64>(12)?,
                         r.get::<_, i64>(13)?,
                         r.get::<_, String>(14)?,
+                        r.get::<_, f64>(15)?,
+                        r.get::<_, f64>(16)?,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
@@ -3229,15 +3268,20 @@ pub fn get_gstr3b_report_internal(
                 let (
                     gstin, vendor_gst_type, vendor_state, base_amt, line_total,
                     item_tax_rate, saved_tax, pr_cess, src_rcm, src_igst, src_cgst, src_sgst, src_cess,
-                    item_count, pr_id
+                    item_count, pr_id, pr_total, src_total
                 ) = r;
                 let valid_vendor = gstin.trim().len() == 15;
                 let is_comp_vendor = vendor_gst_type.eq_ignore_ascii_case("COMPOSITION");
                 if !src_rcm && (!valid_vendor || is_comp_vendor) {
                     continue;
                 }
+                let ratio = if src_total > 0.001 && pr_total + 0.05 < src_total {
+                    (pr_total / src_total).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
                 if seen_pr_header_cess.insert(pr_id) {
-                    let effective_cess = if src_cess > 0.001 { src_cess } else { pr_cess };
+                    let effective_cess = if src_cess > 0.001 { src_cess * ratio } else { pr_cess };
                     if effective_cess > 0.001 {
                         elig_cs -= effective_cess;
                         if src_rcm {
@@ -3245,14 +3289,17 @@ pub fn get_gstr3b_report_internal(
                         }
                     }
                     if item_count > 0 && (src_igst + src_cgst + src_sgst) > 0.001 {
-                        // Reverse the source GST invoice's exact recorded tax heads regardless of later vendor edits
-                        elig_i -= src_igst;
-                        elig_c -= src_cgst;
-                        elig_s -= src_sgst;
+                        // Reverse the source GST invoice's exact recorded tax heads proportionally regardless of later vendor edits
+                        let rev_i = src_igst * ratio;
+                        let rev_c = src_cgst * ratio;
+                        let rev_s = src_sgst * ratio;
+                        elig_i -= rev_i;
+                        elig_c -= rev_c;
+                        elig_s -= rev_s;
                         if src_rcm {
-                            rcm_i = (rcm_i - src_igst).max(0.0);
-                            rcm_c = (rcm_c - src_cgst).max(0.0);
-                            rcm_s = (rcm_s - src_sgst).max(0.0);
+                            rcm_i = (rcm_i - rev_i).max(0.0);
+                            rcm_c = (rcm_c - rev_c).max(0.0);
+                            rcm_s = (rcm_s - rev_s).max(0.0);
                         }
                         continue;
                     }
@@ -3300,6 +3347,7 @@ pub fn get_gstr3b_report_internal(
             itc_reversal_igst: (-elig_i).max(0.0),
             itc_reversal_cgst: (-elig_c).max(0.0),
             itc_reversal_sgst: (-elig_s).max(0.0),
+            itc_reversal_cess: cess_reversal,
         }
     };
 
@@ -3433,6 +3481,7 @@ pub fn get_party_gst_profile(
 ) -> Result<Option<GstPartyProfile>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    crate::commands::ensure_app_unlocked(&conn)?;
     get_party_gst_profile_internal(&conn, &party_id)
 }
 
@@ -3454,6 +3503,7 @@ pub fn get_item_gst_profile(
 ) -> Result<Option<GstItemProfile>, String> {
     let app = state.lock().map_err(|e| e.to_string())?;
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    crate::commands::ensure_app_unlocked(&conn)?;
     get_item_gst_profile_internal(&conn, &item_id)
 }
 
