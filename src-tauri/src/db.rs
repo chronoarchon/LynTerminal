@@ -887,19 +887,52 @@ impl DatabaseManager {
             let previous_lynterminal_dir = app_data.join("lynterminal");
             let legacy_lyndesk_dir = app_data.join("lyndesk");
 
-            // Migrate the old custom folder on the first launch after upgrade.
-            // Keeping DB, WAL/SHM, backups, and vault together preserves the
-            // user's latest transactions and settings.
+            let previous_lynterminal_db = previous_lynterminal_dir.join("lynterminal.db");
             if !target.exists() && previous_lynterminal_dir.exists() {
                 if let Some(parent) = target.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                let migration = if !app_dir.exists() {
-                    fs::rename(&previous_lynterminal_dir, &app_dir)
-                } else {
-                    move_missing_data(&previous_lynterminal_dir, &app_dir)
-                };
-                if let Err(error) = migration {
+                if previous_lynterminal_db.exists() {
+                    // Snapshot source DB + WAL atomically before publishing so a crash
+                    // can never strand a committed sale in the old WAL file.
+                    let tmp_target = app_dir.join("lynterminal.db.migrating");
+                    let _ = fs::remove_file(&tmp_target);
+                    match Self::copy_file_verified(&previous_lynterminal_db, &tmp_target) {
+                        Ok(()) => {
+                            if let Err(error) = fs::rename(&tmp_target, &target) {
+                                let _ = fs::remove_file(&tmp_target);
+                                eprintln!(
+                                    "[LynTerminal Migration] Could not publish migrated database {:?}: {}",
+                                    target, error
+                                );
+                                return previous_lynterminal_db;
+                            }
+                            for suffix in ["", "-wal", "-shm"] {
+                                let prev_file =
+                                    previous_lynterminal_dir.join(format!("lynterminal.db{}", suffix));
+                                if prev_file.exists() {
+                                    let _ = fs::remove_file(&prev_file);
+                                }
+                            }
+                            if let Err(error) =
+                                move_missing_data(&previous_lynterminal_dir, &app_dir)
+                            {
+                                eprintln!(
+                                    "[LynTerminal Migration] Could not move remaining legacy assets into {:?}: {}",
+                                    app_dir, error
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            let _ = fs::remove_file(&tmp_target);
+                            eprintln!(
+                                "[LynTerminal Migration] Could not snapshot {:?}: {}",
+                                previous_lynterminal_db, error
+                            );
+                            return previous_lynterminal_db;
+                        }
+                    }
+                } else if let Err(error) = move_missing_data(&previous_lynterminal_dir, &app_dir) {
                     eprintln!(
                         "[LynTerminal Migration] Could not move {:?} to {:?}: {}",
                         previous_lynterminal_dir, app_dir, error
@@ -907,7 +940,6 @@ impl DatabaseManager {
                 }
             }
 
-            let previous_lynterminal_db = previous_lynterminal_dir.join("lynterminal.db");
             if !target.exists() && previous_lynterminal_db.exists() {
                 // Do not silently start an empty database if migration failed.
                 eprintln!(
@@ -1803,6 +1835,7 @@ impl DatabaseManager {
                     ALTER TABLE payments_new RENAME TO payments;
                     CREATE INDEX IF NOT EXISTS idx_payments_date ON payments(payment_date);
                     CREATE INDEX IF NOT EXISTS idx_payments_party ON payments(party_id);
+                    CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(invoice_id);
                     CREATE INDEX IF NOT EXISTS idx_payments_type ON payments(payment_type);
                     CREATE INDEX IF NOT EXISTS idx_payments_party_date ON payments(party_id, payment_date);
 

@@ -1224,7 +1224,62 @@ pub fn create_gst_invoice_internal(
                     ],
                 )
                 .map_err(|e| e.to_string())?;
-            } else if (payload.invoice_type == "PURCHASE" || payload.invoice_type == "RETURN") && !is_service {
+            } else if payload.invoice_type == "PURCHASE" && !is_service {
+                let (old_qty, old_cost): (f64, f64) = tx
+                    .query_row(
+                        "SELECT COALESCE(stock_quantity, 0.0), COALESCE(purchase_price, 0.0) FROM items WHERE id = ?1",
+                        params![it_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .map_err(|e| e.to_string())?;
+                let recv_qty = item_payload.quantity.max(0.0);
+                let eff_unit_cost = if recv_qty > 0.0 && item_payload.taxable_amount > 0.0 {
+                    (item_payload.taxable_amount / recv_qty).max(0.0)
+                } else {
+                    (item_payload.rate - (item_payload.discount_amount / recv_qty.max(1.0))).max(0.0)
+                };
+                let new_cost = if recv_qty > 0.0 && eff_unit_cost > 0.0 {
+                    if old_qty <= 0.0001 {
+                        (eff_unit_cost * 100.0).round() / 100.0
+                    } else {
+                        (((old_qty * old_cost) + (recv_qty * eff_unit_cost)) / (old_qty + recv_qty) * 100.0).round() / 100.0
+                    }
+                } else {
+                    old_cost
+                };
+                tx.execute(
+                    "UPDATE items SET stock_quantity = stock_quantity + ?1, purchase_price = ?2 WHERE id = ?3",
+                    params![item_payload.quantity, new_cost, it_id],
+                )
+                .map_err(|e| e.to_string())?;
+
+                let current: f64 = tx
+                    .query_row(
+                        "SELECT stock_quantity FROM items WHERE id = ?1",
+                        params![it_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                tx.execute(
+                    "INSERT INTO stock_movements (
+                        id, item_id, item_name, change_quantity, quantity_after,
+                        movement_type, reference_id, timestamp, notes
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        Uuid::new_v4().to_string(),
+                        it_id,
+                        item_payload.item_name,
+                        item_payload.quantity,
+                        current,
+                        "PURCHASE",
+                        invoice_number,
+                        now,
+                        format!("GST Inward Bill #{}", invoice_number),
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            } else if payload.invoice_type == "RETURN" && !is_service {
                 tx.execute(
                     "UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2",
                     params![item_payload.quantity, it_id],
@@ -1239,12 +1294,6 @@ pub fn create_gst_invoice_internal(
                     )
                     .map_err(|e| e.to_string())?;
 
-                let (mov_type, mov_note) = if payload.invoice_type == "RETURN" {
-                    ("RETURN", format!("GST Credit Note / Return #{}", invoice_number))
-                } else {
-                    ("PURCHASE", format!("GST Inward Bill #{}", invoice_number))
-                };
-
                 tx.execute(
                     "INSERT INTO stock_movements (
                         id, item_id, item_name, change_quantity, quantity_after,
@@ -1256,10 +1305,10 @@ pub fn create_gst_invoice_internal(
                         item_payload.item_name,
                         item_payload.quantity,
                         current,
-                        mov_type,
+                        "RETURN",
                         invoice_number,
                         now,
-                        mov_note,
+                        format!("GST Credit Note / Return #{}", invoice_number),
                     ],
                 )
                 .map_err(|e| e.to_string())?;

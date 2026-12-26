@@ -1221,9 +1221,23 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                     >
                       <Minus className="w-3 h-3" />
                     </button>
-                    <span className="font-mono font-bold w-4 text-center">
-                      {line.quantity}
-                    </span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0.001"
+                      aria-label={`Quantity for ${line.item_name}`}
+                      value={line.quantity}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (!Number.isFinite(val) || val <= 0) return;
+                        const clean = Math.round(val * 1000) / 1000;
+                        setCart((prev) =>
+                          prev.map((ci, i) => (i === idx ? { ...ci, quantity: clean } : ci))
+                        );
+                      }}
+                      className="font-mono font-bold w-12 text-center bg-white border border-black/10 rounded-md py-0.5 focus:outline-hidden focus:border-[#0071E3]"
+                    />
                     <button
                       onClick={() => updateQuantity(idx, 1)}
                       className="w-5 h-5 rounded-md bg-white border border-black/10 flex items-center justify-center hover:bg-neutral-100"

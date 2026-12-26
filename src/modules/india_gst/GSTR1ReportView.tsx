@@ -62,21 +62,28 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
       alert({ title: "Single Month Required", message: "GST portal JSON needs one filing month. Select dates within the same month.", type: "warning" });
       return;
     }
+    const [yr, mo] = startDate.slice(0, 7).split("-").map(Number);
+    const lastDay = String(new Date(yr, mo, 0).getDate()).padStart(2, "0");
+    const isFullMonth = startDate === `${startDate.slice(0, 7)}-01` && endDate === `${startDate.slice(0, 7)}-${lastDay}`;
     try {
       const jsonStr = generateGstr1PortalJson(reportData);
       const blob = new Blob([jsonStr], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `GSTR1_${reportData.gstin}_${reportData.fp}.json`;
+      a.download = isFullMonth
+        ? `GSTR1_${reportData.gstin}_${reportData.fp}.json`
+        : `GSTR1_${reportData.gstin}_${reportData.fp}_PARTIAL_${startDate}_to_${endDate}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
 
       toast({
-        message: "GSTR-1 JSON downloaded. Ready for GST Portal upload!",
-        type: "success",
+        message: isFullMonth
+          ? "Full-month GSTR-1 JSON downloaded. Ready for GST Portal review."
+          : `Partial GSTR-1 JSON (${startDate} to ${endDate}) downloaded. Select the full month before portal filing.`,
+        type: isFullMonth ? "success" : "info",
       });
     } catch (e) {
       alert({

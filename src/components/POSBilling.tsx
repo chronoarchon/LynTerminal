@@ -310,7 +310,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       prev
         .map((ci) => {
           if (ci.item_id === itemId) {
-            const newQty = ci.quantity + delta;
+            const newQty = Math.round((ci.quantity + delta) * 1000) / 1000;
             return newQty > 0 ? { ...ci, quantity: newQty } : null;
           }
           return ci;
@@ -577,29 +577,31 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
       if (isQuotation) {
         const quoteItems = cart.map((ci) => {
-          const rawLine = ci.unit_price * ci.quantity * (1 - ci.discount_percent / 100) * discountFactor;
+          const rawLine = ci.unit_price * ci.quantity * (1 - ci.discount_percent / 100);
           const rate = effectiveItemTaxRate(ci.tax_rate);
-          const effectiveUnit = ci.quantity > 0 ? rawLine / ci.quantity : ci.unit_price;
           return {
             item_id: ci.item_id,
             item_name: ci.item_name,
             quantity: ci.quantity,
             unit: ci.unit,
-            unit_price: roundCurrency(effectiveUnit, decimals),
-            discount_percent: 0,
+            unit_price: ci.unit_price,
+            discount_percent: ci.discount_percent,
             tax_rate: rate,
             line_total: roundCurrency(rawLine, decimals),
           };
         });
 
-        await api.createEstimate({
-          party_id: selectedPartyId ? selectedPartyId : null,
-          party_name: partyName,
-          estimate_date: today,
-          expiry_date: getLocalDateOffset(-15),
-          items: quoteItems,
-          notes: notes || "Quotation valid for 15 days.",
-        });
+        await api.createEstimate(
+          {
+            party_id: selectedPartyId ? selectedPartyId : null,
+            party_name: partyName,
+            estimate_date: today,
+            expiry_date: getLocalDateOffset(-15),
+            items: quoteItems,
+            notes: notes || "Quotation valid for 15 days.",
+          },
+          discountAmount > 0 ? roundCurrency(discountAmount, decimals) : undefined
+        );
 
         clearCart();
         onInvoiceCreated();
@@ -1349,9 +1351,25 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                   >
                     <Minus className="w-3 h-3" />
                   </button>
-                  <span className="w-6 text-center text-xs font-bold font-mono text-[#1D1D1F]">
-                    {item.quantity}
-                  </span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min="0.001"
+                    aria-label={`Quantity for ${item.item_name}`}
+                    value={item.quantity}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (!Number.isFinite(val) || val <= 0) return;
+                      const clean = Math.round(val * 1000) / 1000;
+                      setCart((prev) =>
+                        prev.map((ci) =>
+                          ci.item_id === item.item_id ? { ...ci, quantity: clean } : ci
+                        )
+                      );
+                    }}
+                    className="w-12 text-center text-xs font-bold font-mono text-[#1D1D1F] bg-white border border-black/[0.08] rounded-md py-0.5 focus:outline-hidden focus:border-[#0071E3]"
+                  />
                   <button
                     onClick={() => updateQuantity(item.item_id, 1)}
                     className="w-5 h-5 rounded-md bg-white border border-black/[0.08] text-[#1D1D1F] hover:bg-[#F5F5F7] flex items-center justify-center transition apple-press cursor-pointer"

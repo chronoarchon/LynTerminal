@@ -613,7 +613,17 @@ pub fn adjust_stock(
         )
         .map_err(|e| e.to_string())?;
 
+    if !adjustment.is_finite() {
+        return Err("Stock adjustment must be a valid finite number.".to_string());
+    }
     let new_stock = current_stock + adjustment;
+    if new_stock < -0.0001 {
+        return Err(format!(
+            "Cannot reduce stock below 0 for '{}' (available: {}, requested change: {}).",
+            name, current_stock, adjustment
+        ));
+    }
+    let new_stock = if new_stock.abs() < 0.000001 { 0.0 } else { new_stock };
 
     tx.execute(
         "UPDATE items SET stock_quantity = ?1 WHERE id = ?2",
@@ -901,6 +911,26 @@ pub fn delete_party(id: String, state: State<'_, Mutex<AppState>>) -> Result<boo
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     ensure_app_unlocked(&conn)?;
 
+    let has_nonzero_balance: bool = conn
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM parties
+                WHERE id = ?1
+                  AND (ABS(COALESCE(opening_balance, 0.0)) > 0.005
+                       OR ABS(COALESCE(current_balance, 0.0)) > 0.005)
+            )",
+            params![id],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("Failed checking party balance before delete: {}", e))?;
+
+    if has_nonzero_balance {
+        return Err(
+            "Cannot delete contact with a non-zero opening or current balance. Record a settlement or write-off first."
+                .to_string(),
+        );
+    }
+
     let has_history: bool = conn
         .query_row(
             "SELECT (
@@ -913,7 +943,7 @@ pub fn delete_party(id: String, state: State<'_, Mutex<AppState>>) -> Result<boo
             params![id],
             |r| r.get(0),
         )
-        .unwrap_or(false);
+        .map_err(|e| format!("Failed checking party history before delete: {}", e))?;
 
     if has_history {
         return Err(
@@ -1246,9 +1276,27 @@ fn create_invoice_with_handle_internal(
                 )
                 .map_err(|e| e.to_string())?;
             } else if payload.invoice_type == "PURCHASE" && !is_service {
+                let (old_qty, old_cost): (f64, f64) = tx
+                    .query_row(
+                        "SELECT COALESCE(stock_quantity, 0.0), COALESCE(purchase_price, 0.0) FROM items WHERE id = ?1",
+                        params![it_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .map_err(|e| e.to_string())?;
+                let recv_qty = item_payload.quantity.max(0.0);
+                let eff_unit_cost = (item_payload.unit_price * (1.0 - (item_payload.discount_percent / 100.0).clamp(0.0, 1.0))).max(0.0);
+                let new_cost = if recv_qty > 0.0 && eff_unit_cost > 0.0 {
+                    if old_qty <= 0.0001 {
+                        (eff_unit_cost * 100.0).round() / 100.0
+                    } else {
+                        (((old_qty * old_cost) + (recv_qty * eff_unit_cost)) / (old_qty + recv_qty) * 100.0).round() / 100.0
+                    }
+                } else {
+                    old_cost
+                };
                 tx.execute(
-                    "UPDATE items SET stock_quantity = stock_quantity + ?1 WHERE id = ?2",
-                    params![item_payload.quantity, it_id],
+                    "UPDATE items SET stock_quantity = stock_quantity + ?1, purchase_price = ?2 WHERE id = ?3",
+                    params![item_payload.quantity, new_cost, it_id],
                 )
                 .map_err(|e| e.to_string())?;
 
@@ -2670,27 +2718,39 @@ pub fn record_payment_internal(
                 "PARTIAL"
             };
 
-            tx.execute(
-                "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
-                params![new_paid, new_status, bill_id],
-            )
-            .ok();
+            let updated_rows = tx
+                .execute(
+                    "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
+                    params![new_paid, new_status, bill_id],
+                )
+                .map_err(|e| format!("Failed updating invoice settlement state: {}", e))?;
+            if updated_rows != 1 {
+                return Err(format!(
+                    "Expected to update 1 invoice during payment allocation, updated {}.",
+                    updated_rows
+                ));
+            }
 
             let settlement_id = Uuid::new_v4().to_string();
-            let _ = tx.execute(
-                "INSERT INTO bill_settlements (
-                    id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    settlement_id,
-                    payment.id,
-                    bill_id,
-                    payment.party_id,
-                    alloc,
-                    payment.payment_date,
-                    payment.notes,
-                ],
-            );
+            let inserted_rows = tx
+                .execute(
+                    "INSERT INTO bill_settlements (
+                        id, payment_id, invoice_id, party_id, settled_amount, settlement_date, notes
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        settlement_id,
+                        payment.id,
+                        bill_id,
+                        payment.party_id,
+                        alloc,
+                        payment.payment_date,
+                        payment.notes,
+                    ],
+                )
+                .map_err(|e| format!("Failed recording bill settlement row: {}", e))?;
+            if inserted_rows != 1 {
+                return Err("Failed to record bill settlement allocation.".to_string());
+            }
             remaining -= alloc;
         }
     }
@@ -3569,11 +3629,33 @@ pub fn get_dashboard_summary_internal(conn: &Connection) -> Result<DashboardSumm
         (v * 100.0).round() / 100.0
     };
 
+    // 3b. Signed party advances (preserve balance-sheet equilibrium on advances)
+    let customer_advances: f64 = {
+        let v: f64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(ABS(current_balance)), 0.0) FROM parties WHERE party_type = 'CUSTOMER' AND current_balance < 0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0);
+        (v * 100.0).round() / 100.0
+    };
+    let vendor_advances: f64 = {
+        let v: f64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(current_balance), 0.0) FROM parties WHERE party_type = 'VENDOR' AND current_balance > 0",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0);
+        (v * 100.0).round() / 100.0
+    };
+
     // 13. Balance Sheet Calculations
-    let total_assets = ((cash_in_hand + cash_in_bank + total_receivables + total_stock_value) * 100.0).round() / 100.0;
-    let total_liabilities = ((total_payables + active_loans) * 100.0).round() / 100.0;
+    let total_assets = ((cash_in_hand + cash_in_bank + total_receivables + vendor_advances + total_stock_value) * 100.0).round() / 100.0;
+    let total_liabilities = ((total_payables + customer_advances + active_loans) * 100.0).round() / 100.0;
     let net_worth = ((total_assets - total_liabilities) * 100.0).round() / 100.0;
-    let working_capital = (((cash_in_hand + cash_in_bank + total_receivables) - total_payables) * 100.0).round() / 100.0;
+    let working_capital = (((cash_in_hand + cash_in_bank + total_receivables + vendor_advances) - (total_payables + customer_advances)) * 100.0).round() / 100.0;
     let opening_balance = ((opening_cash + opening_bank) * 100.0).round() / 100.0;
     let capital = ((capital_cash + capital_bank) * 100.0).round() / 100.0;
 
@@ -4307,6 +4389,7 @@ pub fn seed_demo_data_conn(conn: &mut Connection, days: i32) -> Result<String, S
              DELETE FROM salary_payments;
              DELETE FROM payments;
              DELETE FROM expenses;
+             DELETE FROM recurring_bill_payments;
              DELETE FROM recurring_bills;
              DELETE FROM purchase_orders;
              DELETE FROM cash_closings;
@@ -4673,6 +4756,7 @@ pub fn clear_all_data(state: State<'_, Mutex<AppState>>) -> Result<bool, String>
              DELETE FROM salary_payments;
              DELETE FROM payments;
              DELETE FROM expenses;
+             DELETE FROM recurring_bill_payments;
              DELETE FROM recurring_bills;
              DELETE FROM purchase_orders;
              DELETE FROM cash_closings;
@@ -4931,7 +5015,7 @@ pub fn restore_database_backup_conn(
         "settings", "gst_settings", "parties", "gst_parties", "items", "gst_items",
         "invoices", "invoice_items", "gst_invoices", "gst_invoice_items", "payments",
         "bill_settlements", "deposits", "expenses", "stock_movements", "bank_accounts",
-        "cash_bank_transfers", "business_loans", "loan_transactions", "recurring_bills",
+        "cash_bank_transfers", "business_loans", "loan_transactions", "recurring_bills", "recurring_bill_payments",
         "employees", "employee_attendance", "salary_payments", "estimates", "estimate_items",
         "purchase_returns", "purchase_return_items", "cash_closings", "purchase_orders",
         "schema_migrations", "audit_logs", "document_sequences",
@@ -5009,6 +5093,7 @@ pub fn restore_database_backup_conn(
              DELETE FROM salary_payments;
              DELETE FROM payments;
              DELETE FROM expenses;
+             DELETE FROM recurring_bill_payments;
              DELETE FROM recurring_bills;
              DELETE FROM purchase_orders;
              DELETE FROM cash_closings;

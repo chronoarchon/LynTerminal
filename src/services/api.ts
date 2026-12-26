@@ -129,8 +129,11 @@ export const api = {
     invoke<boolean>("transfer_godown_stock", { payload }),
 
   // Feature 2: Estimates & Quotations
-  createEstimate: (payload: EstimatePayload) =>
-    invoke<Estimate>("create_estimate", { payload }),
+  createEstimate: (payload: EstimatePayload, discountAmount?: number) =>
+    invoke<Estimate>("create_estimate", {
+      payload,
+      discountAmount: typeof discountAmount === "number" ? discountAmount : undefined,
+    }),
   listEstimates: () => invoke<Estimate[]>("list_estimates"),
   getEstimate: (estimateId: string) =>
     invoke<EstimateDetail>("get_estimate", { estimateId }),
