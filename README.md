@@ -1,10 +1,6 @@
 <div align="center">
 
-<img src="assets/lynterminal-banner.png" alt="LynTerminal" width="100%" />
-
-<br />
-
-<img src="assets/lynterminal-logo.svg" alt="LynTerminal logo" width="64" height="64" />
+<img src="assets/lynterminal-logo.svg" alt="LynTerminal logo" width="72" height="72" />
 
 # LynTerminal
 
