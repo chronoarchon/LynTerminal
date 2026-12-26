@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="https://wintershogun.tech/brand/lynterminal-banner.png" alt="LynTerminal" width="100%" />
+<img src="assets/lynterminal-banner.png" alt="LynTerminal" width="100%" />
 
 <br />
 
-<img src="https://wintershogun.tech/brand/lynterminal-logo.svg" alt="LynTerminal logo" width="64" height="64" />
+<img src="assets/lynterminal-logo.svg" alt="LynTerminal logo" width="64" height="64" />
 
 # LynTerminal
 
