@@ -1,23 +1,49 @@
-LynTerminal Software License
+LynTerminal Source-Available License
+Copyright (c) 2026 WinterShogun Tech (@chronoarchon). All rights reserved.
+MSME Udyam Reg: UDYAM-KR-12-0076758 | https://wintershogun.tech
 
-Copyright (c) 2026 WinterShogun Tech (chronoarchon). All rights reserved.
-MSME Udyam Reg: UDYAM-KR-12-0076758 • Website: https://wintershogun.tech
+1. Source Code Transparency (Inspect & Audit)
+The source code of LynTerminal is published publicly so anyone can read, inspect,
+and audit how the software works, handles local SQLite data, and verifies offline
+privacy.
 
-1. Linux Platform:
-This software is free to use on Linux distributions for personal, retail, and commercial business operations.
+2. Personal Use & Platform Terms
+- Personal Use (Source): You may clone, inspect, and build this source code
+  strictly for personal, non-commercial evaluation and learning on your own
+  machine.
+- Linux Binaries: Official LynTerminal releases on Linux are free to install
+  and use for personal, retail, and business operations.
+- Windows Binaries: Running LynTerminal on Microsoft Windows after the 7-day
+  trial requires a single-PC commercial license purchased directly from
+  WinterShogun Tech at https://wintershogun.tech/pricing.
 
-2. Windows Platform:
-Use of this software on Microsoft Windows operating systems requires an official commercial license purchased directly from WinterShogun Tech (chronoarchon) at https://wintershogun.tech.
+3. Strict Restrictions on Code Reuse & Commercial Use
+Except as explicitly permitted above, you may NOT:
+- Copy, extract, reuse, or incorporate any part of LynTerminal's source code,
+  UI, schemas, or assets into another application, product, or service.
+- Distribute, mirror, sublicense, rent, lease, or sell LynTerminal or any
+  modified version of it.
+- Use the source code or modified builds for commercial sale, SaaS hosting,
+  white-labeling, or competing products without prior written permission from
+  WinterShogun Tech (@chronoarchon).
 
-3. Source Code & Commercial Restrictions:
-The source code is published for transparency, auditing, and personal use. You may inspect, modify, and build the source code for your own internal operations. You may NOT:
-- Resell, sublicense, or distribute the software or any modified version for commercial gain.
-- Package the software into a commercial product or hosted service without explicit written permission from WinterShogun Tech (chronoarchon).
+4. Maintainer & Contributions
+LynTerminal is authored and maintained solely by @chronoarchon (WinterShogun
+Tech). No external commits, pull requests, or third-party code contributions
+are accepted or permitted. Bug reports and feature suggestions may be opened
+via GitHub Issues.
 
-4. Contributions:
-LynTerminal is an independently developed and maintained project. External pull requests, merge requests, and third-party code contributions are not accepted.
+5. Trademarks
+"LynTerminal", "WinterShogun", "WinterShogun Tech", and all associated logos
+and icons are the property of WinterShogun Tech (@chronoarchon).
 
-5. Disclaimer & User Responsibility:
-THIS SOFTWARE IS PROVIDED STRICTLY "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. WINTERSHOGUN TECH AND ITS MAINTAINER (chronoarchon) SHALL NOT BE LIABLE FOR SOFTWARE BUGS, SQLITE DATA LOSS, HARDWARE/PRINTER FAILURES, BUSINESS LOSSES, OR STATUTORY/GST TAX PENALTIES. TOTAL AGGREGATE LIABILITY IS STRICTLY CAPPED AT THE COMMERCIAL LICENSE FEE ACTUALLY PAID. USERS BEAR 100% SOLE RESPONSIBILITY FOR OFF-DEVICE DATABASE BACKUPS AND STATUTORY COMPLIANCE.
+6. Warranty Disclaimer & User Responsibility
+THIS SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED. WINTERSHOGUN TECH AND @chronoarchon ARE NOT LIABLE
+FOR BUGS, DATA LOSS, SQLITE CORRUPTION, HARDWARE/PRINTER ISSUES, BUSINESS
+LOSSES, OR TAX/GST PENALTIES. TOTAL AGGREGATE LIABILITY IS CAPPED AT THE
+COMMERCIAL LICENSE FEE ACTUALLY PAID. USERS ARE SOLELY RESPONSIBLE FOR
+MAINTAINING OFF-DEVICE DATABASE BACKUPS AND VERIFYING TAX FILINGS WITH A
+QUALIFIED ACCOUNTANT.
 
-See src-tauri/nsis/EULA.txt and https://wintershogun.tech/legal/eula for full terms.
+Full Windows EULA: src-tauri/nsis/EULA.txt | https://wintershogun.tech/legal/eula
