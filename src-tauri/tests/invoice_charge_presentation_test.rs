@@ -37,6 +37,7 @@ fn charge_marker_is_saved_and_legacy_job_charge_is_migrated() {
                 is_additional_charge: true,
             },
         ],
+        idempotency_key: None,
     }).unwrap();
     assert!(!detail.items[0].is_additional_charge);
     assert!(detail.items[1].is_additional_charge);
@@ -80,6 +81,7 @@ fn thermal_receipt_lists_charges_below_items_total() {
                 line_total: 30.0, tax_rate: Some(18.0), is_additional_charge: true },
         ],
         gstin: None, notes: None, paper_width: Some("80mm".into()), open_drawer: Some(false), force_show_tax: false, tax_mode: None, tax_preset: None,
+        cgst_amount: None, sgst_amount: None, igst_amount: None, cess_amount: None, is_reverse_charge: false,
     };
     let output = String::from_utf8_lossy(&format_escpos_receipt(&settings, &payload)).into_owned();
     let totals_start = output.find("Items Total:").unwrap();

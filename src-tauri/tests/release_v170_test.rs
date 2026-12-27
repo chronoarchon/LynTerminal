@@ -76,6 +76,7 @@ fn test_v170_supplier_payment_fifo_bank_sync_and_credit_aging() {
                 line_total: 3000.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -110,6 +111,7 @@ fn test_v170_supplier_payment_fifo_bank_sync_and_credit_aging() {
                 line_total: 2000.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -328,6 +330,7 @@ fn test_v170_daybook_salary_double_count_and_expenses_created_at() {
                 line_total: 1500.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -361,6 +364,7 @@ fn test_v170_daybook_salary_double_count_and_expenses_created_at() {
                 line_total: 2500.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -438,6 +442,7 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
                 line_total: 1000.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -523,6 +528,7 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
                 line_total: 2000.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -658,6 +664,11 @@ fn test_v170_escpos_58mm_80mm_and_settings_defaults() {
         force_show_tax: false,
         tax_mode: None,
         tax_preset: None,
+        cgst_amount: None,
+        sgst_amount: None,
+        igst_amount: None,
+        cess_amount: None,
+        is_reverse_charge: false,
     };
 
     let bytes_58 = format_escpos_receipt(&settings, &payload);

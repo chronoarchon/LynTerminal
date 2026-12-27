@@ -341,6 +341,7 @@ fn v187_helium_audit_regressions_fixed() {
             line_total: 2600.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
     // Linked 50% partial return in same month -> must leave 50% RCM liability & ITC intact
     conn.execute(
@@ -413,6 +414,7 @@ fn v187_helium_audit_regressions_fixed() {
             line_total: 1300.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
     void_or_delete_invoice_internal(&mut conn, full_pur.invoice.id.clone(), "RETURN".into(), "Defective".into()).unwrap();
     let (saved_gstin, saved_cess): (String, f64) = conn.query_row(

@@ -159,6 +159,7 @@ fn test_comprehensive_performance_and_windows_readiness() {
             paid_amount: 460.20,
             reference: Some(format!("REF-{:04}", i)),
             bank_account_id: None,
+            idempotency_key: None,
         };
 
         {
@@ -362,6 +363,7 @@ fn test_comprehensive_performance_and_windows_readiness() {
             paid_amount: 118.0,
             reference: None,
             bank_account_id: None,
+            idempotency_key: None,
         };
         let mut conn = shared_db.conn.lock().unwrap();
         let _ = create_invoice_internal(&mut conn, payload).unwrap();

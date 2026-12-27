@@ -1082,6 +1082,11 @@ fn create_invoice_with_handle_internal(
         }
     }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if let Some(existing_id) =
+        lookup_idempotent_entity(&tx, payload.idempotency_key.as_deref(), "INVOICE")?
+    {
+        return get_invoice_detail_internal(&tx, &existing_id);
+    }
 
     let invoice_id = Uuid::new_v4().to_string();
     let now = Local::now().to_rfc3339();
@@ -1489,6 +1494,14 @@ fn create_invoice_with_handle_internal(
     )
     .ok();
 
+    record_idempotent_entity(
+        &tx,
+        payload.idempotency_key.as_deref(),
+        "INVOICE",
+        &invoice_id,
+        &now,
+    )?;
+
     tx.commit().map_err(|e| e.to_string())?;
 
     let invoice_detail = InvoiceDetail {
@@ -1638,12 +1651,53 @@ pub fn list_invoices(
     Ok(result)
 }
 
-#[tauri::command]
-pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<InvoiceDetail, String> {
-    let app = state.lock().map_err(|e| e.to_string())?;
-    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
-    ensure_app_unlocked(&conn)?;
+pub fn lookup_idempotent_entity(
+    conn: &rusqlite::Connection,
+    key: Option<&str>,
+    operation_type: &str,
+) -> Result<Option<String>, String> {
+    let clean = match key.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(k) if k.len() <= 128 => k,
+        Some(_) => return Err("Invalid operation idempotency key.".into()),
+        None => return Ok(None),
+    };
+    let existing = conn.query_row(
+        "SELECT entity_id FROM operation_idempotency WHERE operation_id = ?1 AND operation_type = ?2",
+        params![clean, operation_type],
+        |r| r.get::<_, String>(0),
+    );
+    match existing {
+        Ok(id) => Ok(Some(id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(format!("Failed checking idempotency key: {}", e)),
+    }
+}
 
+pub fn record_idempotent_entity(
+    tx: &rusqlite::Transaction<'_>,
+    key: Option<&str>,
+    operation_type: &str,
+    entity_id: &str,
+    now: &str,
+) -> Result<(), String> {
+    let clean = match key.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(k) if k.len() <= 128 => k,
+        Some(_) => return Err("Invalid operation idempotency key.".into()),
+        None => return Ok(()),
+    };
+    tx.execute(
+        "INSERT INTO operation_idempotency (operation_id, operation_type, entity_id, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![clean, operation_type, entity_id, now],
+    )
+    .map_err(|e| format!("Failed recording operation idempotency key: {}", e))?;
+    Ok(())
+}
+
+pub fn get_invoice_detail_internal(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> Result<InvoiceDetail, String> {
     let invoice = conn
         .query_row(
             "SELECT id, invoice_number, invoice_type, party_id, party_name,
@@ -1714,6 +1768,14 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
     }
 
     Ok(InvoiceDetail { invoice, items })
+}
+
+#[tauri::command]
+pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<InvoiceDetail, String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    ensure_app_unlocked(&conn)?;
+    get_invoice_detail_internal(&conn, &id)
 }
 
 #[tauri::command]
@@ -2161,6 +2223,18 @@ pub fn generate_and_save_invoice_pdf(
 
     let safe_name = sanitize_invoice_filename(&detail.invoice.invoice_number)?;
     let dest_pdf = bills_dir.join(format!("{}.pdf", safe_name));
+    let has_unicode = crate::printer::contains_unsupported_script(&settings.business_name)
+        || crate::printer::contains_unsupported_script(&detail.invoice.party_name)
+        || detail
+            .items
+            .iter()
+            .any(|it| crate::printer::contains_unsupported_script(&it.item_name));
+    if has_unicode {
+        return Err(
+            "UNICODE_PDF_REQUIRES_BROWSER_PRINT: Invoice contains non-ASCII/Indian-script text (such as Tamil, Kannada, or Hindi) that native Helvetica PDF cannot shape accurately. Use the Print / Save PDF button in Invoice Preview to preserve original characters."
+                .to_string(),
+        );
+    }
     let pdf_bytes = generate_native_invoice_pdf(detail, settings, party_address);
 
     std::fs::write(&dest_pdf, pdf_bytes)
@@ -9509,6 +9583,36 @@ pub fn pay_salary_internal(
         return Err(format!("Days present cannot exceed {max_days} for the selected payroll month."));
     }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if let Some(existing_id) =
+        lookup_idempotent_entity(&tx, payload.idempotency_key.as_deref(), "SALARY")?
+    {
+        return tx
+            .query_row(
+                "SELECT id, voucher_number, employee_id, employee_name, amount, payment_date,
+                        payment_source, for_month, days_present, bonus, deductions, reference, notes, created_at
+                 FROM salary_payments WHERE id = ?1",
+                params![existing_id],
+                |r| {
+                    Ok(SalaryPayment {
+                        id: r.get(0)?,
+                        voucher_number: r.get(1)?,
+                        employee_id: r.get(2)?,
+                        employee_name: r.get(3)?,
+                        amount: r.get(4)?,
+                        payment_date: r.get(5)?,
+                        payment_source: r.get(6)?,
+                        for_month: r.get(7)?,
+                        days_present: r.get(8)?,
+                        bonus: r.get(9)?,
+                        deductions: r.get(10)?,
+                        reference: r.get(11)?,
+                        notes: r.get(12)?,
+                        created_at: r.get(13)?,
+                    })
+                },
+            )
+            .map_err(|e| format!("Failed loading existing salary voucher: {}", e));
+    }
 
     let (emp_name,): (String,) = tx
         .query_row(
@@ -9599,6 +9703,14 @@ pub fn pay_salary_internal(
         &format!("Disbursed salary of ${:.2} to {} for {} via {}", payload.amount, emp_name, payload.for_month, payload.payment_source),
     )
     .ok();
+
+    record_idempotent_entity(
+        &tx,
+        payload.idempotency_key.as_deref(),
+        "SALARY",
+        &payment_id,
+        &now,
+    )?;
 
     tx.commit().map_err(|e| e.to_string())?;
 

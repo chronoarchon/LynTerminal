@@ -111,6 +111,7 @@ fn test_fractional_days_present_migration_and_salary_payout() {
             deductions: 0.0,
             reference: "".into(),
             notes: "".into(),
+            idempotency_key: None,
         },
     )
     .is_err());
@@ -129,6 +130,7 @@ fn test_fractional_days_present_migration_and_salary_payout() {
             deductions: 0.0,
             reference: "HALF-DAY".into(),
             notes: "".into(),
+            idempotency_key: None,
         },
     )
     .expect("fractional days_present payment must succeed");
@@ -261,6 +263,7 @@ fn test_switch_currency_clears_deposits_and_reseeds_bank_primary() {
             }],
             reference: None,
             bank_account_id: None,
+            idempotency_key: None,
         },
     )
     .expect("post-switch bank sale must lazily ensure BANK-PRIMARY");
@@ -326,6 +329,7 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
             }],
             reference: None,
             bank_account_id: Some("BANK-2".into()),
+            idempotency_key: None,
         },
     )
     .expect("create registered invoice");
@@ -431,6 +435,7 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
                 line_total: 236.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .expect("create walk-in gst invoice");
@@ -509,6 +514,7 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
                 line_total: 118.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .expect("create reg gst invoice");
@@ -612,6 +618,7 @@ fn test_transfer_godown_stock_delete_item_guard_dashboard_cols_and_backup_iso() 
             }],
             reference: None,
             bank_account_id: None,
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -719,6 +726,7 @@ fn test_transfer_godown_stock_delete_item_guard_dashboard_cols_and_backup_iso() 
                 line_total: 100.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .expect("create_gst_invoice_and_backup_internal");
@@ -779,6 +787,7 @@ fn test_gstr1_classifies_regular_pos_b2b_invoices() {
             }],
             reference: None,
             bank_account_id: None,
+            idempotency_key: None,
         },
     )
     .expect("create regular B2B POS invoice");
@@ -1065,6 +1074,7 @@ fn test_list_payments_handles_null_party_id_and_post_reset_bank_seeding() {
             deductions: 0.0,
             reference: "SAL-1".into(),
             notes: "".into(),
+            idempotency_key: None,
         },
     )
     .expect("salary payment");

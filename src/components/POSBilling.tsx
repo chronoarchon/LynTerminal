@@ -167,6 +167,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
   const { alert: appleAlert, confirm: appleConfirm, toast: appleToast } = useAppleDialog();
   const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const checkoutOpKeyRef = useRef<string | null>(null);
+  const checkoutFingerprintRef = useRef<string>("");
 
   useEffect(() => {
     if (!isActive) return;
@@ -677,7 +679,24 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         }
       }
 
+      const opFingerprint = JSON.stringify([
+        billMode,
+        selectedPartyId,
+        cart.map((c) => [c.item_id, c.quantity, c.unit_price, c.discount_percent]),
+        effectivePaid,
+        roundCurrency(totalAmount, decimals),
+        paymentMethodDesc,
+      ]);
+      if (!checkoutOpKeyRef.current || checkoutFingerprintRef.current !== opFingerprint) {
+        checkoutOpKeyRef.current =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        checkoutFingerprintRef.current = opFingerprint;
+      }
+
       const payload: InvoicePayload = {
+        idempotency_key: checkoutOpKeyRef.current,
         invoice_type: isPurchase ? "PURCHASE" : "SALE",
         party_id: selectedPartyId ? selectedPartyId : null,
         party_name: partyName,
@@ -745,6 +764,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       };
 
       const invoiceDetail = await api.createInvoice(payload);
+      checkoutOpKeyRef.current = null;
+      checkoutFingerprintRef.current = "";
 
       setSuccessToast({
         number: invoiceDetail.invoice.invoice_number,
@@ -762,7 +783,20 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             ...invoiceReceiptPayload(invoiceDetail),
             paper_width: settings.paper_width || "80mm",
             open_drawer: settings.open_cash_drawer ?? false,
-          }).catch((e) => appleAlert({ title: "Auto-print Failed", message: `${String(e)}. Open the completed invoice and retry printing.`, type: "error" }));
+          }).catch((e) => {
+            const msg = String(e);
+            if (msg.includes("UNICODE_RECEIPT_REQUIRES_GRAPHIC_PRINT")) {
+              setCompletedInvoice(invoiceDetail);
+              appleAlert({
+                title: "Unicode Receipt — Use Print Preview",
+                message:
+                  "This receipt has Tamil, Kannada, or Hindi text. Print Preview opened automatically so your printer outputs sharp, accurate characters.",
+                type: "info",
+              });
+            } else {
+              appleAlert({ title: "Auto-print Failed", message: `${msg}. Open the completed invoice and retry printing.`, type: "error" });
+            }
+          });
         } else if (!previewAfterSale) {
           setCompletedInvoice(invoiceDetail);
         }

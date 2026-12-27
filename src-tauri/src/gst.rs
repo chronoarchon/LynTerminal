@@ -276,6 +276,8 @@ pub struct CreateGstInvoicePayload {
     pub items: Vec<CreateGstItemPayload>,
     #[serde(default)]
     pub bank_account_id: Option<String>,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -945,6 +947,13 @@ pub fn create_gst_invoice_internal(
         return Err("GST invoice totals do not match line items".into());
     }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if let Some(existing_id) = crate::commands::lookup_idempotent_entity(
+        &tx,
+        payload.idempotency_key.as_deref(),
+        "GST_INVOICE",
+    )? {
+        return get_gst_invoice_internal(&tx, &existing_id);
+    }
 
     let invoice_id = Uuid::new_v4().to_string();
     let now = Local::now().to_rfc3339();
@@ -1522,6 +1531,14 @@ pub fn create_gst_invoice_internal(
         ),
     )
     .ok();
+
+    crate::commands::record_idempotent_entity(
+        &tx,
+        payload.idempotency_key.as_deref(),
+        "GST_INVOICE",
+        &invoice_id,
+        &now,
+    )?;
 
     tx.commit().map_err(|e| e.to_string())?;
 

@@ -177,6 +177,7 @@ fn test_gst_invoice_creation_intra_and_inter_state_split() {
             line_total: 59000.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     };
 
     let created = create_gst_invoice_internal(&mut conn, intra_payload).expect("create_gst_invoice failed");
@@ -271,6 +272,7 @@ fn test_bill_by_bill_tracking_and_settlement() {
             line_total: 11800.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
 
     let inv2 = create_gst_invoice_internal(&mut conn, CreateGstInvoicePayload {
@@ -326,6 +328,7 @@ fn test_bill_by_bill_tracking_and_settlement() {
             line_total: 23600.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
 
     // 1. Check pending bills list
@@ -458,6 +461,7 @@ fn test_gstr1_and_gstr3b_statutory_reports() {
             line_total: 118000.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
 
     // 2. Create B2CS Intra-State Sale (Walk-in consumer, unregistered)
@@ -514,6 +518,7 @@ fn test_gstr1_and_gstr3b_statutory_reports() {
             line_total: 5900.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
 
     // 3. Create B2B Purchase (Inward supply for Input Tax Credit - ITC)
@@ -570,6 +575,7 @@ fn test_gstr1_and_gstr3b_statutory_reports() {
             line_total: 47200.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
 
     // 4. Test GSTR-1 Report for November 2026
@@ -691,6 +697,7 @@ fn test_bill_settlement_financial_integrity_validation() {
             line_total: 5000.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
 
     // 1. Validation: Zero or negative settlement amount must fail

@@ -289,6 +289,8 @@ pub struct InvoicePayload {
     pub reference: Option<String>,
     #[serde(default)]
     pub bank_account_id: Option<String>,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -799,6 +801,8 @@ pub struct PaySalaryPayload {
     pub deductions: f64,
     pub reference: String,
     pub notes: String,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -962,6 +966,16 @@ pub struct ReceiptPrintPayload {
     pub tax_mode: Option<String>,
     #[serde(default)]
     pub tax_preset: Option<String>,
+    #[serde(default)]
+    pub cgst_amount: Option<f64>,
+    #[serde(default)]
+    pub sgst_amount: Option<f64>,
+    #[serde(default)]
+    pub igst_amount: Option<f64>,
+    #[serde(default)]
+    pub cess_amount: Option<f64>,
+    #[serde(default)]
+    pub is_reverse_charge: bool,
 }
 
 

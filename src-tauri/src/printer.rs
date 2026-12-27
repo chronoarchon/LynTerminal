@@ -16,6 +16,20 @@ pub const ESC_SIZE_DOUBLE_H: [u8; 3] = [0x1D, 0x21, 0x01];
 pub const GS_CUT_PARTIAL: [u8; 4] = [0x1D, 0x56, 0x42, 0x00];
 pub const ESC_DRAWER_PULSE: [u8; 5] = [0x1B, 0x70, 0x00, 0x19, 0xFA];
 
+/// Detects non-ASCII letters/symbols that raw ESC/POS printers cannot encode accurately
+/// (e.g., Tamil, Kannada, Devanagari/Hindi, Telugu, Malayalam, Bengali, Gujarati, CJK).
+pub fn contains_unsupported_script(input: &str) -> bool {
+    input.chars().any(|c| {
+        if c.is_ascii() {
+            return false;
+        }
+        !matches!(
+            c,
+            '₹' | '€' | '£' | '¥' | '₱' | '฿' | '–' | '—' | '−' | '’' | '‘' | '“' | '”' | '•' | '°' | '×'
+        )
+    })
+}
+
 pub fn sanitize_escpos_text(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -281,11 +295,47 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         buf.push(b'\n');
     }
     if (settings.show_tax_on_invoice || payload.force_show_tax || payload.invoice_type.eq_ignore_ascii_case("PURCHASE")) && payload.tax_amount.abs() > 0.001 {
-        let tax_lbl = if has_gross_discount || has_charges { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
-        buf.extend_from_slice(
-            pad_two_col(&tax_lbl, &format!("{}{:.prec$}", cur, payload.tax_amount, prec = dec), cols).as_bytes(),
-        );
-        buf.push(b'\n');
+        let cgst = payload.cgst_amount.unwrap_or(0.0);
+        let sgst = payload.sgst_amount.unwrap_or(0.0);
+        let igst = payload.igst_amount.unwrap_or(0.0);
+        let cess = payload.cess_amount.unwrap_or(0.0);
+        let has_gst_heads = cgst.abs() > 0.001 || sgst.abs() > 0.001 || igst.abs() > 0.001 || cess.abs() > 0.001;
+        if has_gst_heads {
+            if cgst.abs() > 0.001 {
+                buf.extend_from_slice(
+                    pad_two_col("CGST:", &format!("{}{:.prec$}", cur, cgst, prec = dec), cols).as_bytes(),
+                );
+                buf.push(b'\n');
+            }
+            if sgst.abs() > 0.001 {
+                buf.extend_from_slice(
+                    pad_two_col("SGST:", &format!("{}{:.prec$}", cur, sgst, prec = dec), cols).as_bytes(),
+                );
+                buf.push(b'\n');
+            }
+            if igst.abs() > 0.001 {
+                buf.extend_from_slice(
+                    pad_two_col("IGST:", &format!("{}{:.prec$}", cur, igst, prec = dec), cols).as_bytes(),
+                );
+                buf.push(b'\n');
+            }
+            if cess.abs() > 0.001 {
+                buf.extend_from_slice(
+                    pad_two_col("Cess:", &format!("{}{:.prec$}", cur, cess, prec = dec), cols).as_bytes(),
+                );
+                buf.push(b'\n');
+            }
+            if payload.is_reverse_charge {
+                buf.extend_from_slice(pad_two_col("Reverse Charge:", "Yes", cols).as_bytes());
+                buf.push(b'\n');
+            }
+        } else {
+            let tax_lbl = if has_gross_discount || has_charges { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
+            buf.extend_from_slice(
+                pad_two_col(&tax_lbl, &format!("{}{:.prec$}", cur, payload.tax_amount, prec = dec), cols).as_bytes(),
+            );
+            buf.push(b'\n');
+        }
     }
     if payload.round_off.abs() >= 0.005 {
         let sign = if payload.round_off >= 0.0 { "+" } else { "-" };
@@ -549,8 +599,18 @@ mod win_raw_spool {
                 None
             };
 
-            EndPagePrinter(h_printer);
-            EndDocPrinter(h_printer);
+            let end_page_ok = EndPagePrinter(h_printer);
+            let end_page_err = if end_page_ok == 0 {
+                Some(std::io::Error::last_os_error())
+            } else {
+                None
+            };
+            let end_doc_ok = EndDocPrinter(h_printer);
+            let end_doc_err = if end_doc_ok == 0 {
+                Some(std::io::Error::last_os_error())
+            } else {
+                None
+            };
             ClosePrinter(h_printer);
 
             if let Some(os_err) = write_err {
@@ -560,6 +620,18 @@ mod win_raw_spool {
                     written,
                     data.len(),
                     os_err
+                ));
+            }
+            if let Some(os_err) = end_page_err {
+                return Err(format!(
+                    "EndPagePrinter failed for '{}': {}",
+                    printer_name, os_err
+                ));
+            }
+            if let Some(os_err) = end_doc_err {
+                return Err(format!(
+                    "EndDocPrinter failed for '{}': {}",
+                    printer_name, os_err
                 ));
             }
             if (written as usize) < data.len() {
@@ -825,6 +897,18 @@ pub fn print_raw_escpos(
         crate::commands::ensure_app_unlocked(&conn)?;
         get_settings_internal(&conn)?
     };
+    let has_unicode = contains_unsupported_script(&settings.business_name)
+        || contains_unsupported_script(&payload.party_name)
+        || payload
+            .items
+            .iter()
+            .any(|it| contains_unsupported_script(&it.name));
+    if has_unicode {
+        return Err(
+            "UNICODE_RECEIPT_REQUIRES_GRAPHIC_PRINT: Receipt contains non-ASCII/Indian-script text (such as Tamil, Kannada, or Hindi) that raw ESC/POS printers cannot print accurately. Use Graphic/PDF Print to preserve original item names."
+                .to_string(),
+        );
+    }
     let bytes = format_escpos_receipt(&settings, &payload);
     send_raw_bytes(&settings.printer_type, &settings.printer_target, &bytes)
 }
@@ -890,6 +974,11 @@ pub fn test_print_receipt(
         force_show_tax: false,
         tax_mode: None,
         tax_preset: None,
+        cgst_amount: None,
+        sgst_amount: None,
+        igst_amount: None,
+        cess_amount: None,
+        is_reverse_charge: false,
     };
 
     let bytes = format_escpos_receipt(&settings, &sample);

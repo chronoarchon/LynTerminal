@@ -84,6 +84,7 @@ fn test_credit_bill_creation_and_partial_and_full_settlement() {
             line_total: 1000.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     };
 
     let inv_detail = create_invoice_internal(&mut conn, credit_payload).expect("Create credit invoice");
@@ -192,6 +193,7 @@ fn test_credit_bill_creation_and_partial_and_full_settlement() {
             line_total: 500.0,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     };
 
     let half_inv = create_invoice_internal(&mut conn, half_credit_payload).expect("Create half credit invoice");

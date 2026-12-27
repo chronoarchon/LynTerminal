@@ -118,6 +118,7 @@ fn test_gstr3b_rule_88a_itc_setoff_and_cess_isolation() {
                 line_total: 1180.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     ).unwrap();
 
@@ -247,6 +248,7 @@ fn test_gstr1_mixed_rate_fractional_slabs_returns_and_cancelled() {
                     is_additional_charge: false,
                 },
             ],
+            idempotency_key: None,
         },
     ).unwrap();
     assert_eq!(inv.invoice.invoice_number, "INV-00001");
@@ -314,6 +316,7 @@ fn test_gstr1_mixed_rate_fractional_slabs_returns_and_cancelled() {
                 line_total: 500.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     ).unwrap();
     assert_eq!(inv2.invoice.invoice_number, "INV-00002");

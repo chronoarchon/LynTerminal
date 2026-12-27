@@ -43,6 +43,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
   const { currencySymbol, formatCurrency } = useCurrency();
   const { confirm: appleConfirm, alert: appleAlert } = useAppleDialog();
   const paySubmitRef = useRef(false);
+  const payOpKeyRef = useRef<string | null>(null);
   const [isSubmittingPay, setIsSubmittingPay] = useState(false);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [subTab, setSubTab] = useState<"attendance" | "employees" | "vouchers">("attendance");
@@ -285,6 +286,10 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       reference: "",
       notes: `Salary for ${target.name}`,
     });
+    payOpKeyRef.current =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `sal-op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     setIsPayModalOpen(true);
   };
 
@@ -308,7 +313,9 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       const voucher = await api.paySalary({
         ...payForm,
         amount: finalAmount,
+        idempotency_key: payOpKeyRef.current,
       });
+      payOpKeyRef.current = null;
 
       setIsPayModalOpen(false);
       setViewingVoucher(voucher);

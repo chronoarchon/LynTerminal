@@ -82,6 +82,11 @@ export interface ReceiptPrintPayload {
   force_show_tax?: boolean;
   tax_mode?: string;
   tax_preset?: string;
+  cgst_amount?: number;
+  sgst_amount?: number;
+  igst_amount?: number;
+  cess_amount?: number;
+  is_reverse_charge?: boolean;
 }
 
 export interface Item {
@@ -138,6 +143,11 @@ export interface Invoice {
   reference?: string | null;
   tax_mode?: string;
   tax_preset?: string;
+  cgst_amount?: number;
+  sgst_amount?: number;
+  igst_amount?: number;
+  cess_amount?: number;
+  is_reverse_charge?: boolean;
 }
 
 export interface InvoiceItem {
@@ -184,6 +194,7 @@ export interface InvoicePayload {
   items: InvoiceItemPayload[];
   reference?: string | null;
   bank_account_id?: string | null;
+  idempotency_key?: string | null;
 }
 
 export interface InvoiceDetail {
@@ -630,6 +641,7 @@ export interface PaySalaryPayload {
   deductions: number;
   reference: string;
   notes: string;
+  idempotency_key?: string | null;
 }
 
 export interface StaffSummaryStats {

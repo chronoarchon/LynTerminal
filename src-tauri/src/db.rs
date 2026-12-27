@@ -1624,6 +1624,12 @@ impl DatabaseManager {
                 table_name TEXT NOT NULL, column_name TEXT NOT NULL, prefix TEXT NOT NULL,
                 last_number INTEGER NOT NULL,
                 PRIMARY KEY (table_name, column_name, prefix)
+             );
+             CREATE TABLE IF NOT EXISTS operation_idempotency (
+                operation_id TEXT PRIMARY KEY,
+                operation_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                created_at TEXT NOT NULL
              );"
         )?;
         conn.execute(

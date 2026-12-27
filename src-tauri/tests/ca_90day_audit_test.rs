@@ -133,6 +133,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 line_total: 23600.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -193,6 +194,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 line_total: 11200.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -268,6 +270,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 line_total: 17700.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -327,6 +330,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 line_total: 23600.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -387,6 +391,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 line_total: 5900.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -446,6 +451,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 line_total: 4200.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -506,6 +512,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 line_total: 5900.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -565,6 +572,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
                 line_total: 1180.0,
                 is_additional_charge: false,
             }],
+            idempotency_key: None,
         },
     )
     .unwrap();

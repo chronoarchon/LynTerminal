@@ -146,6 +146,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const { alert, confirm, toast } = useAppleDialog();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const hsnReqSeqRef = useRef<Record<string, number>>({});
+  const checkoutOpKeyRef = useRef<string | null>(null);
+  const checkoutFingerprintRef = useRef<string>("");
 
   useEffect(() => {
     if (!isActive) return;
@@ -682,7 +684,26 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         items: itemsPayload,
       };
 
+      const opFingerprint = JSON.stringify([
+        payload.invoice_type,
+        payload.party_id,
+        payload.items.map((it) => [it.item_id, it.quantity, it.rate, it.discount_amount]),
+        payload.paid_amount,
+        payload.total_amount,
+        payload.payment_method,
+      ]);
+      if (!checkoutOpKeyRef.current || checkoutFingerprintRef.current !== opFingerprint) {
+        checkoutOpKeyRef.current =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `gst-op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        checkoutFingerprintRef.current = opFingerprint;
+      }
+      payload.idempotency_key = checkoutOpKeyRef.current;
+
       const result = await gstApi.createGstInvoice(payload);
+      checkoutOpKeyRef.current = null;
+      checkoutFingerprintRef.current = "";
 
       if (settings.preview_after_sale !== false) {
         setCompletedInvoice(result);
@@ -700,9 +721,27 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             })),
             gstin: result.gst_info.supplier_gstin || gstSettings.gstin,
             force_show_tax: true,
+            cgst_amount: result.gst_info.cgst_amount || 0,
+            sgst_amount: result.gst_info.sgst_amount || 0,
+            igst_amount: result.gst_info.igst_amount || 0,
+            cess_amount: result.gst_info.cess_amount || 0,
+            is_reverse_charge: Boolean(result.gst_info.is_reverse_charge),
             paper_width: settings.paper_width || "80mm",
             open_drawer: settings.open_cash_drawer ?? false,
-          }).catch((e) => alert({ title: "Auto-print Failed", message: `${String(e)}. Open the completed invoice and retry printing.`, type: "error" }));
+          }).catch((e) => {
+            const msg = String(e);
+            if (msg.includes("UNICODE_RECEIPT_REQUIRES_GRAPHIC_PRINT")) {
+              setCompletedInvoice(result);
+              alert({
+                title: "Unicode Receipt — Use Print Preview",
+                message:
+                  "This GST receipt has Tamil, Kannada, or Hindi text. Print Preview opened automatically so your printer outputs sharp, accurate characters.",
+                type: "info",
+              });
+            } else {
+              alert({ title: "Auto-print Failed", message: `${msg}. Open the completed invoice and retry printing.`, type: "error" });
+            }
+          });
         } else {
           setCompletedInvoice(result);
         }

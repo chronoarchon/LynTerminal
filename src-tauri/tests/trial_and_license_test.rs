@@ -227,6 +227,7 @@ fn test_trial_expiration_locks_and_activation_unlocks() {
         }],
         reference: None,
         bank_account_id: None,
+        idempotency_key: None,
     };
 
     // Confirm that when expired, trial engine detects it and strictly blocks checkout
@@ -419,6 +420,7 @@ fn test_razorpay_keygen_activation_unlock_and_negative_tamper_smoke() {
         }],
         reference: None,
         bank_account_id: None,
+        idempotency_key: None,
     };
     let invoice = create_invoice_internal(&mut conn, payload).expect("Invoice creation must succeed when unlocked");
     assert_eq!(invoice.invoice.total_amount, 189.0);

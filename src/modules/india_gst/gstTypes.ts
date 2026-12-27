@@ -149,6 +149,7 @@ export interface CreateGstInvoicePayload {
   bill_reference_type: string;
   items: CreateGstItemPayload[];
   bank_account_id?: string | null;
+  idempotency_key?: string | null;
 }
 
 export interface PendingBill {

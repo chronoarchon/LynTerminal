@@ -99,6 +99,7 @@ fn ninety_seeded_days_match_sql_invoices_stock_liquidity_and_gst() {
             bank_account_id: Some("SECONDARY".into()), payment_date: today_text.clone(),
             for_month: today.format("%Y-%m").to_string(), days_present: 0.5,
             bonus: 0.0, deductions: 0.0, reference: source.into(), notes: String::new(),
+            idempotency_key: None,
         }).unwrap();
     }
 
@@ -310,6 +311,7 @@ fn sales_return_preserves_original_tax_period_and_issues_one_credit_note() {
             unit_price: 100.05, discount_percent: 0.0, tax_rate: 18.0, line_total: 100.05,
             is_additional_charge: false,
         }],
+        idempotency_key: None,
     }).unwrap();
     let source_id = invoice.invoice.id;
     void_or_delete_invoice_internal(&mut conn, source_id.clone(), "RETURN".into(), "Full refund".into()).unwrap();

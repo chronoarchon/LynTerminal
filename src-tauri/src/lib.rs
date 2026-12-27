@@ -311,6 +311,7 @@ mod v170_unit_tests {
                 discount_percent: 0.0, tax_rate: 0.0, line_total: 200.0,
                 is_additional_charge: false,
             }], reference: None, bank_account_id: None,
+            idempotency_key: None,
         };
         invoice.items[0].quantity = -2.0;
         assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).is_err());
@@ -351,6 +352,7 @@ mod v170_unit_tests {
             is_reverse_charge: false, eway_bill_no: None, vehicle_no: None,
             transporter_name: None, bill_reference_type: "New Ref".into(),
             items: vec![gst_test_item(100.0, 0.0, 0.0)], bank_account_id: None,
+            idempotency_key: None,
         }).unwrap_err();
         assert!(err.contains("GST invoicing requires enabled"));
     }
@@ -496,6 +498,7 @@ mod v170_unit_tests {
             transporter_name: None, bill_reference_type: "New Ref".into(),
             items: vec![gst_test_item(100.0, 2.5, 2.5), gst_test_item(100.0, 9.0, 9.0)],
             bank_account_id: None,
+            idempotency_key: None,
         }).unwrap();
         let report = gst::get_gstr1_report_internal(&conn, "2026-12-01", "2026-12-31").unwrap();
         assert_eq!(report.b2b.len(), 1);
@@ -590,6 +593,7 @@ mod v170_unit_tests {
                     line_total: 900.0,
                     is_additional_charge: false,
                 }],
+                idempotency_key: None,
             },
         )
         .unwrap();
@@ -710,6 +714,7 @@ mod v170_unit_tests {
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
                 items: vec![gst_test_item(1000.0, 90.0, 90.0)],
+                idempotency_key: None,
             },
         )
         .unwrap();
@@ -750,6 +755,7 @@ mod v170_unit_tests {
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
                 items: vec![gst_test_item(500.0, 45.0, 45.0)],
+                idempotency_key: None,
             },
         )
         .unwrap();
@@ -790,6 +796,7 @@ mod v170_unit_tests {
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
                 items: vec![gst_test_item(200.0, 18.0, 18.0)],
+                idempotency_key: None,
             },
         )
         .unwrap();
@@ -876,6 +883,7 @@ mod v170_unit_tests {
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
                 items: vec![gst_test_item(1000.0, 0.0, 0.0)],
+                idempotency_key: None,
             },
         )
         .unwrap();
@@ -916,6 +924,7 @@ mod v170_unit_tests {
                 bill_reference_type: "New Ref".into(),
                 bank_account_id: None,
                 items: vec![gst_test_item(200.0, 0.0, 0.0)],
+                idempotency_key: None,
             },
         )
         .unwrap();

@@ -62,6 +62,7 @@ fn pnl_strips_collected_tax_from_net_profit() {
             bank_account_id: None,
             notes: "".into(),
             reference: None,
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -128,6 +129,7 @@ fn invoice_and_gst_invoice_roll_back_atomically_on_invalid_bank() {
             bank_account_id: Some("NONEXISTENT-BANK".into()),
             notes: "".into(),
             reference: None,
+            idempotency_key: None,
         },
     )
     .unwrap_err();
@@ -193,6 +195,7 @@ fn invoice_and_gst_invoice_roll_back_atomically_on_invalid_bank() {
             bill_reference_type: "New Ref".into(),
             notes: "".into(),
             reference: None,
+            idempotency_key: None,
         },
     )
     .unwrap_err();
@@ -358,6 +361,7 @@ fn historical_tax_mode_and_no_tax_isolation_in_gst_reports() {
             bank_account_id: None,
             notes: "".into(),
             reference: None,
+            idempotency_key: None,
         },
     )
     .unwrap();
@@ -398,6 +402,7 @@ fn historical_tax_mode_and_no_tax_isolation_in_gst_reports() {
             bank_account_id: None,
             notes: "".into(),
             reference: None,
+            idempotency_key: None,
         },
     )
     .unwrap();
