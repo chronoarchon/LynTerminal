@@ -8,12 +8,12 @@
 
 No cloud account. No monthly subscription. No telemetry leaving your counter PC.
 
-[![Release](https://img.shields.io/badge/release-v1.9.1-111318?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.1)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0071e3?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.1/lynterminal_1.9.1_x64-setup.exe)
+[![Release](https://img.shields.io/badge/release-v1.9.2-111318?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.2)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0071e3?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal_1.9.2_x64-setup.exe)
 [![Linux](https://img.shields.io/badge/Linux-Free%20Edition-16a34a?style=flat-square)](https://lynterminal.wintershogun.tech/install.sh)
 [![License](https://img.shields.io/badge/license-Source--Available-dc2626?style=flat-square)](LICENSE)
 
-[Website](https://lynterminal.wintershogun.tech) · [Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.1) · [Windows License](https://wintershogun.tech/pricing) · [Report a Bug](https://github.com/chronoarchon/LynTerminal/issues)
+[Website](https://lynterminal.wintershogun.tech) · [Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.2) · [Windows License](https://wintershogun.tech/pricing) · [Report a Bug](https://github.com/chronoarchon/LynTerminal/issues)
 
 </div>
 
@@ -37,7 +37,7 @@ LynTerminal skips the cloud. It writes straight to a local SQLite database in WA
 
 ---
 
-## Install (v1.9.1)
+## Install (v1.9.2)
 
 ### Windows 10 / 11 (x64)
 
@@ -46,9 +46,9 @@ PowerShell:
 irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 ```
 
-Direct download from [v1.9.1 Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.1):
-- [`lynterminal_1.9.1_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.1/lynterminal_1.9.1_x64-setup.exe)
-- [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.1/SHA256SUMS.txt)
+Direct download from [v1.9.2 Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.2):
+- [`lynterminal_1.9.2_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal_1.9.2_x64-setup.exe)
+- [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/SHA256SUMS.txt)
 
 Windows includes a 7-day trial. After that, it uses a one-time single-PC commercial license (`₹1,999`, verified offline with an Ed25519 certificate) from [wintershogun.tech/pricing](https://wintershogun.tech/pricing).
 
@@ -63,10 +63,10 @@ Packages:
 
 | Platform | File | Install |
 | :--- | :--- | :--- |
-| Windows 10/11 (x64) | [`lynterminal_1.9.1_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.1/lynterminal_1.9.1_x64-setup.exe) | Run installer |
-| Ubuntu / Debian | [`lynterminal_1.9.1_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.1/lynterminal_1.9.1_amd64.deb) | `sudo apt install ./lynterminal_1.9.1_amd64.deb` |
-| Fedora / RHEL / openSUSE | [`lynterminal-1.9.1-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.1/lynterminal-1.9.1-1.x86_64.rpm) | `sudo dnf install ./lynterminal-1.9.1-1.x86_64.rpm` |
-| Standalone binary | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.1/lynterminal.gz) | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
+| Windows 10/11 (x64) | [`lynterminal_1.9.2_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal_1.9.2_x64-setup.exe) | Run installer |
+| Ubuntu / Debian | [`lynterminal_1.9.2_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal_1.9.2_amd64.deb) | `sudo apt install ./lynterminal_1.9.2_amd64.deb` |
+| Fedora / RHEL / openSUSE | [`lynterminal-1.9.2-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal-1.9.2-1.x86_64.rpm) | `sudo dnf install ./lynterminal-1.9.2-1.x86_64.rpm` |
+| Standalone binary | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal.gz) | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
 
 Linux uninstall:
 ```bash
