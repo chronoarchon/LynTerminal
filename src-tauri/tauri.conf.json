@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' tauri: 'unsafe-inline'; script-src 'self' 'unsafe-inline' tauri:; style-src 'self' 'unsafe-inline' tauri:; img-src 'self' data: blob: tauri:; font-src 'self' data: tauri:; frame-src 'self' blob: tauri:; object-src 'self' blob:; connect-src 'self' ipc: tauri: http://ipc.localhost https://wintershogun.tech;"
+      "csp": "default-src 'self' tauri: 'unsafe-inline'; script-src 'self' 'unsafe-inline' tauri:; style-src 'self' 'unsafe-inline' tauri:; img-src 'self' data: blob: tauri:; font-src 'self' data: tauri:; frame-src 'self' blob: tauri:; object-src 'self' blob:; connect-src 'self' ipc: tauri: http://ipc.localhost https://wintershogun.tech https://lynterminal.wintershogun.tech;"
     }
   },
   "bundle": {
@@ -72,7 +72,10 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdCM0QzODY2MDYwRUUyNjQKUldSazRnNEdaamc5ZTBrNVZIOWtsdXFKWUtwT0J1bEpJSDRsRkc2M1VQMlZpTTlKWTlXOWhBZW0K",
-      "endpoints": ["https://github.com/chronoarchon/LynTerminal/releases/latest/download/latest.json"],
+      "endpoints": [
+        "https://lynterminal.wintershogun.tech/latest.json",
+        "https://github.com/chronoarchon/LynTerminal/releases/latest/download/latest.json"
+      ],
       "windows": { "installMode": "passive" }
     }
   }

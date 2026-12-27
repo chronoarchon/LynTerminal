@@ -46,14 +46,14 @@ export async function checkForAppUpdate(): Promise<AppUpdateResult> {
   if (checking) return checking;
   checking = (async () => {
     try {
-      const update = await check({ timeout: 15_000 });
+      const update = await check({ timeout: 45_000 });
       const previous = pendingUpdate;
       pendingUpdate = update;
       // Repeated checks must release the previous native resource.
       await previous?.close().catch(() => {});
       return result();
     } catch {
-      return result("Unable to check for updates. You may be offline. Please try again later.");
+      return result("Unable to check for updates. You may be offline or the update server timed out. Please try again later.");
     } finally {
       checking = null;
     }
