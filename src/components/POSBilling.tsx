@@ -1,3 +1,5 @@
+import { formatQuantity } from "../utils/billDisplay";
+import { QuantityInput } from "./common/QuantityInput";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Search,
@@ -27,7 +29,7 @@ import { invoiceReceiptPayload } from "../utils/escpos";
 import { getLocalDateString, getLocalDateOffset } from "../utils/date";
 import { InvoiceDocModal } from "./InvoiceDocModal";
 import { useAppleDialog } from "./common/AppleDialog";
-import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
+import { formatAmount, useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
 import { CurrencyIcon } from "./common/CurrencyIcon";
 import { ResultsPagination, useResultsPage } from "./common/ResultsPagination";
 import {
@@ -891,7 +893,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 : "text-[#86868B]"
             }`}
           >
-            Catalog ({items.length})
+            Catalog ({formatQuantity(items.length)})
           </button>
           <button
             onClick={() => setMobileView("cart")}
@@ -902,7 +904,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             }`}
           >
             <ShoppingCart className="w-3.5 h-3.5" />
-            <span>Ticket ({totalCartCount})</span>
+            <span>Ticket ({formatQuantity(totalCartCount)})</span>
             {totalCartCount > 0 && (
               <span className="w-1.5 h-1.5 rounded-full bg-[#0071E3]" />
             )}
@@ -991,7 +993,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     </span>
                     {inCart && (
                       <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#0071E3] text-white text-[10px] font-bold">
-                        {inCart.quantity}
+                        {formatQuantity(inCart.quantity)}
                       </span>
                     )}
                   </div>
@@ -1017,7 +1019,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         : "bg-black/[0.04] text-[#6E6E73]"
                     }`}
                   >
-                    {item.stock_quantity} {item.unit}
+                    {formatQuantity(item.stock_quantity)} {item.unit}
                   </span>
                 </div>
               </div>
@@ -1044,7 +1046,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             >
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-full bg-white/20 text-white text-xs font-bold flex items-center justify-center">
-                  {totalCartCount}
+                  {formatQuantity(totalCartCount)}
                 </span>
                 <span className="text-xs font-semibold">View Active Ticket</span>
               </div>
@@ -1108,7 +1110,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 : billMode === "QUOTATION"
                 ? "Price Quotation"
                 : "Active Ticket"}{" "}
-              <span className="text-[#86868B] font-normal">({cart.length} items)</span>
+              <span className="text-[#86868B] font-normal">({formatQuantity(cart.length)} items)</span>
             </span>
             <div className="flex items-center gap-2">
               {heldBills.length > 0 && (
@@ -1118,7 +1120,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold cursor-pointer hover:bg-amber-100 transition"
                 >
                   <Clock className="w-3 h-3" />
-                  <span>Held ({heldBills.length})</span>
+                  <span>Held ({formatQuantity(heldBills.length)})</span>
                 </button>
               )}
               {cart.length > 0 && (
@@ -1179,7 +1181,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             {showHeldMenu && heldBills.length > 0 && (
               <div className="absolute right-0 top-full mt-1 w-72 bg-white rounded-2xl border border-black/[0.1] shadow-xl z-40 p-2 space-y-1.5 max-h-64 overflow-y-auto">
                 <div className="flex items-center justify-between px-2 py-1 text-[10px] font-bold uppercase text-[#86868B]">
-                  <span>Parked Bills ({heldBills.length})</span>
+                  <span>Parked Bills ({formatQuantity(heldBills.length)})</span>
                   <button
                     type="button"
                     onClick={() => setShowHeldMenu(false)}
@@ -1203,7 +1205,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         )}
                       </div>
                       <div className="text-[10px] text-[#86868B]">
-                        {hb.cart.length} item(s) · {new Date(hb.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        {formatQuantity(hb.cart.length)} item(s) · {new Date(hb.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -1385,24 +1387,12 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                   >
                     <Minus className="w-3 h-3" />
                   </button>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0.001"
-                    aria-label={`Quantity for ${item.item_name}`}
-                    value={item.quantity}
-                    onChange={(e) => {
-                      const val = parseFloat(e.target.value);
-                      if (!Number.isFinite(val) || val <= 0) return;
-                      const clean = Math.round(val * 1000) / 1000;
-                      setCart((prev) =>
-                        prev.map((ci) =>
-                          ci.item_id === item.item_id ? { ...ci, quantity: clean } : ci
-                        )
-                      );
-                    }}
-                    className="w-12 text-center text-xs font-bold font-mono text-[#1D1D1F] bg-white border border-black/[0.08] rounded-md py-0.5 focus:outline-hidden focus:border-[#0071E3]"
+                  <QuantityInput
+                    name={item.item_name}
+                    quantity={item.quantity}
+                    onQuantityChange={(quantity) => setCart((prev) =>
+                      prev.map((ci) => ci.item_id === item.item_id ? { ...ci, quantity } : ci)
+                    )}
                   />
                   <button
                     onClick={() => updateQuantity(item.item_id, 1)}
@@ -1685,7 +1675,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       <span>Change Due:</span>
                       <span className="font-mono text-sm font-bold">
                         {currency}
-                        {changeDue.toFixed(decimals)}
+                        {formatAmount(changeDue, decimals)}
                       </span>
                     </div>
                   )}
@@ -2047,10 +2037,10 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         return (
                           <div className="p-2 rounded-xl bg-white border border-[#FF9500]/20 text-[11px] flex justify-between items-center">
                             <span>
-                              Paid: <strong className="font-mono text-emerald-600">{currency}{paidNum.toFixed(decimals)}</strong>
+                              Paid: <strong className="font-mono text-emerald-600">{currency}{formatAmount(paidNum, decimals)}</strong>
                             </span>
                             <span>
-                              To Credit: <strong className="font-mono text-[#FF9500]">{currency}{remCredit.toFixed(decimals)}</strong>
+                              To Credit: <strong className="font-mono text-[#FF9500]">{currency}{formatAmount(remCredit, decimals)}</strong>
                             </span>
                           </div>
                         );

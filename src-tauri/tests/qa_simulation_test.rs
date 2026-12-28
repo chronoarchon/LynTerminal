@@ -430,6 +430,8 @@ fn test_stage_3_pos_billing_foreign_key_resilience_and_pdf() {
     let mut items = Vec::new();
     for i in 1..=40 {
         items.push(InvoiceItem {
+            brand: None,
+            size: None,
             id: format!("item-{}", i),
             invoice_id: "test-inv-001".to_string(),
             item_id: Some(format!("prod-{}", i)),
@@ -742,6 +744,8 @@ fn test_sync_local_bills_as_real_pdf() {
         let items: Vec<InvoiceItem> = item_stmt
             .query_map(params![&inv.id], |row| {
                 Ok(InvoiceItem {
+                    brand: None,
+                    size: None,
                     id: row.get(0)?,
                     invoice_id: row.get(1)?,
                     item_id: row.get(2)?,

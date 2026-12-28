@@ -1,3 +1,4 @@
+import { formatAmount } from "../../context/CurrencyContext";
 import React, { useState, useEffect } from "react";
 import {
   Scale,
@@ -146,24 +147,24 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
                 <TrendingUp className="w-4 h-4 text-[#FF3B30]" />
               </div>
               <div className="text-2xl font-black font-mono text-[#FF3B30]">
-                ₹{gstr3b.total_tax_payable.toFixed(2)}
+                ₹{formatAmount(gstr3b.total_tax_payable)}
               </div>
               <div className="text-[11px] font-mono text-neutral-500 space-y-0.5 pt-1 border-t border-black/[0.04]">
                 <div className="flex justify-between">
                   <span>Output IGST:</span>
-                  <span>₹{gstr3b.table31.outward_igst.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.table31.outward_igst)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Output CGST:</span>
-                  <span>₹{gstr3b.table31.outward_cgst.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.table31.outward_cgst)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Output SGST:</span>
-                  <span>₹{gstr3b.table31.outward_sgst.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.table31.outward_sgst)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Output Cess / RCM:</span>
-                  <span>₹{(gstr3b.table31.outward_cess + (gstr3b.table31.reverse_charge_igst || 0) + (gstr3b.table31.reverse_charge_cgst || 0) + (gstr3b.table31.reverse_charge_sgst || 0) + (gstr3b.table31.reverse_charge_cess || 0)).toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.table31.outward_cess + (gstr3b.table31.reverse_charge_igst || 0) + (gstr3b.table31.reverse_charge_cgst || 0) + (gstr3b.table31.reverse_charge_sgst || 0) + (gstr3b.table31.reverse_charge_cess || 0))}</span>
                 </div>
               </div>
             </div>
@@ -175,24 +176,24 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
                 <TrendingDown className="w-4 h-4 text-[#34C759]" />
               </div>
               <div className="text-2xl font-black font-mono text-[#34C759]">
-                ₹{gstr3b.total_itc_available.toFixed(2)}
+                ₹{formatAmount(gstr3b.total_itc_available)}
               </div>
               <div className="text-[11px] font-mono text-neutral-500 space-y-0.5 pt-1 border-t border-black/[0.04]">
                 <div className="flex justify-between">
                   <span>Input IGST (ITC):</span>
-                  <span>₹{gstr3b.table4_itc.itc_igst.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.table4_itc.itc_igst)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Input CGST (ITC):</span>
-                  <span>₹{gstr3b.table4_itc.itc_cgst.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.table4_itc.itc_cgst)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Input SGST (ITC):</span>
-                  <span>₹{gstr3b.table4_itc.itc_sgst.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.table4_itc.itc_sgst)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Input Cess (ITC):</span>
-                  <span>₹{gstr3b.table4_itc.itc_cess.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.table4_itc.itc_cess)}</span>
                 </div>
               </div>
             </div>
@@ -204,20 +205,20 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
               </div>
               <div className="text-2xl font-black font-mono text-black">
-                ₹{gstr3b.net_cash_payable.toFixed(2)}
+                ₹{formatAmount(gstr3b.net_cash_payable)}
               </div>
               <div className="text-[11px] font-mono text-neutral-600 space-y-0.5 pt-1 border-t border-black/10">
                 <div className="flex justify-between">
                   <span>Net IGST Cash:</span>
-                  <span>₹{gstr3b.net_igst_payable.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.net_igst_payable)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Net CGST Cash:</span>
-                  <span>₹{gstr3b.net_cgst_payable.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.net_cgst_payable)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Net SGST Cash:</span>
-                  <span>₹{gstr3b.net_sgst_payable.toFixed(2)}</span>
+                  <span>₹{formatAmount(gstr3b.net_sgst_payable)}</span>
                 </div>
               </div>
             </div>

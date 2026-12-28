@@ -1,3 +1,5 @@
+import { formatQuantity } from "../../utils/billDisplay";
+import { formatAmount } from "../../context/CurrencyContext";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Users,
@@ -18,7 +20,7 @@ import type { Party, Settings, BankAccount, Payment } from "../../types";
 import { api } from "../../services/api";
 import { gstApi } from "./gstApi";
 import { useAppleDialog } from "../../components/common/AppleDialog";
-import { formatLocalDate } from "../../utils/dateUtils";
+import { displayDate, formatLocalDate } from "../../utils/dateUtils";
 import { printSection } from "../../utils/printSection";
 import { amountToIndianWords } from "./gstUtils";
 import { formatUdhaarReminderText, copyShareText } from "../../utils/shareSummary";
@@ -220,7 +222,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
       await gstApi.settleBillByBill(payload);
 
       toast({
-        message: `Successfully settled ₹${totalVal.toFixed(2)} against ${allocationList.length} bill(s)`,
+        message: `Successfully settled ₹${formatAmount(totalVal)} against ${formatQuantity(allocationList.length)} bill(s)`,
         type: "success",
       });
 
@@ -291,10 +293,10 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
             <ArrowDownRight className="w-4 h-4 text-[#34C759]" />
           </div>
           <div className="text-xl font-bold font-mono text-[#1D1D1F]">
-            ₹{totalReceivables.toFixed(2)}
+            ₹{formatAmount(totalReceivables)}
           </div>
           <div className="text-[10px] text-neutral-400 mt-1">
-            {debtorsAging.length} customer accounts tracked
+            {formatQuantity(debtorsAging.length)} customer accounts tracked
           </div>
         </div>
 
@@ -305,7 +307,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
             <AlertTriangle className="w-4 h-4 text-[#FF3B30]" />
           </div>
           <div className="text-xl font-bold font-mono text-[#FF3B30]">
-            ₹{totalDebtorsOverdue.toFixed(2)}
+            ₹{formatAmount(totalDebtorsOverdue)}
           </div>
           <div className="text-[10px] text-neutral-400 mt-1">
             Critical collection attention required
@@ -319,10 +321,10 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
             <ArrowUpRight className="w-4 h-4 text-[#FF9500]" />
           </div>
           <div className="text-xl font-bold font-mono text-[#1D1D1F]">
-            ₹{totalPayables.toFixed(2)}
+            ₹{formatAmount(totalPayables)}
           </div>
           <div className="text-[10px] text-neutral-400 mt-1">
-            {creditorsAging.length} vendor accounts tracked
+            {formatQuantity(creditorsAging.length)} vendor accounts tracked
           </div>
         </div>
 
@@ -333,7 +335,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
             <Clock className="w-4 h-4 text-[#5856D6]" />
           </div>
           <div className="text-xl font-bold font-mono text-[#5856D6]">
-            ₹{totalCreditorsOverdue.toFixed(2)}
+            ₹{formatAmount(totalCreditorsOverdue)}
           </div>
           <div className="text-[10px] text-neutral-400 mt-1">
             Bills past vendor credit terms
@@ -353,7 +355,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Sundry Debtors ({debtorsAging.length})</span>
+            <span>Sundry Debtors ({formatQuantity(debtorsAging.length)})</span>
           </button>
           <button
             onClick={() => setActiveTab("creditors")}
@@ -364,7 +366,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
             }`}
           >
             <Building className="w-3.5 h-3.5" />
-            <span>Sundry Creditors ({creditorsAging.length})</span>
+            <span>Sundry Creditors ({formatQuantity(creditorsAging.length)})</span>
           </button>
         </div>
 
@@ -438,35 +440,35 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
 
                     <td className="py-3 px-3 text-right font-mono text-neutral-600">
                       {party.credit_limit > 0 ? (
-                        <span>₹{party.credit_limit.toFixed(2)}</span>
+                        <span>₹{formatAmount(party.credit_limit)}</span>
                       ) : (
                         <span className="text-neutral-400">No Limit</span>
                       )}
                     </td>
 
                     <td className="py-3 px-3 text-right font-mono font-bold text-[#1D1D1F]">
-                      ₹{party.total_outstanding.toFixed(2)}
+                      ₹{formatAmount(party.total_outstanding)}
                       {party.pending_bills_count > 0 && (
                         <div className="text-[10px] font-normal text-neutral-400">
-                          {party.pending_bills_count} bill(s)
+                          {formatQuantity(party.pending_bills_count)} bill(s)
                         </div>
                       )}
                     </td>
 
                     <td className="py-3 px-3 text-right font-mono font-semibold text-[#34C759]">
-                      ₹{party.current_30.toFixed(2)}
+                      ₹{formatAmount(party.current_30)}
                     </td>
 
                     <td className="py-3 px-3 text-right font-mono font-semibold text-[#FF9500]">
-                      ₹{party.days_60.toFixed(2)}
+                      ₹{formatAmount(party.days_60)}
                     </td>
 
                     <td className="py-3 px-3 text-right font-mono font-semibold text-[#FF3B30]">
-                      ₹{party.days_90.toFixed(2)}
+                      ₹{formatAmount(party.days_90)}
                     </td>
 
                     <td className="py-3 px-3 text-right font-mono font-bold text-[#AF52DE]">
-                      ₹{party.over_90.toFixed(2)}
+                      ₹{formatAmount(party.over_90)}
                     </td>
 
                     <td className="py-3 px-4 text-center">
@@ -528,7 +530,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
                   {activeTab === "debtors" ? "Settle Receipt" : "Settle Payment"}
                 </h3>
                 <p className="text-xs text-neutral-400">
-                  {settleParty.party_name} · Due: ₹{settleParty.total_outstanding.toFixed(2)}
+                  {settleParty.party_name} · Due: ₹{formatAmount(settleParty.total_outstanding)}
                 </p>
               </div>
               <button
@@ -587,7 +589,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
                     >
                       {bankAccounts.map((b) => (
                         <option key={b.id} value={b.id}>
-                          {b.account_name} ({b.bank_name}) — ₹{b.current_balance.toFixed(2)}
+                          {b.account_name} ({b.bank_name}) — ₹{formatAmount(b.current_balance)}
                         </option>
                       ))}
                     </select>
@@ -625,7 +627,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
                 <div className="text-xs font-bold text-black flex justify-between items-center">
                   <span>Bill Allocation</span>
                   <span className="text-[11px] text-neutral-500 font-normal">
-                    {pendingBills.length} pending bill(s)
+                    {formatQuantity(pendingBills.length)} pending bill(s)
                   </span>
                 </div>
 
@@ -654,14 +656,14 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
                             <td className="py-2 px-3">
                               <div className="font-mono font-semibold text-black">{b.invoice_number}</div>
                               <div className="text-[10px] text-neutral-500">
-                                {b.invoice_date} {b.overdue_days > 0 ? `(${b.overdue_days}d overdue)` : ""}
+                                {displayDate(b.invoice_date)} {b.overdue_days > 0 ? `(${b.overdue_days}d overdue)` : ""}
                               </div>
                             </td>
                             <td className="py-2 px-2 text-right font-mono text-neutral-400">
-                              ₹{b.total_amount.toFixed(2)}
+                              ₹{formatAmount(b.total_amount)}
                             </td>
                             <td className="py-2 px-2 text-right font-mono font-bold text-red-400">
-                              ₹{b.balance_due.toFixed(2)}
+                              ₹{formatAmount(b.balance_due)}
                             </td>
                             <td className="py-2 px-3 text-right font-mono">
                               <input
@@ -741,7 +743,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
               <div>
                 <span className="text-xs text-neutral-400 font-medium">Net Balance Due</span>
                 <div className="text-xl font-bold font-mono text-black mt-0.5">
-                  ₹{statementParty.total_outstanding.toFixed(2)}
+                  ₹{formatAmount(statementParty.total_outstanding)}
                 </div>
               </div>
               <div className="text-right text-xs">
@@ -778,20 +780,20 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
                       <>
                         {partyBillsForStatement.map((b) => (
                           <tr key={b.invoice_id} className="hover:bg-white/5">
-                            <td className="py-2 px-3">{b.invoice_date}</td>
+                            <td className="py-2 px-3">{displayDate(b.invoice_date)}</td>
                             <td className="py-2 px-2 font-mono font-semibold text-black">{b.invoice_number}</td>
                             <td className="py-2 px-2 text-right font-mono">
-                              ₹{b.total_amount.toFixed(2)}
+                              ₹{formatAmount(b.total_amount)}
                             </td>
                             <td className="py-2 px-2 text-right font-mono font-bold text-rose-600">
-                              ₹{b.balance_due.toFixed(2)}
+                              ₹{formatAmount(b.balance_due)}
                             </td>
-                            <td className="py-2 px-3 text-right text-neutral-500">{b.due_date}</td>
+                            <td className="py-2 px-3 text-right text-neutral-500">{displayDate(b.due_date)}</td>
                           </tr>
                         ))}
                         {partyPaymentsForStatement.map((p) => (
                           <tr key={p.id} className="hover:bg-white/5 bg-emerald-50/40">
-                            <td className="py-2 px-3">{p.payment_date}</td>
+                            <td className="py-2 px-3">{displayDate(p.payment_date)}</td>
                             <td className="py-2 px-2 font-mono text-emerald-700">
                               {p.payment_type === "IN" ? "Receipt" : "Payment"} ({p.payment_method})
                             </td>
@@ -799,7 +801,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
                               {p.reference || "-"}
                             </td>
                             <td className="py-2 px-2 text-right font-mono font-bold text-emerald-600">
-                              -₹{p.amount.toFixed(2)}
+                              -₹{formatAmount(p.amount)}
                             </td>
                             <td className="py-2 px-3 text-right text-neutral-500">Settled</td>
                           </tr>

@@ -125,8 +125,12 @@
     scroll-behavior: auto;
   }
 
-  .settings-scroll-card {
-    contain: layout style;
+  @media screen {
+    /* Leave the main pane in charge of scrolling and skip offscreen card paint. */
+    .settings-scroll-card:not(:focus-within) {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 420px;
+    }
   }
 
   /* Nested scrollable panels must chain wheel events to parent when reaching bounds */
@@ -448,6 +452,35 @@
   scrollbar-width: none;
 }
 
+/* Use installed Noto Sans offline, including inside the html2canvas clone. */
+#invoice-modal-portal [data-printable="true"],
+#invoice-modal-portal [data-printable="true"] *,
+.invoice-capture, .invoice-capture * {
+  font-family: "Noto Sans", "Noto Sans Devanagari", "Segoe UI", sans-serif !important;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+.invoice-a4 h1 { font-size: 15pt; line-height: 1.25; }
+.invoice-a4 td { overflow-wrap: anywhere; }
+.invoice-a4 td.text-right { white-space: nowrap; }
+.invoice-a4.invoice-capture {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  width: 190mm;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  border: none;
+  border-radius: 0;
+}
+.invoice-capture .invoice-summary { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.invoice-a4 .invoice-summary table { font-size: 9px; }
+.invoice-a4 .invoice-summary :is(td, th) { padding-inline: 2px; }
+.invoice-a4 .invoice-summary td { white-space: normal; overflow-wrap: break-word; }
+.invoice-capture .overflow-x-auto { overflow: visible; }
+
 /* Thermal receipt printable mode & standard commercial print */
 @media print {
   @page {
@@ -582,6 +615,18 @@
     width: 100% !important;
     background: white !important;
   }
+
+  @page invoice {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+  [data-printable="true"].invoice-a4 {
+    page: invoice;
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  .invoice-a4 .invoice-summary { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .invoice-a4 thead { break-after: avoid; }
 
   /* Thermal roll receipt formatting */
   .thermal-receipt,

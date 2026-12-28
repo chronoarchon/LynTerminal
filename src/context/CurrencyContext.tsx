@@ -25,13 +25,12 @@ export function formatCurrency(
 
   const isNegative = amount < 0;
   const absAmount = Math.abs(amount);
-  const formattedNumber = absAmount.toLocaleString(undefined, {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  const formattedNumber = formatAmount(absAmount, decimals);
 
   return isNegative ? `-${symbol}${formattedNumber}` : `${symbol}${formattedNumber}`;
 }
+
+const amountFormatters = new Map<number, Intl.NumberFormat>();
 
 export function formatAmount(
   amount: number | null | undefined,
@@ -40,10 +39,15 @@ export function formatAmount(
   if (amount === null || amount === undefined || isNaN(amount)) {
     return (0).toFixed(decimals);
   }
-  return amount.toLocaleString(undefined, {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  let formatter = amountFormatters.get(decimals);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en-IN", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    amountFormatters.set(decimals, formatter);
+  }
+  return formatter.format(amount);
 }
 
 interface CurrencyContextType {

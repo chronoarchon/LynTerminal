@@ -1,3 +1,4 @@
+import { formatQuantity } from "../utils/billDisplay";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Plus,
@@ -14,7 +15,7 @@ import { api } from "../services/api";
 import { useAppleDialog } from "./common/AppleDialog";
 import { AppleSelect } from "./common/AppleSelect";
 import { useCurrency } from "../context/CurrencyContext";
-import { formatLocalDate } from "../utils/dateUtils";
+import { displayDate, formatLocalDate } from "../utils/dateUtils";
 import { formatShortcut } from "../utils/platform";
 
 interface ExpensesViewProps {
@@ -443,7 +444,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 : "text-[#86868B] hover:text-[#1D1D1F]"
             }`}
           >
-            Expenses Log ({expenses.length})
+            Expenses Log ({formatQuantity(expenses.length)})
           </button>
           <button
             onClick={() => setActiveSubTab("RECURRING")}
@@ -453,7 +454,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 : "text-[#86868B] hover:text-[#1D1D1F]"
             }`}
           >
-            Monthly Bills ({recurringBills.length})
+            Monthly Bills ({formatQuantity(recurringBills.length)})
           </button>
         </div>
 
@@ -554,7 +555,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3.5 px-3 text-[#6E6E73] text-[11px]">
-                        {exp.expense_date}
+                        {displayDate(exp.expense_date)}
                       </td>
                       <td className="py-3.5 px-3 text-[#6E6E73] text-[11px]">
                         {exp.payment_method}
@@ -605,7 +606,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-[#86868B] pt-2 border-t border-black/[0.04]">
-                  <span>{exp.expense_date} · {exp.payment_method}</span>
+                  <span>{displayDate(exp.expense_date)} · {exp.payment_method}</span>
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => handleOpenEdit(exp)}

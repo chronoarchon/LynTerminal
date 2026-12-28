@@ -1,5 +1,7 @@
 import type { InvoiceDetail, ReceiptPrintPayload, Settings } from "../types";
-import { getDefaultCurrencyDecimals } from "../context/CurrencyContext";
+import { billItemName, formatQuantity } from "./billDisplay";
+import { displayDate } from "./dateUtils";
+import { formatAmount, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
 
 export const ESC_INIT = [0x1b, 0x40] as const;
 export const GS_CUT_PARTIAL = [0x1d, 0x56, 0x42, 0x00] as const;
@@ -25,7 +27,7 @@ export function invoiceReceiptPayload(detail: InvoiceDetail): ReceiptPrintPayloa
     tax_preset: invoice.tax_preset,
     notes: invoice.notes,
     items: detail.items.map(it => ({
-      name: it.item_name,
+      name: billItemName(it),
       quantity: it.quantity,
       unit_price: it.unit_price,
       line_total: it.line_total,
@@ -95,40 +97,45 @@ export function buildEscposPreviewLines(
   lines.push(sanitizeEscposText(settings.business_name).slice(0, width));
   lines.push(divider);
   lines.push(padTwoCol("Bill:", payload.invoice_number, width));
-  lines.push(padTwoCol("Date:", payload.invoice_date, width));
+  lines.push(padTwoCol("Date:", displayDate(payload.invoice_date), width));
   lines.push(padTwoCol("Party:", payload.party_name, width));
   lines.push(padTwoCol("Mode:", payload.payment_method, width));
   lines.push(divider);
 
   for (const item of payload.items) {
-    lines.push(sanitizeEscposText(item.name).slice(0, width));
+    const name = sanitizeEscposText(item.name);
+    for (let i = 0; i < name.length; i += width) lines.push(name.slice(i, i + width));
     lines.push(
       padTwoCol(
-        `  ${item.quantity} x ${cur}${item.unit_price.toFixed(dec)}`,
-        `${cur}${item.line_total.toFixed(dec)}`,
+        `  ${formatQuantity(item.quantity)} x ${cur}${formatAmount(item.unit_price, dec)}`,
+        `${cur}${formatAmount(item.line_total, dec)}`,
         width
       )
     );
   }
 
   lines.push(divider);
-  lines.push(padTwoCol("Subtotal:", `${cur}${payload.subtotal.toFixed(dec)}`, width));
+  lines.push(padTwoCol("Subtotal:", `${cur}${formatAmount(payload.subtotal, dec)}`, width));
   if (Math.abs(payload.discount_amount) >= 0.005) {
-    lines.push(padTwoCol("Discount:", `-${cur}${payload.discount_amount.toFixed(dec)}`, width));
+    lines.push(padTwoCol("Discount:", `-${cur}${formatAmount(payload.discount_amount, dec)}`, width));
   }
   if (Math.abs(payload.tax_amount) >= 0.005) {
     lines.push(
-      padTwoCol(`${sanitizeEscposText(settings.tax_name || "Tax")}:`, `${cur}${payload.tax_amount.toFixed(dec)}`, width)
+      padTwoCol(`${sanitizeEscposText(settings.tax_name || "Tax")}:`, `${cur}${formatAmount(payload.tax_amount, dec)}`, width)
     );
   }
   if (Math.abs(payload.round_off) >= 0.005) {
     const sign = payload.round_off >= 0 ? "+" : "-";
-    lines.push(padTwoCol("Round Off:", `${sign}${cur}${Math.abs(payload.round_off).toFixed(dec)}`, width));
+    lines.push(padTwoCol("Round Off:", `${sign}${cur}${formatAmount(Math.abs(payload.round_off), dec)}`, width));
   }
-  lines.push(padTwoCol("TOTAL:", `${cur}${payload.total_amount.toFixed(dec)}`, width));
-  lines.push(padTwoCol("Paid:", `${cur}${payload.paid_amount.toFixed(dec)}`, width));
-  lines.push(divider);
+  lines.push(padTwoCol("TOTAL:", `${cur}${formatAmount(payload.total_amount, dec)}`, width));
+  lines.push(padTwoCol("Paid:", `${cur}${formatAmount(payload.paid_amount, dec)}`, width));
+  const due = payload.total_amount - payload.paid_amount;
+  if (due > 0 && payload.invoice_type !== "RETURN") {
+    lines.push(padTwoCol("Balance Due:", `${cur}${formatAmount(due, dec)}`, width));
+  }
 
+  lines.push(divider);
   const bytes: number[] = [...ESC_INIT];
   for (const line of lines) {
     for (let i = 0; i < line.length; i++) {

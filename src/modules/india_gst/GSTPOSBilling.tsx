@@ -1,3 +1,6 @@
+import { formatAmount } from "../../context/CurrencyContext";
+import { formatQuantity } from "../../utils/billDisplay";
+import { QuantityInput } from "../../components/common/QuantityInput";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Search,
@@ -444,7 +447,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         splitCash,
         splitCard,
         payableGrandTotal,
-        (n) => `₹${n.toFixed(2)}`
+        (n) => `₹${formatAmount(n)}`
       ),
     [splitCash, splitCard, payableGrandTotal]
   );
@@ -538,7 +541,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         title: "Invalid Split Tender",
         message:
           splitValidation.error ||
-          `Cash + Card/UPI must equal ₹${payableGrandTotal.toFixed(2)}.`,
+          `Cash + Card/UPI must equal ₹${formatAmount(payableGrandTotal)}.`,
         type: "warning",
       });
       return;
@@ -561,7 +564,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       if (Number.isNaN(parsedAdv) || parsedAdv < 0 || parsedAdv > payableGrandTotal) {
         alert({
           title: "Invalid Advance Amount",
-          message: `Advance paid must be between ₹0 and ₹${payableGrandTotal.toFixed(2)}.`,
+          message: `Advance paid must be between ₹0 and ₹${formatAmount(payableGrandTotal)}.`,
           type: "warning",
         });
         return;
@@ -810,7 +813,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               : "text-[#86868B]"
           }`}
         >
-          Catalog ({items.length})
+          Catalog ({formatQuantity(items.length)})
         </button>
         <button
           type="button"
@@ -822,7 +825,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           }`}
         >
           <Receipt className="w-3.5 h-3.5" />
-          <span>Bill Register ({cart.length})</span>
+          <span>Bill Register ({formatQuantity(cart.length)})</span>
         </button>
       </div>
 
@@ -934,11 +937,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 <div>
                   <div className="text-[10px] text-neutral-400">Sale Rate</div>
                   <div className="font-mono font-bold text-sm text-black">
-                    ₹{item.sale_price.toFixed(2)}
+                    ₹{formatAmount(item.sale_price)}
                   </div>
                 </div>
                 <span className="text-[10px] text-neutral-500 font-mono shrink-0">
-                  Stock: {item.stock_quantity}
+                  Stock: {formatQuantity(item.stock_quantity)}
                 </span>
               </div>
             </div>
@@ -968,7 +971,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold cursor-pointer hover:bg-amber-100 transition"
                 >
                   <Clock className="w-3 h-3" />
-                  <span>Held ({heldBills.length})</span>
+                  <span>Held ({formatQuantity(heldBills.length)})</span>
                 </button>
               )}
               {cart.length > 0 && (
@@ -1029,7 +1032,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           {showHeldMenu && heldBills.length > 0 && (
             <div className="absolute right-2 top-11 w-72 bg-white rounded-2xl border border-black/[0.1] shadow-xl z-40 p-2 space-y-1.5 max-h-64 overflow-y-auto">
               <div className="flex items-center justify-between px-2 py-1 text-[10px] font-bold uppercase text-neutral-500">
-                <span>Parked GST Bills ({heldBills.length})</span>
+                <span>Parked GST Bills ({formatQuantity(heldBills.length)})</span>
                 <button
                   type="button"
                   onClick={() => setShowHeldMenu(false)}
@@ -1046,7 +1049,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   <div className="min-w-0">
                     <div className="font-semibold text-black truncate">{hb.label}</div>
                     <div className="text-[10px] text-neutral-500">
-                      {hb.cart.length} item(s) · {new Date(hb.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      {formatQuantity(hb.cart.length)} item(s) · {new Date(hb.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -1125,7 +1128,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   .filter((p) => p.party_type === (gstBillMode === "PURCHASE" ? "VENDOR" : "CUSTOMER"))
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} {p.current_balance !== 0 ? `(Bal: ₹${Math.abs(p.current_balance).toFixed(0)})` : ""}
+                      {p.name} {p.current_balance !== 0 ? `(Bal: ₹${formatAmount(Math.abs(p.current_balance), 0)})` : ""}
                     </option>
                   ))}
               </select>
@@ -1260,22 +1263,12 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                     >
                       <Minus className="w-3 h-3" />
                     </button>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      step="any"
-                      min="0.001"
-                      aria-label={`Quantity for ${line.item_name}`}
-                      value={line.quantity}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        if (!Number.isFinite(val) || val <= 0) return;
-                        const clean = Math.round(val * 1000) / 1000;
-                        setCart((prev) =>
-                          prev.map((ci, i) => (i === idx ? { ...ci, quantity: clean } : ci))
-                        );
-                      }}
-                      className="font-mono font-bold w-12 text-center bg-white border border-black/10 rounded-md py-0.5 focus:outline-hidden focus:border-[#0071E3]"
+                    <QuantityInput
+                      name={line.item_name}
+                      quantity={line.quantity}
+                      onQuantityChange={(quantity) => setCart((prev) =>
+                        prev.map((ci, i) => i === idx ? { ...ci, quantity } : ci)
+                      )}
                     />
                     <button
                       onClick={() => updateQuantity(idx, 1)}
@@ -1289,10 +1282,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 {/* Line Tax Math */}
                 <div className="flex justify-between items-center text-[10px] pt-1 border-t border-black/[0.04] text-neutral-500 font-mono">
                   <span>
-                    Taxable: ₹{line.taxable_amount.toFixed(2)} + Tax: ₹{line.totalTax.toFixed(2)}
+                    Taxable: ₹{formatAmount(line.taxable_amount)} + Tax: ₹{formatAmount(line.totalTax)}
                   </span>
                   <span className="font-bold text-black text-xs">
-                    ₹{line.lineTotal.toFixed(2)}
+                    ₹{formatAmount(line.lineTotal)}
                   </span>
                 </div>
               </div>
@@ -1448,7 +1441,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               <div className="flex items-center justify-between pt-1 border-t border-black/[0.06] text-[10px] font-mono">
                 <span className="text-neutral-500 font-sans">Combined Split:</span>
                 <span className={`font-bold ${splitValidation.isValid ? "text-emerald-700" : "text-rose-600"}`}>
-                  ₹{splitValidation.combinedTotal.toFixed(2)} / ₹{payableGrandTotal.toFixed(2)}
+                  ₹{formatAmount(splitValidation.combinedTotal)} / ₹{formatAmount(payableGrandTotal)}
                 </span>
               </div>
               {!splitValidation.isValid && splitValidation.error && (
@@ -1541,7 +1534,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               {isCreditOverLimit && (
                 <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#FF3B30]">
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  <span>Warning: Bill pushes customer balance over ₹{partyCreditLimit.toLocaleString("en-IN")} credit limit</span>
+                  <span>Warning: Bill pushes customer balance over ₹{formatAmount(partyCreditLimit)} credit limit</span>
                 </div>
               )}
             </div>
@@ -1623,58 +1616,58 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           <div className="space-y-1 font-mono text-xs pt-1 border-t border-black/[0.06]">
             <div className="flex justify-between text-neutral-500 text-[11px]">
               <span className="font-sans">Items total (incl. GST):</span>
-              <span>₹{merchandiseGrossBeforeDiscount.toFixed(2)}</span>
+              <span>₹{formatAmount(merchandiseGrossBeforeDiscount)}</span>
             </div>
-            {deliveryCharge.gross > 0 && <div className="flex justify-between text-neutral-500 text-[11px]"><span className="font-sans">{settings.delivery_charge_label || "Delivery Charge"}:</span><span>+₹{deliveryCharge.gross.toFixed(2)}</span></div>}
-            {customCharge.gross > 0 && <div className="flex justify-between text-neutral-500 text-[11px]"><span className="font-sans">{settings.custom_charge_label || "Service Charge"}:</span><span>+₹{customCharge.gross.toFixed(2)}</span></div>}
+            {deliveryCharge.gross > 0 && <div className="flex justify-between text-neutral-500 text-[11px]"><span className="font-sans">{settings.delivery_charge_label || "Delivery Charge"}:</span><span>+₹{formatAmount(deliveryCharge.gross)}</span></div>}
+            {customCharge.gross > 0 && <div className="flex justify-between text-neutral-500 text-[11px]"><span className="font-sans">{settings.custom_charge_label || "Service Charge"}:</span><span>+₹{formatAmount(customCharge.gross)}</span></div>}
 
             {effectiveBillDiscount > 0 && (
               <div className="flex justify-between text-emerald-600 text-[11px] font-medium">
                 <span className="font-sans">Discount ({resolvedBillDiscount.percent.toFixed(2)}%):</span>
-                <span>-₹{effectiveBillDiscount.toFixed(2)}</span>
+                <span>-₹{formatAmount(effectiveBillDiscount)}</span>
               </div>
             )}
 
             <div className="flex justify-between text-neutral-500 text-[10px]">
               <span className="font-sans">Taxable value after discount:</span>
-              <span>₹{subtotalTaxable.toFixed(2)}</span>
+              <span>₹{formatAmount(subtotalTaxable)}</span>
             </div>
 
             {!isInterstate ? (
               <>
                 <div className="flex justify-between text-neutral-600 text-[11px]">
                   <span className="font-sans">CGST (50%):</span>
-                  <span>+₹{totalCgst.toFixed(2)}</span>
+                  <span>+₹{formatAmount(totalCgst)}</span>
                 </div>
                 <div className="flex justify-between text-neutral-600 text-[11px]">
                   <span className="font-sans">SGST (50%):</span>
-                  <span>+₹{totalSgst.toFixed(2)}</span>
+                  <span>+₹{formatAmount(totalSgst)}</span>
                 </div>
               </>
             ) : (
               <div className="flex justify-between text-neutral-600 text-[11px]">
                 <span className="font-sans">Integrated IGST:</span>
-                <span>+₹{totalIgst.toFixed(2)}</span>
+                <span>+₹{formatAmount(totalIgst)}</span>
               </div>
             )}
 
             {roundOff !== 0 && (
               <div className="flex justify-between text-neutral-400 text-[10px]">
                 <span className="font-sans">Round Off:</span>
-                <span>{roundOff > 0 ? `+₹${roundOff.toFixed(2)}` : `-₹${Math.abs(roundOff).toFixed(2)}`}</span>
+                <span>{roundOff > 0 ? `+₹${formatAmount(roundOff)}` : `-₹${formatAmount(Math.abs(roundOff))}`}</span>
               </div>
             )}
 
             {reportableRcmTax > 0 && (
               <div className="flex justify-between text-amber-700 text-[11px] font-semibold">
                 <span className="font-sans">RCM Tax (Self-Assessed, excluded from vendor):</span>
-                <span>-₹{reportableRcmTax.toFixed(2)}</span>
+                <span>-₹{formatAmount(reportableRcmTax)}</span>
               </div>
             )}
 
             <div className="flex justify-between text-base font-black text-black pt-1 border-t border-black/[0.08]">
               <span className="font-sans">{gstBillMode === "PURCHASE" ? "Vendor Payable:" : "Grand Total:"}</span>
-              <span>₹{payableGrandTotal.toFixed(2)}</span>
+              <span>₹{formatAmount(payableGrandTotal)}</span>
             </div>
 
             {/* Indian Words Preview */}
@@ -1703,7 +1696,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               {licenseStatus?.is_expired ? (
                 <>
                   <Lock className="w-4 h-4" />
-                  <span>Trial Expired — Commercial License Required (₹{payableGrandTotal.toFixed(2)})</span>
+                  <span>Trial Expired — Commercial License Required (₹{formatAmount(payableGrandTotal)})</span>
                 </>
               ) : (
                 <>
@@ -1711,7 +1704,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   <span>
                     {isSubmitting
                       ? "Generating GST Tax Invoice..."
-                      : `Generate GST Bill (₹${payableGrandTotal.toFixed(2)})`}
+                      : `Generate GST Bill (₹${formatAmount(payableGrandTotal)})`}
                   </span>
                 </>
               )}

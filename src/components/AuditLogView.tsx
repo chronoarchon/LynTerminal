@@ -1,3 +1,5 @@
+import { formatQuantity } from "../utils/billDisplay";
+import { displayDate, displayDateTime } from "../utils/dateUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   RefreshCw,
@@ -165,7 +167,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({
           <div className="flex items-center gap-2">
             <h3 className="text-xs font-semibold text-[#1D1D1F]">Audit Journal</h3>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-black/[0.05] text-[#6E6E73]">
-              {logs.length} entries
+              {formatQuantity(logs.length)} entries
             </span>
           </div>
 
@@ -197,7 +199,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({
               {filteredLogs.map((log) => (
                 <tr key={log.id} className="hover:bg-[#FBFBFC] transition-colors">
                   <td className="py-3 px-4 text-[#86868B] whitespace-nowrap">
-                    {new Date(log.timestamp).toLocaleDateString()} {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {displayDate(new Date(log.timestamp))} {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </td>
                   <td className="py-3 px-3">
                     <span
@@ -260,7 +262,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({
             <div className="p-5 space-y-3 select-text font-mono text-xs">
               <div>
                 <span className="text-neutral-400 block text-[10px] uppercase">Timestamp</span>
-                <span className="text-black">{selectedLog.timestamp}</span>
+                <span className="text-black">{displayDateTime(selectedLog.timestamp)}</span>
               </div>
               <div>
                 <span className="text-neutral-400 block text-[10px] uppercase">Action</span>

@@ -1,3 +1,4 @@
+import { formatQuantity } from "../utils/billDisplay";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Search,
@@ -21,7 +22,7 @@ import type {
   BankAccount,
 } from "../types";
 import { api } from "../services/api";
-import { formatLocalDate } from "../utils/dateUtils";
+import { displayDate, formatLocalDate } from "../utils/dateUtils";
 import { InvoiceDocModal } from "./InvoiceDocModal";
 import { AppleSelect } from "./common/AppleSelect";
 import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
@@ -61,6 +62,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const showTable = useDesktopTable();
+  const [editing, setEditing] = useState<Invoice | null>(null);
   const [selectedInvoiceDetail, setSelectedInvoiceDetail] = useState<InvoiceDetail | null>(null);
   const [selectedGstInvoice, setSelectedGstInvoice] = useState<CompleteGstInvoice | null>(null);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
@@ -254,6 +256,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const returnPage = useResultsPage(filteredReturns, searchTerm);
   const activePage = { invoices: invoicePage, estimates: estimatePage, returns: returnPage }[activeTab];
   const activePageLabel = { invoices: "invoices", estimates: "estimates", returns: "purchase returns" }[activeTab];
+
+  const editButton = (invoice: Invoice) =>
+    (invoice.invoice_type === "SALE" || invoice.invoice_type === "PURCHASE") &&
+    invoice.status !== "CANCELLED" && invoice.status !== "RETURNED" && (
+      <button
+        type="button"
+        className="px-2 py-1 text-[11px] font-semibold rounded-lg text-[#0071E3] bg-blue-50 hover:bg-blue-100 whitespace-nowrap"
+        onClick={() => setEditing(invoice)}
+      >
+        Edit Bill
+      </button>
+    );
 
   const handleOpenInvoice = async (id: string) => {
     try {
@@ -528,7 +542,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 : "text-[#86868B] hover:text-[#1D1D1F]"
             }`}
           >
-            Invoices ({invoices.length})
+            Invoices ({formatQuantity(invoices.length)})
           </button>
           <button
             onClick={() => setActiveTab("estimates")}
@@ -538,7 +552,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 : "text-[#86868B] hover:text-[#1D1D1F]"
             }`}
           >
-            Quotations ({estimates.length})
+            Quotations ({formatQuantity(estimates.length)})
           </button>
           <button
             onClick={() => setActiveTab("returns")}
@@ -548,7 +562,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 : "text-[#86868B] hover:text-[#1D1D1F]"
             }`}
           >
-            Purchase Returns ({purchaseReturns.length})
+            Purchase Returns ({formatQuantity(purchaseReturns.length)})
           </button>
         </div>
 
@@ -604,7 +618,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       {/* TAB 1: Invoices Table */}
       {activeTab === "invoices" && (
         <>
-          {showTable && <div className="apple-card rounded-2xl overflow-hidden shadow-2xs">
+          {showTable && <div className="apple-card rounded-2xl overflow-x-auto shadow-2xs">
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b border-black/[0.06] bg-[#FBFBFC] text-[#86868B] font-semibold text-[11px]">
@@ -629,7 +643,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                         {inv.invoice_number}
                       </td>
                       <td className="py-3.5 px-3 text-[#6E6E73] text-[11px]">
-                        {inv.invoice_date}
+                        {displayDate(inv.invoice_date)}
                       </td>
                       <td className="py-3.5 px-3">
                         <span
@@ -679,6 +693,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                               GST Bill
                             </button>
                           )}
+                          {editButton(inv)}
                           <button
                             onClick={() => handleOpenInvoice(inv.id)}
                             className="px-2.5 py-1 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-[11px] font-medium transition apple-press cursor-pointer"
@@ -769,8 +784,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-1 border-t border-black/[0.04] text-[11px] text-[#86868B]">
-                    <span>{inv.invoice_date} · {inv.payment_method}</span>
+                  <div className="flex flex-wrap gap-2 items-center justify-between pt-1 border-t border-black/[0.04] text-[11px] text-[#86868B]">
+                    <span>{displayDate(inv.invoice_date)} · {inv.payment_method}</span>
                     <div className="flex items-center gap-1.5">
                       {showGst && (
                         <button
@@ -780,6 +795,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                           GST
                         </button>
                       )}
+                      {editButton(inv)}
                       <button
                         onClick={() => handleOpenInvoice(inv.id)}
                         className="px-2.5 py-1 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-[10px] font-semibold transition apple-press cursor-pointer"
@@ -859,7 +875,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                     {est.estimate_number}
                   </td>
                   <td className="py-3.5 px-3 text-[#6E6E73] text-[11px]">
-                    {est.estimate_date}
+                    {displayDate(est.estimate_date)}
                   </td>
                   <td className="py-3.5 px-3 font-medium text-[#1D1D1F]">
                     {est.party_name}
@@ -929,7 +945,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                     {ret.return_number}
                   </td>
                   <td className="py-3.5 px-3 text-[#6E6E73] text-[11px]">
-                    {ret.return_date}
+                    {displayDate(ret.return_date)}
                   </td>
                   <td className="py-3.5 px-3 font-medium text-[#1D1D1F]">
                     {ret.party_name}
@@ -1469,6 +1485,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
       )}
 
+      {editing && (
+        <EditBillDialog
+          invoice={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            onRefresh();
+            toast({ message: "Bill details saved", type: "success" });
+          }}
+        />
+      )}
+
       {/* Invoice Details / Receipt Modal */}
       {selectedInvoiceDetail && (
         <InvoiceDocModal
@@ -1687,3 +1715,66 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     </div>
   );
 };
+
+function EditBillDialog({ invoice, onClose, onSaved }: {
+  invoice: Invoice;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState(invoice.party_name);
+  const [due, setDue] = useState(invoice.due_date || "");
+  const [notes, setNotes] = useState(invoice.notes);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (saving || !name.trim()) return;
+    setSaving(true);
+    try {
+      await api.updateInvoiceDetails(invoice.id, name.trim(), due, notes);
+      onSaved();
+    } catch (err) {
+      setError(String(err));
+      setSaving(false);
+    }
+  }
+
+  const field = "mt-1 w-full rounded-lg border border-black/15 p-2 text-sm font-normal";
+  return (
+    <dialog ref={dialog} aria-labelledby="edit-bill-heading"
+      className="m-auto w-full max-w-md rounded-2xl p-6 backdrop:bg-black/25"
+      onCancel={(event) => saving ? event.preventDefault() : onClose()}>
+      <form onSubmit={save} className="space-y-4 text-sm">
+        <h2 id="edit-bill-heading" className="text-lg font-bold">Edit Bill · {invoice.invoice_number}</h2>
+        <label className="block font-semibold">
+          {invoice.invoice_type === "PURCHASE" ? "Supplier" : "Customer"} name on bill
+          <input className={field} required maxLength={200} value={name} onChange={e => setName(e.target.value)} />
+        </label>
+        <p className="text-xs text-neutral-600">The linked account, items, tax and payments stay unchanged.</p>
+        <label className="block font-semibold">
+          Due date
+          <input className={field} type="date" min={invoice.invoice_date.slice(0, 10)}
+            required={Boolean(invoice.due_date)} value={due} onChange={e => setDue(e.target.value)} />
+        </label>
+        <label className="block font-semibold">
+          Notes printed on bill
+          <textarea className={field} rows={3} maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} />
+        </label>
+        {error && <p role="alert" className="text-red-700">{error}</p>}
+        <div className="flex justify-end gap-3">
+          <button type="button" disabled={saving} onClick={onClose}>Cancel</button>
+          <button type="submit" disabled={saving || !name.trim()}
+            className="rounded-lg bg-[#0071E3] text-white px-4 py-2 disabled:opacity-50">
+            {saving ? "Saving…" : "Save Changes"}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

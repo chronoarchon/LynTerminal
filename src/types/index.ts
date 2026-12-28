@@ -151,6 +151,8 @@ export interface Invoice {
 }
 
 export interface InvoiceItem {
+  brand?: string | null;
+  size?: string | null;
   id: string;
   invoice_id: string;
   item_id: string | null;

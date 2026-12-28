@@ -1,3 +1,5 @@
+import { displayDate, displayDateTime } from "../../utils/dateUtils";
+import { formatQuantity } from "../../utils/billDisplay";
 import { jsPDF } from "jspdf";
 import type { Gstr1ReportData, Gstr3bReportData } from "./gstTypes";
 
@@ -28,13 +30,6 @@ function fmtNum(value: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-}
-
-function fmtDateDisplay(iso: string): string {
-  if (!iso) return "-";
-  const parts = iso.split("-");
-  if (parts.length === 3) return `${parts[2]}-${parts[1]}-${parts[0]}`;
-  return iso;
 }
 
 interface TableColumn {
@@ -110,7 +105,7 @@ function drawReportHeader(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
   doc.text(
-    `${meta.fp || "-"}  (${fmtDateDisplay(meta.startDate)} to ${fmtDateDisplay(meta.endDate)})`,
+    `${meta.fp || "-"}  (${displayDate(meta.startDate)} to ${displayDate(meta.endDate)})`,
     col3,
     y + 12.5
   );
@@ -343,10 +338,7 @@ function drawVerificationSignOff(doc: jsPDF, y: number, legalName: string): void
 
 function applyPageFooters(doc: jsPDF, reportCode: string, gstin: string): void {
   const totalPages = doc.getNumberOfPages();
-  const timestamp = new Date().toLocaleString("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  const timestamp = displayDateTime(new Date());
 
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
@@ -417,7 +409,7 @@ export function buildGstr1AuditPdf(report: Gstr1ReportData): jsPDF {
       inv.customer_gstin,
       inv.customer_name,
       inv.invoice_number,
-      inv.invoice_date,
+      displayDate(inv.invoice_date),
       inv.place_of_supply,
       fmtNum(inv.invoice_value),
       fmtNum(inv.taxable_value),
@@ -488,7 +480,7 @@ export function buildGstr1AuditPdf(report: Gstr1ReportData): jsPDF {
     report.b2cl.map((inv) => [
       inv.customer_name,
       inv.invoice_number,
-      inv.invoice_date,
+      displayDate(inv.invoice_date),
       inv.place_of_supply,
       fmtNum(inv.invoice_value),
       fmtNum(inv.taxable_value),
@@ -523,7 +515,7 @@ export function buildGstr1AuditPdf(report: Gstr1ReportData): jsPDF {
       h.hsn_code,
       h.description,
       h.uqc,
-      String(h.total_quantity),
+      formatQuantity(h.total_quantity),
       fmtNum(h.total_value),
       fmtNum(h.taxable_value),
       fmtNum(h.igst_amount),

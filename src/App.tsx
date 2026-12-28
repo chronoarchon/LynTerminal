@@ -662,7 +662,7 @@ export function AppContent() {
           {notificationsOpen && !isLocked && !isSetupOpen && <NotificationsCenter state={notifications} onClose={() => setNotificationsOpen(false)} onNavigate={setActiveTab} />}
 
           <main
-            className={`flex-1 min-w-0 ${
+            className={`flex-1 min-w-0 min-h-0 ${
               activeTab === "pos" || activeTab === "gst_pos"
                 ? "h-[calc(100vh-3.5rem)] overflow-hidden p-0"
                 : "main-scroll-container overflow-y-auto p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8"

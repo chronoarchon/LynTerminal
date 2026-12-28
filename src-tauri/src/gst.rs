@@ -1131,9 +1131,15 @@ pub fn create_gst_invoice_internal(
             }
             _ => None,
         };
-        let cost_price: f64 = if let Some(ref it_id) = valid_item_id {
-            tx.query_row("SELECT purchase_price FROM items WHERE id = ?1", params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?
-        } else { 0.0 };
+        let (cost_price, brand, size) = if let Some(ref it_id) = valid_item_id {
+            tx.query_row(
+                "SELECT purchase_price, brand, size FROM items WHERE id = ?1",
+                params![it_id],
+                |r| Ok((r.get::<_, f64>(0)?, r.get(1)?, r.get(2)?)),
+            ).map_err(|e| e.to_string())?
+        } else {
+            (0.0, None, None)
+        };
 
         let gross_line = item_payload.rate * item_payload.quantity;
         let disc_pct = if gross_line > 0.0 && item_payload.discount_amount > 0.0 {
@@ -1145,8 +1151,8 @@ pub fn create_gst_invoice_internal(
         tx.execute(
             "INSERT INTO invoice_items (
                 id, invoice_id, item_id, item_name, quantity, unit,
-                unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
+                unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known, brand, size
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1, ?13, ?14)",
             params![
                 line_id,
                 invoice_id,
@@ -1160,6 +1166,8 @@ pub fn create_gst_invoice_internal(
                 item_payload.line_total,
                 item_payload.is_additional_charge,
                 cost_price,
+                brand,
+                size,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1325,6 +1333,8 @@ pub fn create_gst_invoice_internal(
         }
 
         created_core_items.push(InvoiceItem {
+            brand,
+            size,
             id: line_id.clone(),
             invoice_id: invoice_id.clone(),
             item_id: valid_item_id.clone(),
@@ -1635,8 +1645,8 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
     let mut stmt = conn
         .prepare(
             "SELECT id, invoice_id, item_id, item_name, quantity, unit,
-                    unit_price, discount_percent, tax_rate, line_total, is_additional_charge
-             FROM invoice_items WHERE invoice_id = ?1",
+                    unit_price, discount_percent, tax_rate, line_total, is_additional_charge, brand, size
+             FROM invoice_items WHERE invoice_id = ?1 ORDER BY rowid",
         )
         .map_err(|e| e.to_string())?;
 
@@ -1654,6 +1664,8 @@ pub fn get_gst_invoice_internal(conn: &Connection, invoice_id: &str) -> Result<C
                 tax_rate: row.get(8)?,
                 line_total: row.get(9)?,
                 is_additional_charge: row.get(10)?,
+                brand: row.get(11)?,
+                size: row.get(12)?,
             })
         })
         .map_err(|e| e.to_string())?

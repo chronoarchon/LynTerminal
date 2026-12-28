@@ -1,3 +1,5 @@
+import { formatAmount } from "../../context/CurrencyContext";
+import { displayDate } from "../../utils/dateUtils";
 import React, { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -11,8 +13,8 @@ import {
   Building2,
   ShieldCheck,
 } from "lucide-react";
-import { jsPDF } from "jspdf";
-import { safeHtml2Canvas } from "../../utils/safeHtml2Canvas";
+import { invoicePdf } from "../../utils/invoicePdf";
+import { billItemName, formatQuantity } from "../../utils/billDisplay";
 import { printPdfDocument } from "../../utils/printPdf";
 import type { CompleteGstInvoice, GstSettings } from "./gstTypes";
 import type { Settings } from "../../types";
@@ -51,6 +53,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
     };
   });
   const itemsTotalBeforeDiscount = Math.round((totalBeforeDiscount - chargeRows.reduce((sum, row) => sum + row.gross, 0)) * 100) / 100;
+  const balanceDue = Math.max(0, invoice.total_amount - invoice.paid_amount);
   const [docFormat, setDocFormat] = useState<"58mm" | "80mm" | "A4">(() => {
     if (settings.paper_width === "58mm" || settings.paper_width === "80mm" || settings.paper_width === "A4") {
       return settings.paper_width;
@@ -80,72 +83,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const generatePdfObject = async (): Promise<jsPDF | null> => {
-    if (!docRef.current) return null;
-    const element = docRef.current;
-    const canvas = await safeHtml2Canvas(element, {
-      scale: 2,
-      useCORS: true,
-      logging: false,
-      backgroundColor: "#FFFFFF",
-      scrollY: 0,
-      scrollX: 0,
-    });
-
-    let pdf: jsPDF;
-
-    if (docFormat === "58mm" || docFormat === "80mm") {
-      const imgWidth = docFormat === "58mm" ? 58 : 80;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: [imgWidth, Math.max(80, imgHeight + 4)],
-      });
-      const imgData = canvas.toDataURL("image/png");
-      pdf.addImage(imgData, "PNG", 0, 2, imgWidth, imgHeight);
-    } else {
-      pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
-
-      const pageWidth = 210;
-      const pageHeight = 297;
-      const margin = 6;
-      const usableHeight = pageHeight - margin * 2;
-      const printWidth = pageWidth - margin * 2;
-      const printHeight = (canvas.height * printWidth) / canvas.width;
-      const imgData = canvas.toDataURL("image/png");
-
-      if (printHeight <= usableHeight) {
-        pdf.addImage(imgData, "PNG", margin, margin, printWidth, printHeight);
-      } else if (printHeight <= usableHeight * 1.15) {
-        // Fit near-single-page A4 invoices cleanly onto 1 sheet without stranding Terms on Page 2
-        const scale = usableHeight / printHeight;
-        const scaledWidth = printWidth * scale;
-        const xOffset = (pageWidth - scaledWidth) / 2;
-        pdf.addImage(imgData, "PNG", xOffset, margin, scaledWidth, usableHeight);
-      } else {
-        // Multi-page slicing for GST bills with many line items
-        let heightLeft = printHeight;
-        let position = margin;
-        let page = 1;
-
-        while (heightLeft > 0) {
-          if (page > 1) {
-            pdf.addPage();
-          }
-          pdf.addImage(imgData, "PNG", margin, position, printWidth, printHeight);
-          heightLeft -= usableHeight;
-          position -= usableHeight;
-          page++;
-        }
-      }
-    }
-    return pdf;
-  };
+  const generatePdfObject = () => docRef.current ? invoicePdf(docRef.current, docFormat) : null;
 
   const handlePrint = async () => {
     try {
@@ -310,7 +248,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                   </span>
                 </div>
                 <span className="text-[11px] text-neutral-500 font-mono truncate block whitespace-nowrap">
-                  {invoice.invoice_date} · {invoice.payment_method}
+                  {displayDate(invoice.invoice_date)} · {invoice.payment_method}
                 </span>
               </div>
             </div>
@@ -382,7 +320,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                         total_amount: invoice.total_amount,
                         paid_amount: invoice.paid_amount,
                         items: completeInvoice.items.map((it, idx) => ({
-                          name: it.item_name,
+                          name: billItemName(it),
                           quantity: it.quantity,
                           unit_price: it.unit_price,
                           line_total: gst_items[idx]?.line_total ?? it.line_total,
@@ -449,7 +387,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
             <div
               ref={docRef}
               data-printable="true"
-              className="mx-auto w-full max-w-3xl bg-white p-5 sm:p-6 rounded-2xl shadow-xl border border-black/[0.1] text-[#1D1D1F] select-text my-2 text-xs font-sans print:m-0 print:p-0 print:border-none print:shadow-none"
+              className="invoice-a4 mx-auto w-full max-w-3xl bg-white p-5 sm:p-6 rounded-2xl shadow-xl border border-black/[0.1] text-[#1D1D1F] select-text my-2 text-xs font-sans print:m-0 print:p-0 print:border-none print:shadow-none"
             >
               {/* Top Banner Marking */}
               <div className="flex justify-between items-center pb-2 border-b-2 border-black/80 print-avoid-break">
@@ -548,10 +486,10 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                     {invoice.invoice_number}
                   </div>
                   <div className="text-neutral-700">
-                    Invoice Date: <span className="font-semibold text-black">{invoice.invoice_date}</span>
+                    Invoice Date: <span className="font-semibold text-black">{displayDate(invoice.invoice_date)}</span>
                   </div>
                   <div className="text-neutral-700">
-                    Due Date: <span className="font-semibold text-black">{invoice.due_date}</span>
+                    Due Date: <span className="font-semibold text-black">{displayDate(invoice.due_date)}</span>
                   </div>
                   <div className="text-neutral-700">
                     Payment Mode: <span className="font-semibold text-black">{invoice.payment_method}</span>
@@ -660,7 +598,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                   <tbody className="divide-y divide-black/[0.06]">
                     {productGstItems.map((item, idx) => {
                       const matchedItem = completeInvoice.items.find((ci) => ci.id === item.id) || completeInvoice.items[idx];
-                      const itemName = matchedItem?.item_name || (item.item_id ? "Item" : "Service / Goods Item");
+                      const itemName = matchedItem ? billItemName(matchedItem) : (item.item_id ? "Item" : "Service / Goods Item");
 
                       return (
                         <tr key={item.id || idx} className="hover:bg-neutral-50/50">
@@ -674,36 +612,36 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                             {item.hsn_code || "8471"}
                           </td>
                           <td className="py-1.5 px-1 text-center font-mono text-neutral-700 whitespace-nowrap">
-                            {item.quantity} {item.unit}
+                            {formatQuantity(item.quantity)} {item.unit}
                           </td>
                           <td className="py-1.5 px-1 text-right font-mono text-neutral-700">
-                            {item.rate.toFixed(2)}
+                            {formatAmount(item.rate)}
                           </td>
                           <td className="py-1.5 px-1 text-right font-mono text-emerald-600">
-                            {(item.discount_amount || 0) > 0 ? item.discount_amount.toFixed(2) : "-"}
+                            {(item.discount_amount || 0) > 0 ? formatAmount(item.discount_amount) : "-"}
                           </td>
                           <td className="py-1.5 px-1 text-right font-mono font-semibold text-black">
-                            {item.taxable_amount.toFixed(2)}
+                            {formatAmount(item.taxable_amount)}
                           </td>
                           {!isInterstate ? (
                             <>
                               <td className="py-1.5 px-1 text-right font-mono text-neutral-600">
-                                <span>{item.cgst_amount.toFixed(2)}</span>
+                                <span>{formatAmount(item.cgst_amount)}</span>
                                 <span className="text-[9px] text-neutral-400 ml-0.5">({item.cgst_rate}%)</span>
                               </td>
                               <td className="py-1.5 px-1 text-right font-mono text-neutral-600">
-                                <span>{item.sgst_amount.toFixed(2)}</span>
+                                <span>{formatAmount(item.sgst_amount)}</span>
                                 <span className="text-[9px] text-neutral-400 ml-0.5">({item.sgst_rate}%)</span>
                               </td>
                             </>
                           ) : (
                             <td className="py-1.5 px-1 text-right font-mono text-neutral-600">
-                              <span>{item.igst_amount.toFixed(2)}</span>
+                              <span>{formatAmount(item.igst_amount)}</span>
                               <span className="text-[9px] text-neutral-400 ml-0.5">({item.igst_rate}%)</span>
                             </td>
                           )}
                           <td className="py-1.5 px-2 text-right font-mono font-bold text-black">
-                            {item.line_total.toFixed(2)}
+                            {formatAmount(item.line_total)}
                           </td>
                         </tr>
                       );
@@ -713,7 +651,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
               </div>
 
               {/* HSN Summary Table & Invoice Totals */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-3 border-t-2 border-black/[0.15] print-avoid-break">
+              <div className="invoice-summary grid grid-cols-1 md:grid-cols-2 gap-5 pt-3 border-t-2 border-black/[0.15] print-avoid-break">
                 {/* HSN Tax Summary Table (Mandatory statutory disclosure) */}
                 <div className="space-y-2 print-avoid-break">
                   <div className="text-[10px] font-bold uppercase text-neutral-500 tracking-wider">
@@ -740,17 +678,17 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                       {hsnSummaryList.map((hsn, idx) => (
                         <tr key={idx}>
                           <td className="py-1 px-1.5 font-bold">{hsn.hsn_code}</td>
-                          <td className="py-1 px-1.5 text-right">₹{hsn.taxable.toFixed(2)}</td>
+                          <td className="py-1 px-1.5 text-right">₹{formatAmount(hsn.taxable)}</td>
                           {!isInterstate ? (
                             <>
-                              <td className="py-1 px-1 text-right">₹{hsn.cgst.toFixed(2)}</td>
-                              <td className="py-1 px-1 text-right">₹{hsn.sgst.toFixed(2)}</td>
+                              <td className="py-1 px-1 text-right">₹{formatAmount(hsn.cgst)}</td>
+                              <td className="py-1 px-1 text-right">₹{formatAmount(hsn.sgst)}</td>
                             </>
                           ) : (
-                            <td className="py-1 px-1 text-right">₹{hsn.igst.toFixed(2)}</td>
+                            <td className="py-1 px-1 text-right">₹{formatAmount(hsn.igst)}</td>
                           )}
-                          <td className="py-1 px-1 text-right">₹{hsn.cess.toFixed(2)}</td>
-                          <td className="py-1 px-1.5 text-right font-bold">₹{hsn.totalTax.toFixed(2)}</td>
+                          <td className="py-1 px-1 text-right">₹{formatAmount(hsn.cess)}</td>
+                          <td className="py-1 px-1.5 text-right font-bold">₹{formatAmount(hsn.totalTax)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -790,18 +728,18 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                     <span className="font-sans">
                       {chargeRows.length ? "Items total (incl. GST)" : hasGrossDiscount ? "Total before discount (incl. GST)" : invoice.discount_amount > 0 ? "Taxable subtotal before discount" : "Taxable Value"}
                     </span>
-                    <span>₹{(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal).toFixed(2)}</span>
+                    <span>₹{formatAmount(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}</span>
                   </div>
                   {chargeRows.map(({ item, gstItem, gross }) => (
                     <div key={item.id} className="flex justify-between gap-2 py-1 text-neutral-600 border-b border-black/[0.06]">
                       <span className="font-sans">{item.item_name} <span className="text-[10px]">(SAC {gstItem?.hsn_code || "—"}, GST {gstItem?.tax_rate ?? item.tax_rate}%)</span></span>
-                      <span>+₹{gross.toFixed(2)}</span>
+                      <span>+₹{formatAmount(gross)}</span>
                     </div>
                   ))}
                   {chargeRows.length > 0 && (
                     <div className="flex justify-between py-1 text-neutral-700 font-semibold border-b border-black/[0.06]">
                       <span className="font-sans">Total before discount</span>
-                      <span>₹{totalBeforeDiscount.toFixed(2)}</span>
+                      <span>₹{formatAmount(totalBeforeDiscount)}</span>
                     </div>
                   )}
 
@@ -809,11 +747,11 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                     <>
                       <div className="flex justify-between py-1 text-emerald-600 border-b border-black/[0.06]">
                         <span className="font-sans">Discount{hasGrossDiscount ? ` (${(invoice.discount_percent || 0).toFixed(2)}%)` : ""}</span>
-                        <span>-₹{displayedDiscount.toFixed(2)}</span>
+                        <span>-₹{formatAmount(displayedDiscount)}</span>
                       </div>
                       <div className="flex justify-between py-1 text-neutral-700 font-semibold border-b border-black/[0.06]">
                         <span className="font-sans">Net Taxable Value</span>
-                        <span>₹{Math.max(0, invoice.subtotal - invoice.discount_amount).toFixed(2)}</span>
+                        <span>₹{formatAmount(Math.max(0, invoice.subtotal - invoice.discount_amount))}</span>
                       </div>
                     </>
                   )}
@@ -822,48 +760,48 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                     <>
                       <div className="flex justify-between py-1 text-neutral-700 border-b border-black/[0.06]">
                         <span className="font-sans">Central Tax (CGST)</span>
-                        <span>+₹{gst_info.cgst_amount.toFixed(2)}</span>
+                        <span>+₹{formatAmount(gst_info.cgst_amount)}</span>
                       </div>
                       <div className="flex justify-between py-1 text-neutral-700 border-b border-black/[0.06]">
                         <span className="font-sans">State Tax (SGST)</span>
-                        <span>+₹{gst_info.sgst_amount.toFixed(2)}</span>
+                        <span>+₹{formatAmount(gst_info.sgst_amount)}</span>
                       </div>
                     </>
                   ) : (
                     <div className="flex justify-between py-1 text-neutral-700 border-b border-black/[0.06]">
                       <span className="font-sans">Integrated Tax (IGST)</span>
-                      <span>+₹{gst_info.igst_amount.toFixed(2)}</span>
+                      <span>+₹{formatAmount(gst_info.igst_amount)}</span>
                     </div>
                   )}
 
                   {gst_info.cess_amount > 0 && (
                     <div className="flex justify-between py-1 text-neutral-700 border-b border-black/[0.06]">
                       <span className="font-sans">Cess Amount</span>
-                      <span>+₹{gst_info.cess_amount.toFixed(2)}</span>
+                      <span>+₹{formatAmount(gst_info.cess_amount)}</span>
                     </div>
                   )}
 
                   {gst_info.round_off !== 0 && (
                     <div className="flex justify-between py-1 text-neutral-500 border-b border-black/[0.06]">
                       <span className="font-sans">Round Off</span>
-                      <span>{gst_info.round_off > 0 ? `+₹${gst_info.round_off.toFixed(2)}` : `-₹${Math.abs(gst_info.round_off).toFixed(2)}`}</span>
+                      <span>{gst_info.round_off > 0 ? `+₹${formatAmount(gst_info.round_off)}` : `-₹${formatAmount(Math.abs(gst_info.round_off))}`}</span>
                     </div>
                   )}
 
                   <div className="flex justify-between py-2 text-base font-black text-black border-b-2 border-black">
                     <span className="font-sans">Total Invoice Amount</span>
-                    <span>₹{invoice.total_amount.toFixed(2)}</span>
+                    <span>₹{formatAmount(invoice.total_amount)}</span>
                   </div>
 
                   <div className="flex justify-between py-1 text-neutral-600">
                     <span className="font-sans">Amount Paid</span>
-                    <span className="text-emerald-600 font-bold">₹{invoice.paid_amount.toFixed(2)}</span>
+                    <span className="text-emerald-600 font-bold">₹{formatAmount(invoice.paid_amount)}</span>
                   </div>
 
-                  {invoice.total_amount - invoice.paid_amount > 0 && (
+                  {balanceDue > 0 && (
                     <div className="flex justify-between py-1 text-rose-600 font-bold">
-                      <span className="font-sans">Balance Outstanding (Credit Due)</span>
-                      <span>₹{(invoice.total_amount - invoice.paid_amount).toFixed(2)}</span>
+                      <span className="font-sans">Balance Due</span>
+                      <span>₹{formatAmount(balanceDue)}</span>
                     </div>
                   )}
                 </div>
@@ -879,6 +817,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 </div>
               </div>
 
+              {invoice.notes && <p className="print-avoid-break mt-3 text-xs whitespace-pre-wrap break-words">{invoice.notes}</p>}
               {/* Terms & Conditions & Signatory Box */}
               <div className="mt-3 pt-3 border-t border-black/[0.1] grid grid-cols-2 gap-6 items-end print-avoid-break">
                 <div className="space-y-0.5 text-[10px] text-neutral-500">
@@ -958,7 +897,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-500">DATE:</span>
-                  <span>{invoice.invoice_date}</span>
+                  <span>{displayDate(invoice.invoice_date)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-500">CUSTOMER:</span>
@@ -986,7 +925,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 </div>
                 {productGstItems.map((item, idx) => {
                   const matchedItem = completeInvoice.items.find((ci) => ci.id === item.id) || completeInvoice.items[idx];
-                  const itemName = matchedItem?.item_name || (item.item_id ? "Item" : "Goods / Service");
+                  const itemName = matchedItem ? billItemName(matchedItem) : (item.item_id ? "Item" : "Goods / Service");
 
                   return (
                     <div key={idx} className="space-y-0.5 text-[11px] border-b border-solid border-black/10 pb-1">
@@ -994,8 +933,8 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                         {itemName}
                       </div>
                       <div className="flex justify-between text-[10px] text-neutral-600">
-                        <span>HSN:{item.hsn_code} · {item.quantity} {item.unit} @ ₹{item.rate.toFixed(2)}</span>
-                        <span className="font-bold text-black">₹{item.line_total.toFixed(2)}</span>
+                        <span>HSN:{item.hsn_code} · {formatQuantity(item.quantity)} {item.unit} @ ₹{formatAmount(item.rate)}</span>
+                        <span className="font-bold text-black">₹{formatAmount(item.line_total)}</span>
                       </div>
                     </div>
                   );
@@ -1006,29 +945,29 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
               <div className="space-y-1 pt-2 border-t border-solid border-black/20 text-[11px]">
                 <div className="flex justify-between text-neutral-600">
                   <span>{chargeRows.length ? "Items total (incl. GST):" : hasGrossDiscount ? "Total before discount (incl. GST):" : invoice.discount_amount > 0 ? "Taxable subtotal before discount:" : "Taxable Subtotal:"}</span>
-                  <span>₹{(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal).toFixed(2)}</span>
+                  <span>₹{formatAmount(chargeRows.length ? itemsTotalBeforeDiscount : hasGrossDiscount ? totalBeforeDiscount : invoice.subtotal)}</span>
                 </div>
                 {chargeRows.map(({ item, gstItem, gross }) => (
                   <div key={item.id} className="flex justify-between gap-2 text-neutral-600">
                     <span>{item.item_name} (SAC {gstItem?.hsn_code || "—"}, GST {gstItem?.tax_rate ?? item.tax_rate}%):</span>
-                    <span>+₹{gross.toFixed(2)}</span>
+                    <span>+₹{formatAmount(gross)}</span>
                   </div>
                 ))}
                 {chargeRows.length > 0 && (
                   <div className="flex justify-between text-neutral-700 font-semibold">
                     <span>Total before discount:</span>
-                    <span>₹{totalBeforeDiscount.toFixed(2)}</span>
+                    <span>₹{formatAmount(totalBeforeDiscount)}</span>
                   </div>
                 )}
                 {displayedDiscount > 0 && (
                   <>
                     <div className="flex justify-between text-emerald-700">
                       <span>Discount{hasGrossDiscount ? ` (${(invoice.discount_percent || 0).toFixed(2)}%)` : ""}:</span>
-                      <span>-₹{displayedDiscount.toFixed(2)}</span>
+                      <span>-₹{formatAmount(displayedDiscount)}</span>
                     </div>
                     <div className="flex justify-between text-neutral-700 font-semibold">
                       <span>Taxable Value:</span>
-                      <span>₹{Math.max(0, invoice.subtotal - invoice.discount_amount).toFixed(2)}</span>
+                      <span>₹{formatAmount(Math.max(0, invoice.subtotal - invoice.discount_amount))}</span>
                     </div>
                   </>
                 )}
@@ -1036,49 +975,50 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                   <>
                     <div className="flex justify-between text-neutral-600">
                       <span>CGST:</span>
-                      <span>₹{gst_info.cgst_amount.toFixed(2)}</span>
+                      <span>₹{formatAmount(gst_info.cgst_amount)}</span>
                     </div>
                     <div className="flex justify-between text-neutral-600">
                       <span>SGST:</span>
-                      <span>₹{gst_info.sgst_amount.toFixed(2)}</span>
+                      <span>₹{formatAmount(gst_info.sgst_amount)}</span>
                     </div>
                   </>
                 ) : (
                   <div className="flex justify-between text-neutral-600">
                     <span>IGST:</span>
-                    <span>₹{gst_info.igst_amount.toFixed(2)}</span>
+                    <span>₹{formatAmount(gst_info.igst_amount)}</span>
                   </div>
                 )}
                 {gst_info.cess_amount > 0 && (
                   <div className="flex justify-between text-neutral-600">
                     <span>Cess:</span>
-                    <span>₹{gst_info.cess_amount.toFixed(2)}</span>
+                    <span>₹{formatAmount(gst_info.cess_amount)}</span>
                   </div>
                 )}
                 {Math.abs(gst_info.round_off) >= 0.005 && (
                   <div className="flex justify-between text-neutral-600">
                     <span>Round Off:</span>
                     <span>
-                      {gst_info.round_off >= 0 ? "+" : "-"}₹{Math.abs(gst_info.round_off).toFixed(2)}
+                      {gst_info.round_off >= 0 ? "+" : "-"}₹{formatAmount(Math.abs(gst_info.round_off))}
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between font-bold text-sm pt-1 border-t border-solid border-black/30 text-black">
                   <span>GRAND TOTAL:</span>
-                  <span>₹{invoice.total_amount.toFixed(2)}</span>
+                  <span>₹{formatAmount(invoice.total_amount)}</span>
                 </div>
                 <div className="flex justify-between text-neutral-600">
                   <span>Amount Paid ({invoice.payment_method}):</span>
-                  <span>₹{invoice.paid_amount.toFixed(2)}</span>
+                  <span>₹{formatAmount(invoice.paid_amount)}</span>
                 </div>
-                {invoice.total_amount - invoice.paid_amount > 0 && (
+                {balanceDue > 0 && (
                   <div className="flex justify-between font-bold text-rose-600">
-                    <span>Credit Balance Due:</span>
-                    <span>₹{(invoice.total_amount - invoice.paid_amount).toFixed(2)}</span>
+                    <span>Balance Due:</span>
+                    <span>₹{formatAmount(balanceDue)}</span>
                   </div>
                 )}
               </div>
 
+              {invoice.notes && <p className="whitespace-pre-wrap break-words">{invoice.notes}</p>}
               {/* Words */}
               <div className="pt-2 text-[9px] text-neutral-600 font-sans border-t border-solid border-black/15">
                 <span className="font-bold">Words:</span> {wordsRepresentation}

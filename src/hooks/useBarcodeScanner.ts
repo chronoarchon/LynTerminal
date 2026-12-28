@@ -158,6 +158,12 @@ export function useBarcodeScanner({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      // Fast manual quantities followed by Enter or Tab are not barcode scans.
+      if (target?.dataset?.manualQuantity === "true") {
+        state = createScannerState();
+        capturedBeforeBurst = null;
+        return;
+      }
       const isBarcodeBox = target?.dataset?.barcodeInput === "true";
       const isTextField =
         target instanceof HTMLInputElement ||

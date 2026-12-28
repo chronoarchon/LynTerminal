@@ -1,3 +1,4 @@
+import { formatQuantity } from "../utils/billDisplay";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Search,
@@ -19,7 +20,7 @@ import { api } from "../services/api";
 import { useAppleDialog } from "./common/AppleDialog";
 import { AppleSelect } from "./common/AppleSelect";
 import { useCurrency } from "../context/CurrencyContext";
-import { formatLocalDate } from "../utils/dateUtils";
+import { displayDate, formatLocalDate } from "../utils/dateUtils";
 import { printSection } from "../utils/printSection";
 import { downloadCsv } from "../utils/csvExport";
 import { formatUdhaarReminderText, copyShareText } from "../utils/shareSummary";
@@ -298,7 +299,7 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
                   p.current_balance,
                 ])
               );
-              toast({ message: `Exported ${filteredParties.length} contacts`, type: "success" });
+              toast({ message: `Exported ${formatQuantity(filteredParties.length)} contacts`, type: "success" });
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
           >
@@ -937,7 +938,7 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
                       {inv.invoice_type} #{inv.invoice_number} ({inv.status})
                     </div>
                     <div className="text-[10px] text-neutral-500 mt-0.5">
-                      {inv.invoice_date} · Paid: {formatCurrency(inv.paid_amount)}
+                      {displayDate(inv.invoice_date)} · Paid: {formatCurrency(inv.paid_amount)}
                     </div>
                   </div>
                   <span className="font-mono font-bold text-xs text-black">
@@ -956,7 +957,7 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
                       {pmt.payment_type === "IN" ? "Payment Received" : "Payment Disbursed"} · {pmt.payment_method}
                     </div>
                     <div className="text-[10px] text-neutral-400 mt-0.5">
-                      {pmt.payment_date} · {pmt.notes}
+                      {displayDate(pmt.payment_date)} · {pmt.notes}
                     </div>
                   </div>
                   <span

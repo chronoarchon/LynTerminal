@@ -1,3 +1,5 @@
+import { formatQuantity } from "../utils/billDisplay";
+import { displayDate } from "../utils/dateUtils";
 import React, { useState, useMemo } from "react";
 import {
   AlertTriangle,
@@ -314,7 +316,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       date.setDate(date.getDate() - (6 - i));
       return {
         dateStr: getLocalDateString(date),
-        dayName: date.toLocaleDateString("en-US", { weekday: "short" }),
+        dayName: date.toLocaleDateString("en-IN", { weekday: "short" }),
         gross: 0,
         returns: 0,
         dayCount: 0,
@@ -545,7 +547,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="text-xs font-bold text-[#1D1D1F] flex items-center gap-2">
                 <span>Customer Credit Reminder</span>
                 <span className="px-2 py-0.5 rounded-md bg-[#FF3B30]/10 text-[#FF3B30] text-[10px] font-bold">
-                  {debtorCustomers.length} Debtor{debtorCustomers.length !== 1 ? "s" : ""}
+                  {formatQuantity(debtorCustomers.length)} Debtor{debtorCustomers.length !== 1 ? "s" : ""}
                 </span>
               </div>
               <div className="text-[11px] text-[#86868B] mt-0.5">
@@ -637,7 +639,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex items-center justify-between text-[11px] text-[#86868B] mt-2 pt-2 border-t border-black/[0.05]">
             <span className="text-sky-600 font-semibold flex items-center gap-1">
               <Building2 className="w-3 h-3" />
-              {bankAccounts.length} connected
+              {formatQuantity(bankAccounts.length)} connected
             </span>
             <button
               onClick={() => handleOpenManageMoney("transfer")}
@@ -815,7 +817,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="flex items-center gap-2">
                       <span className={`w-2 h-2 rounded-full ${c.color.bg}`} />
                       <span className="font-semibold text-[#1D1D1F]">{c.category}</span>
-                      <span className="text-[10px] text-[#86868B]">({c.itemCount} items)</span>
+                      <span className="text-[10px] text-[#86868B]">({formatQuantity(c.itemCount)} items)</span>
                     </div>
                     <div className="text-right">
                       <span className="font-mono font-medium text-[#1D1D1F]">
@@ -889,7 +891,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           {p.category}
                         </span>
                         <span className="font-mono">
-                          {p.stock_quantity} {p.unit} remaining
+                          {formatQuantity(p.stock_quantity)} {p.unit} remaining
                         </span>
                       </div>
                     </div>
@@ -946,7 +948,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {inv.party_name || "Walk-in Customer"}
                     </div>
                     <div className="text-[10px] text-[#86868B] flex items-center gap-2 mt-0.5">
-                      <span>{inv.invoice_date}</span>
+                      <span>{displayDate(inv.invoice_date)}</span>
                       <span>·</span>
                       <span className="font-medium text-[#1D1D1F]">{inv.payment_method}</span>
                     </div>
@@ -1059,7 +1061,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             )}
                           </div>
                           <div className="text-[10px] text-[#86868B] mt-0.5 flex items-center gap-2">
-                            <span>{openInvs.length} open bill{openInvs.length !== 1 ? "s" : ""}</span>
+                            <span>{formatQuantity(openInvs.length)} open bill{openInvs.length !== 1 ? "s" : ""}</span>
                             {cust.email && <span>· {cust.email}</span>}
                           </div>
                         </div>
@@ -1130,7 +1132,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <span>{inv.party_name || "Customer"}</span>
                           </div>
                           <div className="text-[10px] text-[#86868B] mt-0.5 flex items-center gap-2">
-                            <span>Date: {inv.invoice_date}</span>
+                            <span>Date: {displayDate(inv.invoice_date)}</span>
                             <span className="px-1.5 py-0.2 rounded bg-black/[0.04] font-semibold text-[#FF3B30]">
                               {daysAgo <= 0 ? "Today" : `${daysAgo} day${daysAgo > 1 ? "s" : ""} aged`}
                             </span>

@@ -1,5 +1,6 @@
 use crate::db::DatabaseManager;
 use crate::models::*;
+use crate::printer::{bill_date, bill_number, bill_quantity, wrap_text};
 use chrono::Local;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -1216,15 +1217,21 @@ fn create_invoice_with_handle_internal(
             }
             _ => None,
         };
-        let cost_price: f64 = if let Some(ref it_id) = valid_item_id {
-            tx.query_row("SELECT purchase_price FROM items WHERE id = ?1", params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?
-        } else { 0.0 };
+        let (cost_price, brand, size) = if let Some(ref it_id) = valid_item_id {
+            tx.query_row(
+                "SELECT purchase_price, brand, size FROM items WHERE id = ?1",
+                params![it_id],
+                |r| Ok((r.get::<_, f64>(0)?, r.get(1)?, r.get(2)?)),
+            ).map_err(|e| e.to_string())?
+        } else {
+            (0.0, None, None)
+        };
 
         tx.execute(
             "INSERT INTO invoice_items (id, invoice_id, item_id, item_name,
                                         quantity, unit, unit_price, discount_percent,
-                                        tax_rate, line_total, is_additional_charge, cost_price, cost_price_known)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
+                                        tax_rate, line_total, is_additional_charge, cost_price, cost_price_known, brand, size)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1, ?13, ?14)",
             params![
                 item_line_id,
                 invoice_id,
@@ -1238,6 +1245,8 @@ fn create_invoice_with_handle_internal(
                 item_payload.line_total,
                 item_payload.is_additional_charge,
                 cost_price,
+                brand,
+                size,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1335,6 +1344,8 @@ fn create_invoice_with_handle_internal(
         }
 
         created_items.push(InvoiceItem {
+            brand,
+            size,
             id: item_line_id,
             invoice_id: invoice_id.clone(),
             item_id: valid_item_id,
@@ -1739,8 +1750,8 @@ pub fn get_invoice_detail_internal(
     let mut stmt = conn
         .prepare(
             "SELECT id, invoice_id, item_id, item_name, quantity, unit,
-                    unit_price, discount_percent, tax_rate, line_total, is_additional_charge
-             FROM invoice_items WHERE invoice_id = ?1",
+                    unit_price, discount_percent, tax_rate, line_total, is_additional_charge, brand, size
+             FROM invoice_items WHERE invoice_id = ?1 ORDER BY rowid",
         )
         .map_err(|e| e.to_string())?;
 
@@ -1758,6 +1769,8 @@ pub fn get_invoice_detail_internal(
                 tax_rate: row.get(8)?,
                 line_total: row.get(9)?,
                 is_additional_charge: row.get(10)?,
+                brand: row.get(11)?,
+                size: row.get(12)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -1776,6 +1789,62 @@ pub fn get_invoice(id: String, state: State<'_, Mutex<AppState>>) -> Result<Invo
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     ensure_app_unlocked(&conn)?;
     get_invoice_detail_internal(&conn, &id)
+}
+
+pub fn update_invoice_details_internal(
+    conn: &mut Connection,
+    id: &str,
+    party_name: &str,
+    due_date: &str,
+    notes: &str,
+) -> Result<(), String> {
+    ensure_app_unlocked(conn)?;
+    let name = party_name.trim();
+    if name.is_empty() || name.chars().count() > 200 || notes.chars().count() > 2000 {
+        return Err("Enter a billing name (up to 200 characters) and notes up to 2,000 characters.".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let (number, date, old_due): (String, String, String) = tx.query_row(
+        "SELECT invoice_number, invoice_date, due_date FROM invoices
+         WHERE id = ?1 AND invoice_type IN ('SALE', 'PURCHASE')
+           AND status NOT IN ('CANCELLED', 'RETURNED')",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => "This bill is unavailable or can no longer be edited.".to_string(),
+        _ => e.to_string(),
+    })?;
+    if due_date != old_due {
+        let due = chrono::NaiveDate::parse_from_str(due_date, "%Y-%m-%d")
+            .map_err(|_| "Enter a valid due date.".to_string())?;
+        if due.to_string() != due_date || due_date < date.get(..10).unwrap_or(&date) {
+            return Err("Due date cannot precede the bill date.".into());
+        }
+    }
+    // party_name is the printed snapshot. Never move a payment or a balance to another account.
+    tx.execute(
+        "UPDATE invoices SET party_name = ?1, due_date = ?2, notes = ?3 WHERE id = ?4",
+        params![name, due_date, notes.trim(), id],
+    ).map_err(|e| e.to_string())?;
+    DatabaseManager::log_audit(&tx, "UPDATE", "INVOICE", id, &format!("Edited billing details for {number}"))
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_invoice_details(
+    id: String,
+    party_name: String,
+    due_date: String,
+    notes: String,
+    app_handle: tauri::AppHandle,
+    state: State<'_, Mutex<AppState>>,
+) -> Result<(), String> {
+    let app = state.lock().map_err(|e| e.to_string())?;
+    let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+    update_invoice_details_internal(&mut conn, &id, &party_name, &due_date, &notes)?;
+    run_post_mutation_auto_backup(&conn, Some(&app_handle), "Bill edit");
+    Ok(())
 }
 
 #[tauri::command]
@@ -1875,11 +1944,11 @@ pub fn generate_native_invoice_pdf(
         initial = escape_pdf_str(&initial)
     ));
     current.push_str(&format!(
-        "0 0 0 rg\nBT /F2 18 Tf 90 {:.1} Td ({}) Tj ET\n",
+        "0 0 0 rg\nBT /F2 15 Tf 90 {:.1} Td ({}) Tj ET\n",
         y, escape_pdf_str(store_name)
     ));
     current.push_str(&format!(
-        "0 0 0 rg\nBT /F2 18 Tf 430 {:.1} Td ({}) Tj ET\n",
+        "0 0 0 rg\nBT /F2 14 Tf 425 {:.1} Td ({}) Tj ET\n",
         y, invoice_title
     ));
     y -= 18.0;
@@ -1904,7 +1973,7 @@ pub fn generate_native_invoice_pdf(
     ));
     current.push_str(&format!(
         "0.5 0.5 0.5 rg\nBT /F1 8 Tf 430 {:.1} Td (Date: {} | Status: {}) Tj ET\n",
-        y, escape_pdf_str(&detail.invoice.invoice_date), escape_pdf_str(&detail.invoice.status)
+        y, escape_pdf_str(&bill_date(&detail.invoice.invoice_date)), escape_pdf_str(&detail.invoice.status)
     ));
     y -= 16.0;
 
@@ -1943,7 +2012,7 @@ pub fn generate_native_invoice_pdf(
     let table_header = |y_pos: f64| -> String {
         let y_box = y_pos - 4.0;
         format!(
-            "0.96 0.96 0.97 rg\n40 {y_box:.1} 515 18 re f\n0.88 0.88 0.89 RG 0.5 w\n40 {y_box:.1} 515 18 re S\n0.3 0.3 0.3 rg\nBT /F2 8 Tf 45 {y_pos:.1} Td (#) Tj ET\nBT /F2 8 Tf 75 {y_pos:.1} Td (ITEM DESCRIPTION) Tj ET\nBT /F2 8 Tf 330 {y_pos:.1} Td (UNIT PRICE) Tj ET\nBT /F2 8 Tf 420 {y_pos:.1} Td (QTY) Tj ET\nBT /F2 8 Tf 500 {y_pos:.1} Td (TOTAL) Tj ET\n",
+            "0.96 0.96 0.97 rg\n40 {y_box:.1} 515 18 re f\n0.88 0.88 0.89 RG 0.5 w\n40 {y_box:.1} 515 18 re S\n0.3 0.3 0.3 rg\nBT /F2 8 Tf 45 {y_pos:.1} Td (#) Tj ET\nBT /F2 8 Tf 75 {y_pos:.1} Td (ITEM DESCRIPTION) Tj ET\nBT /F2 8 Tf 310 {y_pos:.1} Td (UNIT PRICE) Tj ET\nBT /F2 8 Tf 405 {y_pos:.1} Td (QTY) Tj ET\nBT /F2 8 Tf 480 {y_pos:.1} Td (TOTAL) Tj ET\n",
             y_box = y_box,
             y_pos = y_pos
         )
@@ -1954,9 +2023,13 @@ pub fn generate_native_invoice_pdf(
 
     let charge_items: Vec<&InvoiceItem> = detail.items.iter().filter(|it| it.is_additional_charge).collect();
     for (idx, it) in detail.items.iter().filter(|it| !it.is_additional_charge).enumerate() {
-        if y < 140.0 {
-            pages_content.push(current.clone());
-            current.clear();
+        let description = [
+            Some(it.item_name.as_str()), it.brand.as_deref(), it.size.as_deref(),
+        ].into_iter().flatten().filter(|v| !v.trim().is_empty()).collect::<Vec<_>>().join(" - ");
+        let names = wrap_text(&description, 38);
+        let extra_height = names.len().saturating_sub(1) as f64 * 11.0;
+        if y < 45.0 + extra_height {
+            pages_content.push(std::mem::take(&mut current));
             y = 790.0;
             current.push_str(&format!(
                 "0.5 0.5 0.5 rg\nBT /F1 8 Tf 40 {:.1} Td (Invoice {} - Continued) Tj ET\n",
@@ -1967,28 +2040,34 @@ pub fn generate_native_invoice_pdf(
             y -= 18.0;
         }
 
-        let name_trimmed: String = it.item_name.chars().take(42).collect();
-        let y_line = y - 4.0;
-        let price_str = format!("{:.*}", dec, it.unit_price);
-        let tot_str = format!("{:.*}", dec, it.line_total);
+        let name_trimmed = names.first().map(String::as_str).unwrap_or("");
+        for (index, line) in names.iter().enumerate().skip(1) {
+            current.push_str(&format!(
+                "0.3 0.3 0.3 rg\nBT /F1 8 Tf 75 {:.1} Td ({}) Tj ET\n",
+                y - index as f64 * 11.0, escape_pdf_str(line)
+            ));
+        }
+        let y_line = y - extra_height - 4.0;
+        let price_str = bill_number(it.unit_price, dec);
+        let tot_str = bill_number(it.line_total, dec);
         current.push_str(&format!(
-            "0.2 0.2 0.2 rg\nBT /F1 9 Tf 45 {y:.1} Td ({idx}) Tj ET\nBT /F2 9 Tf 75 {y:.1} Td ({name}) Tj ET\n0.4 0.4 0.4 rg\nBT /F1 9 Tf 330 {y:.1} Td ({curr}{price}) Tj ET\nBT /F1 9 Tf 420 {y:.1} Td ({qty} {unit}) Tj ET\n0 0 0 rg\nBT /F2 9 Tf 500 {y:.1} Td ({curr}{tot}) Tj ET\n0.92 0.92 0.93 RG 0.5 w\n40 {y_line:.1} m 555 {y_line:.1} l S\n",
+            "0.2 0.2 0.2 rg\nBT /F1 9 Tf 45 {y:.1} Td ({idx}) Tj ET\nBT /F2 9 Tf 75 {y:.1} Td ({name}) Tj ET\n0.4 0.4 0.4 rg\nBT /F1 9 Tf 310 {y:.1} Td ({curr}{price}) Tj ET\nBT /F1 9 Tf 405 {y:.1} Td ({qty} {unit}) Tj ET\n0 0 0 rg\nBT /F2 9 Tf 480 {y:.1} Td ({curr}{tot}) Tj ET\n0.92 0.92 0.93 RG 0.5 w\n40 {y_line:.1} m 555 {y_line:.1} l S\n",
             y = y,
             idx = idx + 1,
-            name = escape_pdf_str(&name_trimmed),
+            name = escape_pdf_str(name_trimmed),
             curr = escape_pdf_str(currency_sym),
             price = price_str,
-            qty = it.quantity,
+            qty = bill_quantity(it.quantity),
             unit = escape_pdf_str(&it.unit),
             tot = tot_str,
             y_line = y_line,
         ));
-        y -= 18.0;
+        y -= 18.0 + extra_height;
     }
 
-    if y < 140.0 + 14.0 * (charge_items.len() as f64 + if charge_items.is_empty() { 0.0 } else { 2.0 }) {
-        pages_content.push(current.clone());
-        current.clear();
+    // Reserve the totals, balance and signature together above the bottom margin.
+    if y < 195.0 + 14.0 * charge_items.len() as f64 {
+        pages_content.push(std::mem::take(&mut current));
         y = 790.0;
     }
 
@@ -2018,6 +2097,15 @@ pub fn generate_native_invoice_pdf(
         y - 16.0, y - 27.0, escape_pdf_str(tax_note), y - 38.0
     ));
 
+    let mut note_y = y - 51.0;
+    if !detail.invoice.due_date.is_empty() && detail.invoice.paid_amount < detail.invoice.total_amount {
+        current.push_str(&format!(
+            "BT /F2 8 Tf 40 {note_y:.1} Td (Due Date: {}) Tj ET\n",
+            escape_pdf_str(&bill_date(&detail.invoice.due_date))
+        ));
+        note_y -= 12.0;
+    }
+
     let has_gross_discount = detail.invoice.gross_discount_amount >= 0.005;
     let has_charges = !charge_items.is_empty();
     let subtotal_shown = if has_gross_discount || has_charges {
@@ -2033,45 +2121,45 @@ pub fn generate_native_invoice_pdf(
     }).collect();
     let items_total = (subtotal_shown - charge_amounts.iter().sum::<f64>()).max(0.0);
     let discount_shown = if has_gross_discount { detail.invoice.gross_discount_amount } else { detail.invoice.discount_amount };
-    let discount_str = format!("{:.*}", dec, discount_shown);
-    let tax_str = format!("{:.*}", dec, detail.invoice.tax_amount);
-    let total_str = format!("{:.*}", dec, detail.invoice.total_amount);
-    let paid_str = format!("{:.*}", dec, detail.invoice.paid_amount);
+    let discount_str = bill_number(discount_shown, dec);
+    let tax_str = bill_number(detail.invoice.tax_amount, dec);
+    let total_str = bill_number(detail.invoice.total_amount, dec);
+    let paid_str = bill_number(detail.invoice.paid_amount, dec);
 
     let mut row_y = y - 14.0;
     if show_tax_breakdown {
         current.push_str(&format!(
-            "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{:.*}) Tj ET\n",
+            "0.3 0.3 0.3 rg\nBT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 455 {row_y:.1} Td ({}{}) Tj ET\n",
             if has_charges { "Items Total" } else if has_gross_discount { "Before Discount" } else { "Subtotal" },
-            escape_pdf_str(currency_sym), dec, if has_charges { items_total } else { subtotal_shown }
+            escape_pdf_str(currency_sym), bill_number(if has_charges { items_total } else { subtotal_shown }, dec)
         ));
         row_y -= 14.0;
     }
     for (it, amount) in charge_items.iter().zip(charge_amounts.iter()) {
         let label: String = it.item_name.chars().take(19).collect();
         current.push_str(&format!(
-            "BT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td (+{}{:.*}) Tj ET\n",
-            escape_pdf_str(&label), escape_pdf_str(currency_sym), dec, amount
+            "BT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 455 {row_y:.1} Td (+{}{}) Tj ET\n",
+            escape_pdf_str(&label), escape_pdf_str(currency_sym), bill_number(*amount, dec)
         ));
         row_y -= 14.0;
     }
     if has_charges {
         current.push_str(&format!(
-            "BT /F1 9 Tf 360 {row_y:.1} Td (Before Discount:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{:.*}) Tj ET\n",
-            escape_pdf_str(currency_sym), dec, subtotal_shown
+            "BT /F1 9 Tf 360 {row_y:.1} Td (Before Discount:) Tj ET\nBT /F1 9 Tf 455 {row_y:.1} Td ({}{}) Tj ET\n",
+            escape_pdf_str(currency_sym), bill_number(subtotal_shown, dec)
         ));
         row_y -= 14.0;
     }
     if discount_shown >= 0.005 {
         let discount_label = if has_gross_discount { format!("Discount ({:.2}%):", detail.invoice.discount_percent) } else { "Discount:".into() };
         current.push_str(&format!(
-            "BT /F1 9 Tf 360 {row_y:.1} Td ({}) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td (-{}{}) Tj ET\n",
+            "BT /F1 9 Tf 360 {row_y:.1} Td ({}) Tj ET\nBT /F1 9 Tf 455 {row_y:.1} Td (-{}{}) Tj ET\n",
             discount_label, escape_pdf_str(currency_sym), discount_str
         ));
         row_y -= 14.0;
     }
     if show_tax_breakdown { current.push_str(&format!(
-        "BT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 480 {row_y:.1} Td ({}{}) Tj ET\n",
+        "BT /F1 9 Tf 360 {row_y:.1} Td ({}:) Tj ET\nBT /F1 9 Tf 455 {row_y:.1} Td ({}{}) Tj ET\n",
         if has_gross_discount || has_charges { format!("{} included", escape_pdf_str(&settings.tax_name)) } else { escape_pdf_str(&settings.tax_name) },
         escape_pdf_str(currency_sym), tax_str
     )); row_y -= 14.0; }
@@ -2080,18 +2168,35 @@ pub fn generate_native_invoice_pdf(
         row_y + 8.0, row_y + 8.0
     ));
     current.push_str(&format!(
-        "0 0 0 rg\nBT /F2 12 Tf 360 {:.1} Td (Grand Total:) Tj ET\n0 0.44 0.89 rg\nBT /F2 14 Tf 475 {:.1} Td ({}{}) Tj ET\n",
+        "0 0 0 rg\nBT /F2 12 Tf 360 {:.1} Td (Grand Total:) Tj ET\n0 0.44 0.89 rg\nBT /F2 11 Tf 455 {:.1} Td ({}{}) Tj ET\n",
         row_y - 6.0, row_y - 6.0, escape_pdf_str(currency_sym), total_str
     ));
     current.push_str(&format!(
-        "0.4 0.4 0.4 rg\nBT /F1 9 Tf 360 {:.1} Td (Amount Paid:) Tj ET\nBT /F1 9 Tf 480 {:.1} Td ({}{}) Tj ET\n",
+        "0.4 0.4 0.4 rg\nBT /F1 9 Tf 360 {:.1} Td (Amount Paid:) Tj ET\nBT /F1 9 Tf 455 {:.1} Td ({}{}) Tj ET\n",
         row_y - 20.0, row_y - 20.0, escape_pdf_str(currency_sym), paid_str
     ));
+    let due = detail.invoice.total_amount - detail.invoice.paid_amount;
+    if due > 0.0 && detail.invoice.invoice_type != "RETURN" {
+        current.push_str(&format!(
+            "0 0 0 rg\nBT /F2 10 Tf 360 {:.1} Td (Balance Due:) Tj ET\nBT /F2 10 Tf 455 {:.1} Td ({}{}) Tj ET\n",
+            row_y - 34.0, row_y - 34.0, escape_pdf_str(currency_sym), bill_number(due, dec)
+        ));
+    }
     current.push_str(&format!(
         "0.8 0.8 0.8 RG 0.75 w\n440 {:.1} m 555 {:.1} l S\n0.4 0.4 0.4 rg\nBT /F2 8 Tf 445 {:.1} Td (AUTHORIZED SIGNATORY) Tj ET\n",
-        row_y - 39.0, row_y - 39.0, row_y - 49.0
+        row_y - 54.0, row_y - 54.0, row_y - 64.0
     ));
 
+    for line in wrap_text(&detail.invoice.notes, 52) {
+        if note_y < 40.0 {
+            pages_content.push(std::mem::take(&mut current));
+            note_y = 790.0;
+        }
+        current.push_str(&format!(
+            "BT /F1 8 Tf 40 {note_y:.1} Td ({}) Tj ET\n", escape_pdf_str(&line)
+        ));
+        note_y -= 11.0;
+    }
     pages_content.push(current);
 
     // Build PDF objects
@@ -2224,11 +2329,16 @@ pub fn generate_and_save_invoice_pdf(
     let safe_name = sanitize_invoice_filename(&detail.invoice.invoice_number)?;
     let dest_pdf = bills_dir.join(format!("{}.pdf", safe_name));
     let has_unicode = crate::printer::contains_unsupported_script(&settings.business_name)
+        || crate::printer::contains_unsupported_script(&detail.invoice.notes)
         || crate::printer::contains_unsupported_script(&detail.invoice.party_name)
         || detail
             .items
             .iter()
-            .any(|it| crate::printer::contains_unsupported_script(&it.item_name));
+            .any(|it| {
+                crate::printer::contains_unsupported_script(&it.item_name)
+                    || it.brand.as_deref().is_some_and(crate::printer::contains_unsupported_script)
+                    || it.size.as_deref().is_some_and(crate::printer::contains_unsupported_script)
+            });
     if has_unicode {
         return Err(
             "UNICODE_PDF_REQUIRES_BROWSER_PRINT: Invoice contains non-ASCII/Indian-script text (such as Tamil, Kannada, or Hindi) that native Helvetica PDF cannot shape accurately. Use the Print / Save PDF button in Invoice Preview to preserve original characters."
@@ -2339,77 +2449,7 @@ pub fn export_invoice_pdf(
     let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     ensure_app_unlocked(&conn)?;
 
-    let invoice = conn
-        .query_row(
-            "SELECT id, invoice_number, invoice_type, party_id, party_name,
-                    invoice_date, due_date, subtotal, discount_amount,
-                    tax_amount, total_amount, paid_amount, status,
-                    payment_method, notes, created_at, reference,
-                    gross_discount_amount, discount_percent,
-                    COALESCE(tax_mode, ''), COALESCE(tax_preset, '')
-             FROM invoices WHERE id = ?1",
-            params![invoice_id],
-            |row| {
-                Ok(Invoice {
-                    id: row.get(0)?,
-                    invoice_number: row.get(1)?,
-                    invoice_type: row.get(2)?,
-                    party_id: row.get(3)?,
-                    party_name: row.get(4)?,
-                    invoice_date: row.get(5)?,
-                    due_date: row.get(6)?,
-                    subtotal: row.get(7)?,
-                    discount_amount: row.get(8)?,
-                    tax_amount: row.get(9)?,
-                    total_amount: row.get(10)?,
-                    paid_amount: row.get(11)?,
-                    status: row.get(12)?,
-                    payment_method: row.get(13)?,
-                    notes: row.get(14)?,
-                    created_at: row.get(15)?,
-                    reference: row.get::<_, Option<String>>(16).unwrap_or(None),
-                    gross_discount_amount: row.get(17)?,
-                    discount_percent: row.get(18)?,
-                    tax_mode: row.get(19)?,
-                    tax_preset: row.get(20)?,
-                })
-            },
-        )
-        .map_err(|e| e.to_string())?;
-
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, invoice_id, item_id, item_name, quantity, unit,
-                    unit_price, discount_percent, tax_rate, line_total, is_additional_charge
-             FROM invoice_items WHERE invoice_id = ?1",
-        )
-        .map_err(|e| e.to_string())?;
-
-    let item_rows = stmt
-        .query_map(params![invoice_id], |row| {
-            Ok(InvoiceItem {
-                id: row.get(0)?,
-                invoice_id: row.get(1)?,
-                item_id: row.get(2)?,
-                item_name: row.get(3)?,
-                quantity: row.get(4)?,
-                unit: row.get(5)?,
-                unit_price: row.get(6)?,
-                discount_percent: row.get(7)?,
-                tax_rate: row.get(8)?,
-                line_total: row.get(9)?,
-                is_additional_charge: row.get(10)?,
-            })
-        })
-        .map_err(|e| e.to_string())?;
-
-    let mut items = Vec::new();
-    for it in item_rows {
-        items.push(it.map_err(|e| e.to_string())?);
-    }
-
-    let detail = InvoiceDetail { invoice, items };
-
+    let detail = get_invoice_detail_internal(&conn, &invoice_id)?;
     let settings = get_settings_internal(&conn).unwrap_or_default();
 
     let party_address: String = if let Some(ref pid) = detail.invoice.party_id {
@@ -4982,14 +5022,18 @@ pub fn create_database_backup(state: State<'_, Mutex<AppState>>) -> Result<Strin
 }
 
 #[tauri::command]
-pub fn list_database_backups(state: State<'_, Mutex<AppState>>) -> Result<Vec<BackupInfo>, String> {
+pub async fn list_database_backups(state: State<'_, Mutex<AppState>>) -> Result<Vec<BackupInfo>, String> {
     {
         let app = state.lock().map_err(|e| e.to_string())?;
         let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
         ensure_app_unlocked(&conn)?;
     }
-    let (backup_dir, _) = get_backups_storage_dir();
-    list_database_backups_from_dir(&backup_dir)
+    tauri::async_runtime::spawn_blocking(|| {
+        let (backup_dir, _) = get_backups_storage_dir();
+        list_database_backups_from_dir(&backup_dir)
+    })
+    .await
+    .map_err(|e| format!("Backup listing failed: {e}"))?
 }
 
 pub fn list_database_backups_from_dir(backup_dir: &std::path::Path) -> Result<Vec<BackupInfo>, String> {
@@ -5451,8 +5495,8 @@ fn issue_sales_credit_note(
         params![id, number, date, reason, timestamp, source_id],
     ).map_err(|e| e.to_string())?;
     conn.execute(
-        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known)
-         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known
+        "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known, brand, size)
+         SELECT ?1 || ':' || id, ?1, item_id, item_name, quantity, unit, unit_price, discount_percent, tax_rate, line_total, is_additional_charge, cost_price, cost_price_known, brand, size
          FROM invoice_items WHERE invoice_id = ?2 ORDER BY rowid",
         params![id, source_id],
     ).map_err(|e| e.to_string())?;
@@ -7097,8 +7141,9 @@ pub fn convert_estimate_to_invoice_internal(
             let discount_percent = (100.0 * (1.0 - (1.0 - item.discount_percent / 100.0) * line_scale)).clamp(0.0, 100.0);
             tx.execute(
                 "INSERT INTO invoice_items (id, invoice_id, item_id, item_name, quantity, unit,
-                                           unit_price, discount_percent, tax_rate, line_total, cost_price, cost_price_known)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1)",
+                                           unit_price, discount_percent, tax_rate, line_total, cost_price, cost_price_known, brand, size)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1,
+                         (SELECT brand FROM items WHERE id = ?3), (SELECT size FROM items WHERE id = ?3))",
                 params![
                     line_id,
                     inv_id,

@@ -1,3 +1,4 @@
+import { formatAmount } from "../../context/CurrencyContext";
 import React, { useState, useEffect, useRef } from "react";
 import {
   Printer,
@@ -204,10 +205,10 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
               <TrendingUp className="w-4 h-4 text-[#FF3B30]" />
             </div>
             <div className="text-2xl font-bold font-mono text-[#FF3B30]">
-              ₹{reportData.total_tax_payable.toFixed(2)}
+              ₹{formatAmount(reportData.total_tax_payable)}
             </div>
             <div className="text-[10px] text-neutral-400 mt-1 font-mono">
-              IGST: ₹{reportData.table31.outward_igst.toFixed(2)} · CGST+SGST: ₹{(reportData.table31.outward_cgst + reportData.table31.outward_sgst).toFixed(2)} · Cess: ₹{reportData.table31.outward_cess.toFixed(2)}
+              IGST: ₹{formatAmount(reportData.table31.outward_igst)} · CGST+SGST: ₹{formatAmount(reportData.table31.outward_cgst + reportData.table31.outward_sgst)} · Cess: ₹{formatAmount(reportData.table31.outward_cess)}
             </div>
           </div>
 
@@ -217,7 +218,7 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
               <TrendingDown className="w-4 h-4 text-[#34C759]" />
             </div>
             <div className="text-2xl font-bold font-mono text-[#34C759]">
-              ₹{reportData.total_itc_available.toFixed(2)}
+              ₹{formatAmount(reportData.total_itc_available)}
             </div>
             <div className="text-[10px] text-neutral-400 mt-1 font-mono">
               From inward purchase vouchers eligible for set-off
@@ -230,7 +231,7 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
               <Scale className="w-4 h-4 text-black" />
             </div>
             <div className="text-2xl font-bold font-mono text-black">
-              ₹{reportData.net_cash_payable.toFixed(2)}
+              ₹{formatAmount(reportData.net_cash_payable)}
             </div>
             <div className="text-[10px] text-neutral-400 mt-1">
               Amount to deposit in Electronic Cash Ledger via Challan
@@ -270,32 +271,32 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                         (a) Outward taxable supplies (other than zero rated, nil rated & exempted)
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-black">
-                        ₹{reportData.table31.outward_taxable_value.toFixed(2)}
+                        ₹{formatAmount(reportData.table31.outward_taxable_value)}
                       </td>
                       <td className="py-3 px-3 text-right text-[#FF9500]">
-                        ₹{reportData.table31.outward_igst.toFixed(2)}
+                        ₹{formatAmount(reportData.table31.outward_igst)}
                       </td>
                       <td className="py-3 px-3 text-right text-[#34C759]">
-                        ₹{reportData.table31.outward_cgst.toFixed(2)}
+                        ₹{formatAmount(reportData.table31.outward_cgst)}
                       </td>
                       <td className="py-3 px-3 text-right text-[#34C759]">
-                        ₹{reportData.table31.outward_sgst.toFixed(2)}
+                        ₹{formatAmount(reportData.table31.outward_sgst)}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        ₹{reportData.table31.outward_cess.toFixed(2)}
+                        ₹{formatAmount(reportData.table31.outward_cess)}
                       </td>
                     </tr>
                     <tr className="hover:bg-neutral-50 text-neutral-600">
                       <td className="py-2 px-4 font-sans">(b) Outward taxable supplies (zero rated exports / SEZ)</td>
-                      <td className="py-2 px-3 text-right">₹{reportData.table31.zero_rated_taxable.toFixed(2)}</td>
-                      <td className="py-2 px-3 text-right">₹{(reportData.table31.zero_rated_igst || 0).toFixed(2)}</td>
+                      <td className="py-2 px-3 text-right">₹{formatAmount(reportData.table31.zero_rated_taxable)}</td>
+                      <td className="py-2 px-3 text-right">₹{formatAmount(reportData.table31.zero_rated_igst || 0)}</td>
                       <td className="py-2 px-3 text-right">-</td>
                       <td className="py-2 px-3 text-right">-</td>
-                      <td className="py-2 px-4 text-right">₹{(reportData.table31.zero_rated_cess || 0).toFixed(2)}</td>
+                      <td className="py-2 px-4 text-right">₹{formatAmount(reportData.table31.zero_rated_cess || 0)}</td>
                     </tr>
                     <tr className="hover:bg-neutral-50 text-neutral-600">
                       <td className="py-2 px-4 font-sans">(c) Other outward supplies (nil rated, exempted)</td>
-                      <td className="py-2 px-3 text-right">₹{reportData.table31.nil_exempt_taxable.toFixed(2)}</td>
+                      <td className="py-2 px-3 text-right">₹{formatAmount(reportData.table31.nil_exempt_taxable)}</td>
                       <td className="py-2 px-3 text-right">-</td>
                       <td className="py-2 px-3 text-right">-</td>
                       <td className="py-2 px-3 text-right">-</td>
@@ -303,11 +304,11 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                     </tr>
                     <tr className="hover:bg-neutral-50 text-neutral-600">
                       <td className="py-2 px-4 font-sans">(d) Inward supplies liable to reverse charge (RCM)</td>
-                      <td className="py-2 px-3 text-right">₹{reportData.table31.reverse_charge_taxable.toFixed(2)}</td>
-                      <td className="py-2 px-3 text-right">₹{(reportData.table31.reverse_charge_igst || 0).toFixed(2)}</td>
-                      <td className="py-2 px-3 text-right">₹{(reportData.table31.reverse_charge_cgst || 0).toFixed(2)}</td>
-                      <td className="py-2 px-3 text-right">₹{(reportData.table31.reverse_charge_sgst || 0).toFixed(2)}</td>
-                      <td className="py-2 px-4 text-right">₹{(reportData.table31.reverse_charge_cess || 0).toFixed(2)}</td>
+                      <td className="py-2 px-3 text-right">₹{formatAmount(reportData.table31.reverse_charge_taxable)}</td>
+                      <td className="py-2 px-3 text-right">₹{formatAmount(reportData.table31.reverse_charge_igst || 0)}</td>
+                      <td className="py-2 px-3 text-right">₹{formatAmount(reportData.table31.reverse_charge_cgst || 0)}</td>
+                      <td className="py-2 px-3 text-right">₹{formatAmount(reportData.table31.reverse_charge_sgst || 0)}</td>
+                      <td className="py-2 px-4 text-right">₹{formatAmount(reportData.table31.reverse_charge_cess || 0)}</td>
                     </tr>
                   </>
                 )}
@@ -344,16 +345,16 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                         (A)(3) Inward Supplies Liable to Reverse Charge (RCM)
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#FF9500]">
-                        ₹{(reportData.table4_itc.rcm_itc_igst || 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.rcm_itc_igst || 0)}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#34C759]">
-                        ₹{(reportData.table4_itc.rcm_itc_cgst || 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.rcm_itc_cgst || 0)}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#34C759]">
-                        ₹{(reportData.table4_itc.rcm_itc_sgst || 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.rcm_itc_sgst || 0)}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        ₹{(reportData.table4_itc.rcm_itc_cess || 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.rcm_itc_cess || 0)}
                       </td>
                     </tr>
                     <tr className="hover:bg-neutral-50">
@@ -361,16 +362,16 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                         (A)(5) All other ITC (Inward B2B Purchase Bills from Registered Vendors)
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#FF9500]">
-                        ₹{Math.max(0, reportData.table4_itc.itc_igst - (reportData.table4_itc.rcm_itc_igst || 0)).toFixed(2)}
+                        ₹{formatAmount(Math.max(0, reportData.table4_itc.itc_igst - (reportData.table4_itc.rcm_itc_igst || 0)))}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#34C759]">
-                        ₹{Math.max(0, reportData.table4_itc.itc_cgst - (reportData.table4_itc.rcm_itc_cgst || 0)).toFixed(2)}
+                        ₹{formatAmount(Math.max(0, reportData.table4_itc.itc_cgst - (reportData.table4_itc.rcm_itc_cgst || 0)))}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#34C759]">
-                        ₹{Math.max(0, reportData.table4_itc.itc_sgst - (reportData.table4_itc.rcm_itc_sgst || 0)).toFixed(2)}
+                        ₹{formatAmount(Math.max(0, reportData.table4_itc.itc_sgst - (reportData.table4_itc.rcm_itc_sgst || 0)))}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        ₹{Math.max(0, reportData.table4_itc.itc_cess - (reportData.table4_itc.rcm_itc_cess || 0)).toFixed(2)}
+                        ₹{formatAmount(Math.max(0, reportData.table4_itc.itc_cess - (reportData.table4_itc.rcm_itc_cess || 0)))}
                       </td>
                     </tr>
                     <tr className="hover:bg-neutral-50 text-neutral-600">
@@ -378,16 +379,16 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                         (B) ITC Reversed (Purchase Returns / Debit Notes)
                       </td>
                       <td className="py-2.5 px-3 text-right font-semibold text-amber-600">
-                        ₹{(reportData.table4_itc.itc_reversal_igst || 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.itc_reversal_igst || 0)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-semibold text-amber-600">
-                        ₹{(reportData.table4_itc.itc_reversal_cgst || 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.itc_reversal_cgst || 0)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-semibold text-amber-600">
-                        ₹{(reportData.table4_itc.itc_reversal_sgst || 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.itc_reversal_sgst || 0)}
                       </td>
                       <td className="py-2.5 px-4 text-right font-semibold text-amber-600">
-                        ₹{(reportData.table4_itc.itc_reversal_cess || 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.itc_reversal_cess || 0)}
                       </td>
                     </tr>
                     <tr className="hover:bg-neutral-50 text-neutral-600">
@@ -395,16 +396,16 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                         (D) Ineligible ITC (Unregistered / Composition Vendors / Blocked Credits)
                       </td>
                       <td className="py-2.5 px-3 text-right font-semibold text-rose-600">
-                        ₹{(reportData.table4_itc.ineligible_igst ?? reportData.table4_itc.itc_ineligible).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.ineligible_igst ?? reportData.table4_itc.itc_ineligible)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-semibold text-rose-600">
-                        ₹{(reportData.table4_itc.ineligible_cgst ?? 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.ineligible_cgst ?? 0)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-semibold text-rose-600">
-                        ₹{(reportData.table4_itc.ineligible_sgst ?? 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.ineligible_sgst ?? 0)}
                       </td>
                       <td className="py-2.5 px-4 text-right font-semibold text-rose-600">
-                        ₹{(reportData.table4_itc.ineligible_cess ?? 0).toFixed(2)}
+                        ₹{formatAmount(reportData.table4_itc.ineligible_cess ?? 0)}
                       </td>
                     </tr>
                   </>
@@ -438,33 +439,33 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
                   <>
                     <tr className="hover:bg-neutral-50">
                       <td className="py-2.5 px-4 font-sans font-medium text-black">Integrated Tax (IGST)</td>
-                      <td className="py-2.5 px-3 text-right">₹{(reportData.table31.outward_igst + (reportData.table31.zero_rated_igst || 0) + Math.max(0, reportData.table31.reverse_charge_igst || 0) + (reportData.table4_itc.itc_reversal_igst || 0)).toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-right text-[#34C759]">₹{reportData.itc_utilized_igst.toFixed(2)}</td>
-                      <td className="py-2.5 px-4 text-right font-bold text-black">₹{reportData.net_igst_payable.toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right">₹{formatAmount(reportData.table31.outward_igst + (reportData.table31.zero_rated_igst || 0) + Math.max(0, reportData.table31.reverse_charge_igst || 0) + (reportData.table4_itc.itc_reversal_igst || 0))}</td>
+                      <td className="py-2.5 px-3 text-right text-[#34C759]">₹{formatAmount(reportData.itc_utilized_igst)}</td>
+                      <td className="py-2.5 px-4 text-right font-bold text-black">₹{formatAmount(reportData.net_igst_payable)}</td>
                     </tr>
                     <tr className="hover:bg-neutral-50">
                       <td className="py-2.5 px-4 font-sans font-medium text-black">Central Tax (CGST)</td>
-                      <td className="py-2.5 px-3 text-right">₹{(reportData.table31.outward_cgst + Math.max(0, reportData.table31.reverse_charge_cgst || 0) + (reportData.table4_itc.itc_reversal_cgst || 0)).toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-right text-[#34C759]">₹{reportData.itc_utilized_cgst.toFixed(2)}</td>
-                      <td className="py-2.5 px-4 text-right font-bold text-black">₹{reportData.net_cgst_payable.toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right">₹{formatAmount(reportData.table31.outward_cgst + Math.max(0, reportData.table31.reverse_charge_cgst || 0) + (reportData.table4_itc.itc_reversal_cgst || 0))}</td>
+                      <td className="py-2.5 px-3 text-right text-[#34C759]">₹{formatAmount(reportData.itc_utilized_cgst)}</td>
+                      <td className="py-2.5 px-4 text-right font-bold text-black">₹{formatAmount(reportData.net_cgst_payable)}</td>
                     </tr>
                     <tr className="hover:bg-neutral-50">
                       <td className="py-2.5 px-4 font-sans font-medium text-black">State/UT Tax (SGST)</td>
-                      <td className="py-2.5 px-3 text-right">₹{(reportData.table31.outward_sgst + Math.max(0, reportData.table31.reverse_charge_sgst || 0) + (reportData.table4_itc.itc_reversal_sgst || 0)).toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-right text-[#34C759]">₹{reportData.itc_utilized_sgst.toFixed(2)}</td>
-                      <td className="py-2.5 px-4 text-right font-bold text-black">₹{reportData.net_sgst_payable.toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right">₹{formatAmount(reportData.table31.outward_sgst + Math.max(0, reportData.table31.reverse_charge_sgst || 0) + (reportData.table4_itc.itc_reversal_sgst || 0))}</td>
+                      <td className="py-2.5 px-3 text-right text-[#34C759]">₹{formatAmount(reportData.itc_utilized_sgst)}</td>
+                      <td className="py-2.5 px-4 text-right font-bold text-black">₹{formatAmount(reportData.net_sgst_payable)}</td>
                     </tr>
                     <tr className="hover:bg-neutral-50">
                       <td className="py-2.5 px-4 font-sans font-medium text-black">Cess</td>
-                      <td className="py-2.5 px-3 text-right">₹{(reportData.table31.outward_cess + (reportData.table31.zero_rated_cess || 0) + Math.max(0, reportData.table31.reverse_charge_cess || 0) + (reportData.table4_itc.itc_reversal_cess || 0)).toFixed(2)}</td>
-                      <td className="py-2.5 px-3 text-right text-[#34C759]">₹{reportData.itc_utilized_cess.toFixed(2)}</td>
-                      <td className="py-2.5 px-4 text-right font-bold text-black">₹{reportData.net_cess_payable.toFixed(2)}</td>
+                      <td className="py-2.5 px-3 text-right">₹{formatAmount(reportData.table31.outward_cess + (reportData.table31.zero_rated_cess || 0) + Math.max(0, reportData.table31.reverse_charge_cess || 0) + (reportData.table4_itc.itc_reversal_cess || 0))}</td>
+                      <td className="py-2.5 px-3 text-right text-[#34C759]">₹{formatAmount(reportData.itc_utilized_cess)}</td>
+                      <td className="py-2.5 px-4 text-right font-bold text-black">₹{formatAmount(reportData.net_cess_payable)}</td>
                     </tr>
                     <tr className="bg-neutral-50 font-bold border-t-2 border-black">
                       <td className="py-3 px-4 font-sans text-black">TOTAL NET PAYABLE IN CASH</td>
-                      <td className="py-3 px-3 text-right">₹{reportData.total_tax_payable.toFixed(2)}</td>
-                      <td className="py-3 px-3 text-right text-[#34C759]">₹{reportData.total_itc_utilized.toFixed(2)}</td>
-                      <td className="py-3 px-4 text-right text-base text-black">₹{reportData.net_cash_payable.toFixed(2)}</td>
+                      <td className="py-3 px-3 text-right">₹{formatAmount(reportData.total_tax_payable)}</td>
+                      <td className="py-3 px-3 text-right text-[#34C759]">₹{formatAmount(reportData.total_itc_utilized)}</td>
+                      <td className="py-3 px-4 text-right text-base text-black">₹{formatAmount(reportData.net_cash_payable)}</td>
                     </tr>
                   </>
                 )}

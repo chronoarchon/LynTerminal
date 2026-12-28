@@ -14,3 +14,15 @@ export function getLocalDateDaysAgo(days: number): string {
   d.setDate(d.getDate() - days);
   return formatLocalDate(d);
 }
+
+/** Display a stored calendar date without parsing it as a UTC instant. */
+export function displayDate(value: string | Date | null | undefined): string {
+  const date = value instanceof Date ? formatLocalDate(value) : value;
+  return date?.replace(/^(\d{4})-(\d{2})-(\d{2}).*$/, "$3/$2/$1") || "—";
+}
+
+export function displayDateTime(value: string | Date): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return `${displayDate(date)} ${date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`;
+}

@@ -1,3 +1,6 @@
+import { formatAmount } from "../context/CurrencyContext";
+import { displayDate } from "./dateUtils";
+
 export function formatInvoiceShareText(params: {
   businessName: string;
   phone?: string;
@@ -14,13 +17,13 @@ export function formatInvoiceShareText(params: {
   const balance = Math.max(0, Math.round((params.totalAmount - params.paidAmount) * 100) / 100);
   const lines = [
     `*${params.businessName || "LynTerminal Store"}*`,
-    `Bill: ${params.invoiceNumber} (${params.invoiceDate})`,
+    `Bill: ${params.invoiceNumber} (${displayDate(params.invoiceDate)})`,
     `Customer: ${params.partyName || "Walk-in Customer"}`,
-    `Total: ${cur}${params.totalAmount.toFixed(2)}`,
-    `Paid: ${cur}${params.paidAmount.toFixed(2)}`,
+    `Total: ${cur}${formatAmount(params.totalAmount)}`,
+    `Paid: ${cur}${formatAmount(params.paidAmount)}`,
   ];
   if (balance > 0.005) {
-    lines.push(`Balance Due: *${cur}${balance.toFixed(2)}*`);
+    lines.push(`Balance Due: *${cur}${formatAmount(balance)}*`);
     if (params.upiId?.trim()) {
       lines.push(`UPI ID: ${params.upiId.trim()}`);
     }

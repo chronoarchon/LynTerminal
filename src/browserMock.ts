@@ -1,3 +1,5 @@
+import type { Invoice, InvoiceDetail } from "./types";
+import type { CompleteGstInvoice } from "./modules/india_gst/gstTypes";
 import { getLocalDateString, getLocalDateOffset } from "./utils/date";
 import { APP_VERSION } from "./version";
 
@@ -37,6 +39,8 @@ export const mockItems = [
   {
     id: "it-1",
     name: "Ethiopian Yirgacheffe Beans (500g)",
+    brand: "Yirgacheffe",
+    size: "500g",
     sku: "COF-001",
     barcode: "8901001",
     category: "Specialty Coffee",
@@ -239,7 +243,7 @@ export const mockParties = [
   },
 ];
 
-export const mockInvoices = [
+export const mockInvoices: Invoice[] = [
   {
     id: "inv-1",
     invoice_number: "INV-2026-0045",
@@ -472,6 +476,15 @@ export function initBrowserMock() {
   if (typeof window === "undefined") return;
   if ((window as any).__TAURI_INTERNALS__) return;
 
+  const issued = new Map<string, InvoiceDetail | CompleteGstInvoice>();
+  function rememberBill(detail: InvoiceDetail | CompleteGstInvoice) {
+    const { invoice } = detail;
+    invoice.status = invoice.paid_amount >= invoice.total_amount ? "PAID" : invoice.paid_amount > 0 ? "PARTIAL" : "CREDIT";
+    mockInvoices.unshift(invoice);
+    issued.set(invoice.id, detail);
+    return detail;
+  }
+
   (window as any).__TAURI_INTERNALS__ = {
     invoke: async (cmd: string, _args?: any) => {
       switch (cmd) {
@@ -626,6 +639,9 @@ export function initBrowserMock() {
             invoice_id: invoiceId,
             item_id: it.item_id ?? null,
             item_name: it.item_name || `Item ${idx + 1}`,
+            brand: mockItems.find(item => item.id === it.item_id)?.brand,
+            size: mockItems.find(item => item.id === it.item_id)?.size,
+            is_additional_charge: Boolean(it.is_additional_charge),
             sku: it.sku || "SKU-001",
             quantity: it.quantity ?? 1,
             unit: it.unit || "pcs",
@@ -635,7 +651,7 @@ export function initBrowserMock() {
             line_total: it.line_total ?? 0,
           }));
           const gst_items = rawItems.map((it: any, idx: number) => ({
-            id: "gst-gi-" + idx,
+            id: "gst-ii-" + idx,
             invoice_id: invoiceId,
             item_id: it.item_id ?? null,
             hsn_code: it.hsn_code || "8471",
@@ -674,14 +690,31 @@ export function initBrowserMock() {
             transporter_name: payload.transporter_name || null,
             bill_reference_type: payload.bill_reference_type || "New Ref",
           };
-          return { invoice, items, gst_info, gst_items };
+          return rememberBill({ invoice, items, gst_info, gst_items });
         }
         case "list_items":
           return mockItems;
         case "list_parties":
           return mockParties;
+        case "update_invoice_details": {
+          const index = mockInvoices.findIndex(invoice => invoice.id === _args?.id);
+          if (index < 0) throw new Error("Invoice not found");
+          mockInvoices[index] = { ...mockInvoices[index], party_name: _args.partyName, due_date: _args.dueDate, notes: _args.notes };
+          return;
+        }
+        case "get_gst_invoice":
+        case "get_invoice": {
+          const id = _args?.invoiceId ?? _args?.id;
+          const invoice = mockInvoices.find(entry => entry.id === id);
+          if (!invoice) throw new Error("Invoice not found");
+          const detail = issued.get(id);
+          if (cmd === "get_gst_invoice" && (!detail || !("gst_info" in detail))) {
+            throw new Error("GST details are unavailable for this preview bill.");
+          }
+          return { items: [], ...detail, invoice };
+        }
         case "list_invoices":
-          return mockInvoices;
+          return [...mockInvoices];
         case "create_invoice": {
           const payload = _args?.payload || {};
           const now = new Date().toISOString();
@@ -691,16 +724,16 @@ export function initBrowserMock() {
             invoice_number: invoiceNum,
             party_id: payload.party_id || null,
             party_name: payload.party_name || "Walk-in Customer",
-            invoice_date: getLocalDateString(),
-            due_date: null,
-            subtotal: payload.subtotal || 22.0,
+            invoice_date: payload.invoice_date || getLocalDateString(),
+            due_date: payload.due_date || "",
+            subtotal: payload.subtotal ?? 0,
             discount_amount: payload.discount_amount || 0,
-            tax_amount: payload.tax_amount || 3.96,
-            total_amount: payload.total_amount || 25.96,
-            paid_amount: payload.paid_amount || payload.total_amount || 25.96,
+            tax_amount: payload.tax_amount ?? 0,
+            total_amount: payload.total_amount ?? 0,
+            paid_amount: payload.paid_amount ?? payload.total_amount ?? 0,
             payment_method: payload.payment_method || "CASH",
             status: "PAID" as const,
-            invoice_type: "SALE" as const,
+            invoice_type: payload.invoice_type || "SALE",
             notes: payload.notes || "Counter POS Sale",
             reference: payload.reference || null,
             created_at: now,
@@ -711,6 +744,9 @@ export function initBrowserMock() {
             invoice_id: invoice.id,
             item_id: it.item_id,
             item_name: it.item_name,
+            brand: mockItems.find(item => item.id === it.item_id)?.brand,
+            size: mockItems.find(item => item.id === it.item_id)?.size,
+            is_additional_charge: Boolean(it.is_additional_charge),
             sku: it.sku || "SKU-001",
             quantity: it.quantity,
             unit: it.unit,
@@ -719,7 +755,7 @@ export function initBrowserMock() {
             tax_rate: it.tax_rate,
             line_total: it.line_total,
           }));
-          return { invoice, items };
+          return rememberBill({ invoice, items });
         }
         case "get_dashboard_summary":
           return mockSummary;

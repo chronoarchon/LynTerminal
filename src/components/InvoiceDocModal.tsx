@@ -1,3 +1,4 @@
+import { displayDate } from "../utils/dateUtils";
 import React, { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -10,8 +11,8 @@ import {
   Copy,
   Check,
 } from "lucide-react";
-import { jsPDF } from "jspdf";
-import { safeHtml2Canvas } from "../utils/safeHtml2Canvas";
+import { invoicePdf } from "../utils/invoicePdf";
+import { billItemName, formatQuantity } from "../utils/billDisplay";
 import { printPdfDocument } from "../utils/printPdf";
 import type { InvoiceDetail, Settings } from "../types";
 import { api } from "../services/api";
@@ -51,6 +52,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
     gross: chargeGrossBeforeDiscount(item.unit_price, item.quantity, item.tax_rate, isInclusiveSale),
   }));
   const itemsTotalBeforeDiscount = Math.round((totalBeforeDiscount - chargeRows.reduce((sum, row) => sum + row.gross, 0)) * 100) / 100;
+  const balanceDue = Math.max(0, invoice.total_amount - invoice.paid_amount);
   const [docFormat, setDocFormat] = useState<"58mm" | "80mm" | "A4">(() => {
     if (settings.paper_width === "58mm" || settings.paper_width === "80mm" || settings.paper_width === "A4") {
       return settings.paper_width;
@@ -80,74 +82,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const generatePdfObject = async (): Promise<jsPDF | null> => {
-    if (!docRef.current) return null;
-    const element = docRef.current;
-    const canvas = await safeHtml2Canvas(element, {
-      scale: 2,
-      useCORS: true,
-      logging: false,
-      backgroundColor: "#FFFFFF",
-      scrollY: 0,
-      scrollX: 0,
-    });
-
-    let pdf: jsPDF;
-
-    if (docFormat === "58mm" || docFormat === "80mm") {
-      // Continuous thermal slip format (58mm 2-inch or 80mm 3-inch)
-      const imgWidth = docFormat === "58mm" ? 58 : 80;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
-      pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: [imgWidth, Math.max(80, imgHeight + 4)],
-      });
-      const imgData = canvas.toDataURL("image/png");
-      pdf.addImage(imgData, "PNG", 0, 2, imgWidth, imgHeight);
-    } else {
-      // A4 Commercial Tax Invoice format (210mm x 297mm)
-      pdf = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
-
-      const pageWidth = 210;
-      const pageHeight = 297;
-      const margin = 7;
-      const usableHeight = pageHeight - margin * 2;
-      const printWidth = pageWidth - margin * 2;
-      const printHeight = (canvas.height * printWidth) / canvas.width;
-      const imgData = canvas.toDataURL("image/png");
-
-      if (printHeight <= usableHeight) {
-        pdf.addImage(imgData, "PNG", margin, margin, printWidth, printHeight);
-      } else if (printHeight <= usableHeight * 1.15) {
-        // Fit near-single-page A4 receipts onto 1 page cleanly without orphan footer slices
-        const scale = usableHeight / printHeight;
-        const scaledWidth = printWidth * scale;
-        const xOffset = (pageWidth - scaledWidth) / 2;
-        pdf.addImage(imgData, "PNG", xOffset, margin, scaledWidth, usableHeight);
-      } else {
-        // Multi-page slicing for bills with many line items
-        let heightLeft = printHeight;
-        let position = margin;
-        let page = 1;
-
-        while (heightLeft > 0) {
-          if (page > 1) {
-            pdf.addPage();
-          }
-          pdf.addImage(imgData, "PNG", margin, position, printWidth, printHeight);
-          heightLeft -= usableHeight;
-          position -= usableHeight;
-          page++;
-        }
-      }
-    }
-    return pdf;
-  };
+  const generatePdfObject = () => docRef.current ? invoicePdf(docRef.current, docFormat) : null;
 
   const handlePrint = async () => {
     try {
@@ -188,23 +123,9 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
       setIsExporting(true);
 
       const fileName = docFormat === "A4" ? invoice.invoice_number : `${invoice.invoice_number}-${docFormat}`;
-      let savedPath = "";
-      if (docFormat === "A4") {
-        try {
-          savedPath = await api.exportInvoicePdf(invoice.id);
-        } catch (err) {
-          console.warn("Backend vector PDF export fallback to canvas:", err);
-        }
-      }
-
       const pdf = await generatePdfObject();
       if (!pdf) throw new Error("Could not synthesize invoice layout");
-
-      if (!savedPath) {
-        const arrayBuffer = pdf.output("arraybuffer");
-        const uint8Array = new Uint8Array(arrayBuffer);
-        savedPath = await api.saveInvoicePdfFile(fileName, uint8Array);
-      }
+      const savedPath = await api.saveInvoicePdfFile(fileName, new Uint8Array(pdf.output("arraybuffer")));
 
       pdf.save(`${fileName}.pdf`);
 
@@ -256,7 +177,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   </span>
                 </div>
                 <span className="text-[11px] text-neutral-500 font-mono truncate block">
-                  {invoice.invoice_date} · {invoice.payment_method}
+                  {displayDate(invoice.invoice_date)} · {invoice.payment_method}
                 </span>
               </div>
             </div>
@@ -328,7 +249,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                         total_amount: invoice.total_amount,
                         paid_amount: invoice.paid_amount,
                         items: items.map((it) => ({
-                          name: it.item_name,
+                          name: billItemName(it),
                           quantity: it.quantity,
                           unit_price: it.unit_price,
                           line_total: it.line_total,
@@ -452,7 +373,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-500">DATE:</span>
-                  <span>{invoice.invoice_date}</span>
+                  <span>{displayDate(invoice.invoice_date)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-neutral-500">CUSTOMER:</span>
@@ -464,6 +385,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   <span className="text-neutral-500">METHOD:</span>
                   <span>{invoice.payment_method}</span>
                 </div>
+                {invoice.due_date && balanceDue > 0 && <div className="text-xs">Due Date: {displayDate(invoice.due_date)}</div>}
                 {invoice.reference && (
                   <div className="flex justify-between">
                     <span className="text-neutral-500">REF:</span>
@@ -484,11 +406,11 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                     className="space-y-0.5 py-1.5 border-b border-solid border-black/10 last:border-0"
                   >
                     <div className="font-medium text-[11px] text-black leading-snug break-words">
-                      {item.item_name}
+                      {billItemName(item)}
                     </div>
                     <div className="flex justify-between items-center text-[11px] text-neutral-600">
                       <span className="shrink-0">
-                        {item.quantity} {item.unit} × {formatCurrency(item.unit_price)}
+                        {formatQuantity(item.quantity)} {item.unit} × {formatCurrency(item.unit_price)}
                       </span>
                       <span className="font-bold text-black font-mono shrink-0 ml-2">
                         {formatCurrency(item.line_total)}
@@ -539,18 +461,20 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   </span>
                 </div>
                 <div className="flex justify-between text-[11px] text-neutral-600 pt-0.5">
-                  <span>
-                    {invoice.payment_method.toLowerCase().includes("cash") &&
-                    !invoice.payment_method.toLowerCase().includes("split")
-                      ? "Cash Received:"
-                      : "Amount Paid:"}
-                  </span>
+                  <span>Amount Paid:</span>
                   <span className="font-mono">
                     {formatCurrency(invoice.paid_amount)}
                   </span>
                 </div>
+                {balanceDue > 0 && (
+                  <div className="flex justify-between gap-2 font-bold text-rose-700">
+                    <span>Balance Due</span>
+                    <span>{formatCurrency(balanceDue)}</span>
+                  </div>
+                )}
               </div>
 
+              {invoice.notes && <p className="whitespace-pre-wrap break-words">{invoice.notes}</p>}
               {/* Footer Terms */}
               <div className="text-center text-[10px] text-neutral-500 space-y-1 pt-2 font-sans border-t border-solid border-black/15">
                 <p>
@@ -570,7 +494,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
             <div
               ref={docRef}
               data-printable="true"
-              className="mx-auto w-full max-w-2xl bg-white p-8 sm:p-10 pb-12 rounded-3xl shadow-lg border border-black/[0.08] text-[#1D1D1F] select-text my-2"
+              className="invoice-a4 mx-auto w-full max-w-2xl bg-white p-8 sm:p-10 pb-12 rounded-3xl shadow-lg border border-black/[0.08] text-[#1D1D1F] select-text my-2"
             >
               {/* Top Business & Invoice Title */}
               <div className="flex justify-between items-start pb-4 border-b border-black/[0.08] print-avoid-break">
@@ -623,7 +547,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                     {invoice.invoice_number}
                   </div>
                   <div className="text-xs text-[#86868B] mt-1">
-                    Date: {invoice.invoice_date}
+                    Date: {displayDate(invoice.invoice_date)}
                   </div>
                   <div className="text-xs text-[#86868B] mt-0.5">
                     Status: <span className="font-bold text-emerald-600">{invoice.status}</span>
@@ -632,7 +556,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
               </div>
 
               {/* Bill To */}
-              <div className="py-5 border-b border-black/[0.08]">
+              <div className="py-5 border-b border-black/[0.08] print-avoid-break">
                 <div className="text-[11px] font-semibold text-[#86868B] uppercase tracking-wider">
                   Billed To
                 </div>
@@ -642,6 +566,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                 <div className="text-xs text-[#86868B] mt-0.5">
                   Payment Method: {invoice.payment_method}
                 </div>
+                {invoice.due_date && balanceDue > 0 && <div className="text-xs">Due Date: {displayDate(invoice.due_date)}</div>}
                 {invoice.reference && (
                   <div className="text-xs text-[#86868B]">
                     Transaction Ref: {invoice.reference}
@@ -665,14 +590,14 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                       <tr key={item.id || idx} className="hover:bg-black/[0.01]">
                         <td className="py-3 pr-3 align-top">
                           <div className="font-medium text-[#1D1D1F] leading-snug break-words">
-                            {item.item_name}
+                            {billItemName(item)}
                           </div>
                         </td>
                         <td className="py-3 px-2 text-center font-mono text-[#6E6E73] align-top whitespace-nowrap">
                           {formatCurrency(item.unit_price)}
                         </td>
                         <td className="py-3 px-2 text-center font-mono text-[#6E6E73] align-top whitespace-nowrap">
-                          {item.quantity} {item.unit}
+                          {formatQuantity(item.quantity)} {item.unit}
                         </td>
                         <td className="py-3 pl-2 text-right font-mono font-semibold text-[#1D1D1F] align-top whitespace-nowrap">
                           {formatCurrency(item.line_total)}
@@ -683,6 +608,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                 </table>
               </div>
 
+              {invoice.notes && <p className="print-avoid-break mb-3 text-xs whitespace-pre-wrap break-words">{invoice.notes}</p>}
               {/* Totals & Terms */}
               <div className="pt-4 border-t border-black/[0.08] flex justify-between items-start gap-6 print-avoid-break">
                 <div className="flex-1 max-w-xs space-y-3">
@@ -698,7 +624,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   </div>
                 </div>
 
-                <div className="w-56 space-y-2 text-xs shrink-0">
+                <div className="w-64 space-y-2 text-xs shrink-0 print-avoid-break">
                   {showTaxBreakdown && <div className="flex justify-between text-[#6E6E73]">
                     <span>{chargeRows.length ? "Items total" : hasGrossDiscount ? "Total before discount" : isInclusiveSale ? "Taxable subtotal" : "Subtotal"}</span>
                     <span className="font-mono">
@@ -733,7 +659,7 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   </div>}
                   <div className="flex justify-between items-baseline pt-2 border-t border-black/[0.08] text-sm font-bold text-[#1D1D1F]">
                     <span>Grand Total</span>
-                    <span className="text-xl font-mono font-extrabold text-black">
+                    <span className="text-base font-mono font-extrabold text-black">
                       {formatCurrency(invoice.total_amount)}
                     </span>
                   </div>
@@ -743,6 +669,12 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                       {formatCurrency(invoice.paid_amount)}
                     </span>
                   </div>
+                  {balanceDue > 0 && (
+                    <div className="flex justify-between gap-2 font-bold text-rose-700">
+                      <span>Balance Due</span>
+                      <span>{formatCurrency(balanceDue)}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 

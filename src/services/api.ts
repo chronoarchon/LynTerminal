@@ -82,6 +82,8 @@ export const api = {
   listInvoices: (invoiceType?: string, status?: string, search?: string) =>
     invoke<Invoice[]>("list_invoices", { invoiceType, status, search }),
   getInvoice: (id: string) => invoke<InvoiceDetail>("get_invoice", { id }),
+  updateInvoiceDetails: (id: string, partyName: string, dueDate: string, notes: string) =>
+    invoke<void>("update_invoice_details", { id, partyName, dueDate, notes }),
   deleteInvoice: (id: string) => invoke<boolean>("delete_invoice", { id }),
   voidOrDeleteInvoice: (invoiceId: string, action: "RETURN" | "CANCEL", reason: string) =>
     invoke<boolean>("void_or_delete_invoice", { invoiceId, action, reason }),

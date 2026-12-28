@@ -1,3 +1,5 @@
+import { formatQuantity } from "../utils/billDisplay";
+import { displayDateTime } from "../utils/dateUtils";
 import React, { useState, useMemo } from "react";
 import {
   Search,
@@ -100,7 +102,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       const match = findItemByBarcodeOrSku(items, clean);
       if (match) {
         playScanFeedbackTone(true);
-        toast({ message: `Found "${match.name}" (${match.stock_quantity} ${match.unit})`, type: "info" });
+        toast({ message: `Found "${match.name}" (${formatQuantity(match.stock_quantity)} ${match.unit})`, type: "info" });
       } else {
         playScanFeedbackTone(false);
         toast({ message: `No product matched barcode "${clean}"`, type: "info" });
@@ -127,7 +129,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         item.name.toLowerCase().includes(term) ||
         item.sku.toLowerCase().includes(term) ||
         item.barcode.toLowerCase().includes(term) ||
-        (item.brand && item.brand.toLowerCase().includes(term))
+        (item.brand && item.brand.toLowerCase().includes(term)) ||
+        item.size?.toLowerCase().includes(term) ||
+        item.category.toLowerCase().includes(term)
       );
     });
   }, [items, searchTerm, selectedCategory, selectedGodown]);
@@ -336,7 +340,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             Inventory & Stock
           </h1>
           <p className="text-xs text-[#86868B] mt-0.5">
-            {items.length} products cataloged across warehouse locations
+            {formatQuantity(items.length)} products cataloged across warehouse locations
           </p>
         </div>
 
@@ -346,11 +350,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             onClick={() => {
               downloadCsv(
                 `inventory-${getLocalDateString()}`,
-                ["Name", "SKU", "Barcode", "Category", "Godown", "Unit", "Purchase Price", "Sale Price", "Tax Rate %", "Stock Qty", "Min Alert"],
+                ["Name", "SKU", "Barcode", "Brand", "Size", "Category", "Godown", "Unit", "Purchase Price", "Sale Price", "Tax Rate %", "Stock Qty", "Min Alert"],
                 filteredItems.map((it) => [
                   it.name,
                   it.sku,
                   it.barcode || "",
+                  it.brand || "",
+                  it.size || "",
                   it.category,
                   it.godown,
                   it.unit,
@@ -361,7 +367,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   it.min_stock_alert,
                 ])
               );
-              toast({ message: `Exported ${filteredItems.length} inventory items`, type: "success" });
+              toast({ message: `Exported ${formatQuantity(filteredItems.length)} inventory items`, type: "success" });
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-[#1D1D1F] text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
           >
@@ -441,12 +447,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       <ResultsPagination {...pagination} />
 
-      {showTable && <div className="apple-card rounded-2xl overflow-hidden shadow-2xs">
+      {showTable && <div className="apple-card rounded-2xl overflow-x-auto shadow-2xs">
         <table className="w-full text-xs text-left">
           <thead>
             <tr className="border-b border-black/[0.06] bg-[#FBFBFC] text-[#86868B] font-semibold text-[11px]">
               <th className="py-3 px-4">Product</th>
               <th className="py-3 px-3">SKU / Barcode</th>
+              <th className="py-3 px-3">Brand</th>
               <th className="py-3 px-3">Category</th>
               <th className="py-3 px-3 text-right">Cost</th>
               <th className="py-3 px-3 text-right">Price</th>
@@ -473,6 +480,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <div className="text-[10px] text-[#86868B]">{item.barcode}</div>
                     )}
                   </td>
+                  <td className="py-3 px-3 text-xs text-neutral-700">{item.brand || "—"}</td>
                   <td className="py-3.5 px-3">
                     <span className="px-2 py-0.5 rounded-md bg-black/[0.04] text-[11px] font-medium text-[#6E6E73]">
                       {item.category}
@@ -492,7 +500,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           : "bg-[#34C759]/10 text-[#34C759]"
                       }`}
                     >
-                      {item.stock_quantity} {item.unit}
+                      {formatQuantity(item.stock_quantity)} {item.unit}
                     </span>
                   </td>
                   {settings.enable_godowns && (
@@ -554,7 +562,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     {item.name}
                   </div>
                   <div className="text-[10px] text-[#86868B] font-mono mt-0.5">
-                    {item.sku || "No SKU"} · {item.category}
+                    {[item.sku || "No SKU", item.brand, item.category, item.size && `Size: ${item.size}`].filter(Boolean).join(" · ")}
                   </div>
                 </div>
                 <span
@@ -562,7 +570,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     isLow ? "bg-[#FF3B30]/10 text-[#FF3B30]" : "bg-[#34C759]/10 text-[#34C759]"
                   }`}
                 >
-                  {item.stock_quantity} {item.unit}
+                  {formatQuantity(item.stock_quantity)} {item.unit}
                 </span>
               </div>
 
@@ -819,7 +827,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </label>
                   <input
                     type="text"
-                    placeholder="Optional"
+                    placeholder="e.g. 1 3/4"
                     value={formSize}
                     onChange={(e) => setFormSize(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
@@ -871,7 +879,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <div className="p-3 rounded-xl bg-white border border-black/[0.08] text-xs flex justify-between items-center">
                 <span className="text-neutral-400">Current Stock:</span>
                 <span className="font-mono font-bold text-black">
-                  {activeItem.stock_quantity} {activeItem.unit}
+                  {formatQuantity(activeItem.stock_quantity)} {activeItem.unit}
                 </span>
               </div>
 
@@ -960,7 +968,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {mov.movement_type} · {mov.reference_id}
                       </div>
                       <div className="text-[10px] text-neutral-400 mt-0.5">
-                        {new Date(mov.timestamp).toLocaleString()} · {mov.notes}
+                        {displayDateTime(mov.timestamp)} · {mov.notes}
                       </div>
                     </div>
 
@@ -970,10 +978,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           isPositive ? "text-emerald-400" : "text-red-400"
                         }`}
                       >
-                        {isPositive ? `+${mov.change_quantity}` : mov.change_quantity}
+                        {isPositive ? `+${formatQuantity(mov.change_quantity)}` : formatQuantity(mov.change_quantity)}
                       </span>
                       <div className="text-[10px] text-neutral-400 font-mono">
-                        Bal: {mov.quantity_after}
+                        Bal: {formatQuantity(mov.quantity_after)}
                       </div>
                     </div>
                   </div>
@@ -1022,7 +1030,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </div>
                 <div className="flex justify-between text-neutral-400">
                   <span>Restock Count:</span>
-                  <span className="font-bold text-black">{generatedPO.items_count} items</span>
+                  <span className="font-bold text-black">{formatQuantity(generatedPO.items_count)} items</span>
                 </div>
                 <div className="flex justify-between text-neutral-400">
                   <span>Estimated Total:</span>
@@ -1089,7 +1097,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   }}
                   options={items.map((it) => ({
                     value: it.id,
-                    label: `${it.name} (${it.stock_quantity} ${it.unit} in ${it.godown})`,
+                    label: `${it.name} (${formatQuantity(it.stock_quantity)} ${it.unit} in ${it.godown})`,
                   }))}
                 />
               </div>

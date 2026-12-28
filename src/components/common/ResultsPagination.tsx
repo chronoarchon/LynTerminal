@@ -1,3 +1,4 @@
+import { formatQuantity } from "../../utils/billDisplay";
 import { useState } from "react";
 
 const PAGE_SIZE = 48;
@@ -40,7 +41,7 @@ export function ResultsPagination({ page, pageCount, first, last, total, setPage
   const buttonClass = "rounded-lg border border-black/10 bg-white px-2 py-1 hover:bg-neutral-100 disabled:opacity-40";
   return (
     <nav aria-label={`${itemLabel} pages`} className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs text-neutral-600">
-      <span aria-live="polite">{first}–{last} of {total} {itemLabel}</span>
+      <span aria-live="polite">{formatQuantity(first)}–{formatQuantity(last)} of {formatQuantity(total)} {itemLabel}</span>
       <div className="flex items-center gap-2">
         <button type="button" className={buttonClass} disabled={page === 1} onClick={() => setPage(page - 1)}>
           Previous

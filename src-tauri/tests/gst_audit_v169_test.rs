@@ -502,6 +502,8 @@ fn test_multicurrency_switch_reset_and_pdf_winansi() {
             tax_preset: "INDIA_GST".into(),
         },
         items: vec![InvoiceItem {
+            brand: None,
+            size: None,
             id: "i1".into(),
             invoice_id: "1".into(),
             item_id: None,

@@ -1,3 +1,4 @@
+import { displayDate } from "../utils/dateUtils";
 import React from "react";
 import {
   Plus,
@@ -54,11 +55,7 @@ export const Header: React.FC<HeaderProps> = ({
     return () => window.removeEventListener("lynterminal_logo_updated", handleLogoUpdate);
   }, []);
 
-  const today = new Date().toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  });
+  const today = displayDate(new Date());
 
   return (
     <header className="h-14 border-b border-black/[0.07] bg-white px-3 sm:px-6 flex items-center justify-between gap-2 select-none shrink-0 z-20 overflow-hidden">

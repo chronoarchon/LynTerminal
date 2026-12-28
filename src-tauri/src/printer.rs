@@ -51,6 +51,35 @@ pub fn sanitize_escpos_text(input: &str) -> String {
     out
 }
 
+pub(crate) fn bill_date(value: &str) -> String {
+    match value.get(..10).and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()) {
+        Some(day) => format!("{}{}", day.format("%d/%m/%Y"), &value[10..]),
+        None => value.to_owned(),
+    }
+}
+
+pub(crate) fn bill_number(value: f64, decimals: usize) -> String {
+    let raw = format!("{:.*}", decimals, value.abs());
+    let whole = raw.find('.').unwrap_or(raw.len());
+    let mut result = String::new();
+    if value.is_sign_negative() {
+        result.push('-');
+    }
+    for (i, digit) in raw[..whole].chars().enumerate() {
+        let remaining = whole - i;
+        if i > 0 && remaining >= 3 && remaining % 2 == 1 {
+            result.push(',');
+        }
+        result.push(digit);
+    }
+    result.push_str(&raw[whole..]);
+    result
+}
+
+pub(crate) fn bill_quantity(qty: f64) -> String {
+    bill_number(qty, 3).trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 pub fn currency_decimals(code: &str) -> usize {
     match code.trim().to_uppercase().as_str() {
         "JPY" | "KRW" | "VND" | "IDR" | "HUF" | "CLP" | "PYG" => 0,
@@ -86,7 +115,7 @@ fn pad_two_col(left: &str, right: &str, width: usize) -> String {
     }
 }
 
-fn wrap_text(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap_text(text: &str, width: usize) -> Vec<String> {
     let clean = sanitize_escpos_text(text);
     if clean.is_empty() {
         return vec![];
@@ -141,6 +170,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     let divider = "-".repeat(cols);
     let cur = escpos_currency_label(&settings.currency_symbol, &settings.currency_code);
     let dec = currency_decimals(&settings.currency_code);
+    let amount_text = |value| bill_number(value, dec);
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
 
     // Initialize printer
@@ -219,7 +249,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf.extend_from_slice(pad_two_col(doc_label, &payload.invoice_number, cols).as_bytes());
     buf.push(b'\n');
     buf.extend_from_slice(&ESC_BOLD_OFF);
-    buf.extend_from_slice(pad_two_col("Date:", &payload.invoice_date, cols).as_bytes());
+    buf.extend_from_slice(pad_two_col("Date:", &bill_date(&payload.invoice_date), cols).as_bytes());
     buf.push(b'\n');
     buf.extend_from_slice(pad_two_col("Party:", &payload.party_name, cols).as_bytes());
     buf.push(b'\n');
@@ -243,13 +273,9 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
             buf.extend_from_slice(name_line.as_bytes());
             buf.push(b'\n');
         }
-        let qty_str = if (item.quantity - item.quantity.round()).abs() < 0.001 {
-            format!("{:.0}", item.quantity)
-        } else {
-            format!("{:.2}", item.quantity)
-        };
-        let left_detail = format!("  {} x {}{:.prec$}", qty_str, cur, item.unit_price, prec = dec);
-        let right_amt = format!("{}{:.prec$}", cur, item.line_total, prec = dec);
+        let qty_str = bill_quantity(item.quantity);
+        let left_detail = format!("  {} x {}{}", qty_str, cur, bill_number(item.unit_price, dec));
+        let right_amt = format!("{}{}", cur, bill_number(item.line_total, dec));
         buf.extend_from_slice(pad_two_col(&left_detail, &right_amt, cols).as_bytes());
         buf.push(b'\n');
     }
@@ -275,22 +301,22 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     };
     let items_total = (subtotal_shown - charge_amounts.iter().sum::<f64>()).max(0.0);
     buf.extend_from_slice(
-        pad_two_col(if has_charges { "Items Total:" } else if has_gross_discount { "Before Discount:" } else { "Subtotal:" }, &format!("{}{:.prec$}", cur, if has_charges { items_total } else { subtotal_shown }, prec = dec), cols).as_bytes(),
+        pad_two_col(if has_charges { "Items Total:" } else if has_gross_discount { "Before Discount:" } else { "Subtotal:" }, &format!("{}{}", cur, amount_text(if has_charges { items_total } else { subtotal_shown })), cols).as_bytes(),
     );
     buf.push(b'\n');
     for (item, amount) in charge_items.iter().zip(charge_amounts.iter()) {
-        buf.extend_from_slice(pad_two_col(&format!("{}:", item.name), &format!("+{}{:.prec$}", cur, amount, prec = dec), cols).as_bytes());
+        buf.extend_from_slice(pad_two_col(&format!("{}:", item.name), &format!("+{}{}", cur, amount_text(*amount)), cols).as_bytes());
         buf.push(b'\n');
     }
     if has_charges {
-        buf.extend_from_slice(pad_two_col("Before Discount:", &format!("{}{:.prec$}", cur, subtotal_shown, prec = dec), cols).as_bytes());
+        buf.extend_from_slice(pad_two_col("Before Discount:", &format!("{}{}", cur, amount_text(subtotal_shown)), cols).as_bytes());
         buf.push(b'\n');
     }
     if payload.discount_amount.abs() >= 0.005 || has_gross_discount {
         let discount_shown = if has_gross_discount { payload.gross_discount_amount } else { payload.discount_amount };
         let discount_label = if has_gross_discount { format!("Discount ({:.2}%):", payload.discount_percent) } else { "Discount:".into() };
         buf.extend_from_slice(
-            pad_two_col(&discount_label, &format!("-{}{:.prec$}", cur, discount_shown, prec = dec), cols).as_bytes(),
+            pad_two_col(&discount_label, &format!("-{}{}", cur, amount_text(discount_shown)), cols).as_bytes(),
         );
         buf.push(b'\n');
     }
@@ -303,25 +329,25 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         if has_gst_heads {
             if cgst.abs() > 0.001 {
                 buf.extend_from_slice(
-                    pad_two_col("CGST:", &format!("{}{:.prec$}", cur, cgst, prec = dec), cols).as_bytes(),
+                    pad_two_col("CGST:", &format!("{}{}", cur, amount_text(cgst)), cols).as_bytes(),
                 );
                 buf.push(b'\n');
             }
             if sgst.abs() > 0.001 {
                 buf.extend_from_slice(
-                    pad_two_col("SGST:", &format!("{}{:.prec$}", cur, sgst, prec = dec), cols).as_bytes(),
+                    pad_two_col("SGST:", &format!("{}{}", cur, amount_text(sgst)), cols).as_bytes(),
                 );
                 buf.push(b'\n');
             }
             if igst.abs() > 0.001 {
                 buf.extend_from_slice(
-                    pad_two_col("IGST:", &format!("{}{:.prec$}", cur, igst, prec = dec), cols).as_bytes(),
+                    pad_two_col("IGST:", &format!("{}{}", cur, amount_text(igst)), cols).as_bytes(),
                 );
                 buf.push(b'\n');
             }
             if cess.abs() > 0.001 {
                 buf.extend_from_slice(
-                    pad_two_col("Cess:", &format!("{}{:.prec$}", cur, cess, prec = dec), cols).as_bytes(),
+                    pad_two_col("Cess:", &format!("{}{}", cur, amount_text(cess)), cols).as_bytes(),
                 );
                 buf.push(b'\n');
             }
@@ -332,7 +358,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
         } else {
             let tax_lbl = if has_gross_discount || has_charges { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
             buf.extend_from_slice(
-                pad_two_col(&tax_lbl, &format!("{}{:.prec$}", cur, payload.tax_amount, prec = dec), cols).as_bytes(),
+                pad_two_col(&tax_lbl, &format!("{}{}", cur, amount_text(payload.tax_amount)), cols).as_bytes(),
             );
             buf.push(b'\n');
         }
@@ -340,7 +366,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     if payload.round_off.abs() >= 0.005 {
         let sign = if payload.round_off >= 0.0 { "+" } else { "-" };
         buf.extend_from_slice(
-            pad_two_col("Round Off:", &format!("{}{}{:.prec$}", sign, cur, payload.round_off.abs(), prec = dec), cols).as_bytes(),
+            pad_two_col("Round Off:", &format!("{}{}{}", sign, cur, amount_text(payload.round_off.abs())), cols).as_bytes(),
         );
         buf.push(b'\n');
     }
@@ -351,20 +377,20 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf.extend_from_slice(&ESC_BOLD_ON);
     buf.extend_from_slice(&ESC_SIZE_DOUBLE_H);
     buf.extend_from_slice(
-        pad_two_col("TOTAL:", &format!("{}{:.prec$}", cur, payload.total_amount, prec = dec), cols).as_bytes(),
+        pad_two_col("TOTAL:", &format!("{}{}", cur, amount_text(payload.total_amount)), cols).as_bytes(),
     );
     buf.push(b'\n');
     buf.extend_from_slice(&ESC_SIZE_NORMAL);
     buf.extend_from_slice(&ESC_BOLD_OFF);
 
     buf.extend_from_slice(
-        pad_two_col("Paid:", &format!("{}{:.prec$}", cur, payload.paid_amount, prec = dec), cols).as_bytes(),
+        pad_two_col("Paid:", &format!("{}{}", cur, amount_text(payload.paid_amount)), cols).as_bytes(),
     );
     buf.push(b'\n');
     let due = (payload.total_amount - payload.paid_amount).max(0.0);
-    if !is_credit_note && due >= 0.01 {
+    if !is_credit_note && due > 0.0 {
         buf.extend_from_slice(
-            pad_two_col("Balance Due:", &format!("{}{:.prec$}", cur, due, prec = dec), cols).as_bytes(),
+            pad_two_col("Balance Due:", &format!("{}{}", cur, amount_text(due)), cols).as_bytes(),
         );
         buf.push(b'\n');
     }
@@ -882,8 +908,11 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
 }
 
 #[tauri::command]
-pub fn list_printers() -> Result<Vec<PrinterDeviceInfo>, String> {
-    list_printers_internal()
+pub async fn list_printers() -> Result<Vec<PrinterDeviceInfo>, String> {
+    // Windows printer discovery waits on PowerShell and the spooler.
+    tauri::async_runtime::spawn_blocking(list_printers_internal)
+        .await
+        .map_err(|e| format!("Printer discovery failed: {e}"))?
 }
 
 #[tauri::command]

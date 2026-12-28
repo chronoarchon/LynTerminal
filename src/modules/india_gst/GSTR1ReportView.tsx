@@ -1,3 +1,5 @@
+import { formatQuantity } from "../../utils/billDisplay";
+import { formatAmount } from "../../context/CurrencyContext";
 import React, { useState, useEffect, useRef } from "react";
 import {
   FileText,
@@ -15,7 +17,7 @@ import { gstApi } from "./gstApi";
 import { generateGstr1PortalJson, generateGstr1Csv } from "./gstUtils";
 import { buildGstr1AuditPdf } from "./gstPdfReports";
 import { printPdfDocument } from "../../utils/printPdf";
-import { formatLocalDate } from "../../utils/dateUtils";
+import { displayDate, formatLocalDate } from "../../utils/dateUtils";
 import { useAppleDialog } from "../../components/common/AppleDialog";
 
 export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = true }) => {
@@ -82,7 +84,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
       toast({
         message: isFullMonth
           ? "Full-month GSTR-1 JSON downloaded. Ready for GST Portal review."
-          : `Partial GSTR-1 JSON (${startDate} to ${endDate}) downloaded. Select the full month before portal filing.`,
+          : `Partial GSTR-1 JSON (${displayDate(startDate)} to ${displayDate(endDate)}) downloaded. Select the full month before portal filing.`,
         type: isFullMonth ? "success" : "info",
       });
     } catch (e) {
@@ -241,42 +243,42 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
           <div className="p-3.5 rounded-2xl bg-white border border-black/[0.06] shadow-xs">
             <div className="text-[11px] font-medium text-neutral-500">Gross Turnover</div>
             <div className="text-base font-bold font-mono text-black mt-0.5">
-              ₹{reportData.total_turnover.toFixed(2)}
+              ₹{formatAmount(reportData.total_turnover)}
             </div>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-white border border-black/[0.06] shadow-xs">
             <div className="text-[11px] font-medium text-neutral-500">Taxable Value</div>
             <div className="text-base font-bold font-mono text-black mt-0.5">
-              ₹{reportData.total_taxable.toFixed(2)}
+              ₹{formatAmount(reportData.total_taxable)}
             </div>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-white border border-black/[0.06] shadow-xs">
             <div className="text-[11px] font-medium text-neutral-500">Integrated (IGST)</div>
             <div className="text-base font-bold font-mono text-[#FF9500] mt-0.5">
-              ₹{reportData.total_igst.toFixed(2)}
+              ₹{formatAmount(reportData.total_igst)}
             </div>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-white border border-black/[0.06] shadow-xs">
             <div className="text-[11px] font-medium text-neutral-500">Central (CGST)</div>
             <div className="text-base font-bold font-mono text-[#34C759] mt-0.5">
-              ₹{reportData.total_cgst.toFixed(2)}
+              ₹{formatAmount(reportData.total_cgst)}
             </div>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-white border border-black/[0.06] shadow-xs">
             <div className="text-[11px] font-medium text-neutral-500">State (SGST)</div>
             <div className="text-base font-bold font-mono text-[#34C759] mt-0.5">
-              ₹{reportData.total_sgst.toFixed(2)}
+              ₹{formatAmount(reportData.total_sgst)}
             </div>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-white border border-black/[0.06] shadow-xs">
             <div className="text-[11px] font-medium text-neutral-500">Total Tax Liability</div>
             <div className="text-base font-bold font-mono text-[#FF3B30] mt-0.5">
-              ₹{(reportData.total_igst + reportData.total_cgst + reportData.total_sgst + reportData.total_cess).toFixed(2)}
+              ₹{formatAmount(reportData.total_igst + reportData.total_cgst + reportData.total_sgst + reportData.total_cess)}
             </div>
           </div>
         </div>
@@ -388,13 +390,13 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                         <td className="py-2 px-3 font-bold text-black">{inv.customer_gstin}</td>
                         <td className="py-2 px-3 font-sans font-medium text-black">{inv.customer_name}</td>
                         <td className="py-2 px-2 font-bold">{inv.invoice_number}</td>
-                        <td className="py-2 px-2 text-neutral-600 font-sans">{inv.invoice_date}</td>
-                        <td className="py-2 px-2 text-right font-bold text-black">₹{inv.invoice_value.toFixed(2)}</td>
+                        <td className="py-2 px-2 text-neutral-600 font-sans">{displayDate(inv.invoice_date)}</td>
+                        <td className="py-2 px-2 text-right font-bold text-black">₹{formatAmount(inv.invoice_value)}</td>
                         <td className="py-2 px-2 font-sans text-neutral-600">{inv.place_of_supply}</td>
-                        <td className="py-2 px-2 text-right font-semibold">₹{inv.taxable_value.toFixed(2)}</td>
-                        <td className="py-2 px-2 text-right text-[#FF9500]">₹{inv.igst_amount.toFixed(2)}</td>
-                        <td className="py-2 px-2 text-right text-[#34C759]">₹{inv.cgst_amount.toFixed(2)}</td>
-                        <td className="py-2 px-3 text-right text-[#34C759]">₹{inv.sgst_amount.toFixed(2)}</td>
+                        <td className="py-2 px-2 text-right font-semibold">₹{formatAmount(inv.taxable_value)}</td>
+                        <td className="py-2 px-2 text-right text-[#FF9500]">₹{formatAmount(inv.igst_amount)}</td>
+                        <td className="py-2 px-2 text-right text-[#34C759]">₹{formatAmount(inv.cgst_amount)}</td>
+                        <td className="py-2 px-3 text-right text-[#34C759]">₹{formatAmount(inv.sgst_amount)}</td>
                       </tr>
                     ))
                   )}
@@ -427,10 +429,10 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                       <tr key={idx} className="hover:bg-neutral-50/60 font-mono">
                         <td className="py-2.5 px-4 font-sans font-semibold text-black">{item.place_of_supply}</td>
                         <td className="py-2.5 px-3 text-center font-bold text-black">{item.tax_rate}%</td>
-                        <td className="py-2.5 px-3 text-right font-bold">₹{item.taxable_value.toFixed(2)}</td>
-                        <td className="py-2.5 px-3 text-right text-[#FF9500]">₹{item.igst_amount.toFixed(2)}</td>
-                        <td className="py-2.5 px-3 text-right text-[#34C759]">₹{item.cgst_amount.toFixed(2)}</td>
-                        <td className="py-2.5 px-4 text-right text-[#34C759]">₹{item.sgst_amount.toFixed(2)}</td>
+                        <td className="py-2.5 px-3 text-right font-bold">₹{formatAmount(item.taxable_value)}</td>
+                        <td className="py-2.5 px-3 text-right text-[#FF9500]">₹{formatAmount(item.igst_amount)}</td>
+                        <td className="py-2.5 px-3 text-right text-[#34C759]">₹{formatAmount(item.cgst_amount)}</td>
+                        <td className="py-2.5 px-4 text-right text-[#34C759]">₹{formatAmount(item.sgst_amount)}</td>
                       </tr>
                     ))
                   )}
@@ -464,11 +466,11 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                       <tr key={idx} className="hover:bg-neutral-50/60 font-mono">
                         <td className="py-2 px-4 font-sans font-medium text-black">{inv.customer_name}</td>
                         <td className="py-2 px-3 font-bold">{inv.invoice_number}</td>
-                        <td className="py-2 px-3 font-sans text-neutral-600">{inv.invoice_date}</td>
-                        <td className="py-2 px-3 text-right font-bold text-black">₹{inv.invoice_value.toFixed(2)}</td>
+                        <td className="py-2 px-3 font-sans text-neutral-600">{displayDate(inv.invoice_date)}</td>
+                        <td className="py-2 px-3 text-right font-bold text-black">₹{formatAmount(inv.invoice_value)}</td>
                         <td className="py-2 px-3 font-sans text-neutral-600">{inv.place_of_supply}</td>
-                        <td className="py-2 px-3 text-right font-semibold">₹{inv.taxable_value.toFixed(2)}</td>
-                        <td className="py-2 px-4 text-right text-[#FF9500]">₹{inv.igst_amount.toFixed(2)}</td>
+                        <td className="py-2 px-3 text-right font-semibold">₹{formatAmount(inv.taxable_value)}</td>
+                        <td className="py-2 px-4 text-right text-[#FF9500]">₹{formatAmount(inv.igst_amount)}</td>
                       </tr>
                     ))
                   )}
@@ -505,12 +507,12 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                         <td className="py-2.5 px-3 font-bold text-black">{hsn.hsn_code}</td>
                         <td className="py-2.5 px-3 font-sans font-medium text-black">{hsn.description}</td>
                         <td className="py-2.5 px-2 text-center text-neutral-500 font-bold">{hsn.uqc}</td>
-                        <td className="py-2.5 px-2 text-right">{hsn.total_quantity}</td>
-                        <td className="py-2.5 px-3 text-right font-bold text-black">₹{hsn.total_value.toFixed(2)}</td>
-                        <td className="py-2.5 px-3 text-right font-semibold">₹{hsn.taxable_value.toFixed(2)}</td>
-                        <td className="py-2.5 px-2 text-right text-[#FF9500]">₹{hsn.igst_amount.toFixed(2)}</td>
-                        <td className="py-2.5 px-2 text-right text-[#34C759]">₹{hsn.cgst_amount.toFixed(2)}</td>
-                        <td className="py-2.5 px-3 text-right text-[#34C759]">₹{hsn.sgst_amount.toFixed(2)}</td>
+                        <td className="py-2.5 px-2 text-right">{formatQuantity(hsn.total_quantity)}</td>
+                        <td className="py-2.5 px-3 text-right font-bold text-black">₹{formatAmount(hsn.total_value)}</td>
+                        <td className="py-2.5 px-3 text-right font-semibold">₹{formatAmount(hsn.taxable_value)}</td>
+                        <td className="py-2.5 px-2 text-right text-[#FF9500]">₹{formatAmount(hsn.igst_amount)}</td>
+                        <td className="py-2.5 px-2 text-right text-[#34C759]">₹{formatAmount(hsn.cgst_amount)}</td>
+                        <td className="py-2.5 px-3 text-right text-[#34C759]">₹{formatAmount(hsn.sgst_amount)}</td>
                       </tr>
                     ))
                   )}
@@ -537,9 +539,9 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                       <td className="py-3 px-4 font-sans font-medium text-black">{doc.doc_type}</td>
                       <td className="py-3 px-3 font-bold">{doc.from_serial}</td>
                       <td className="py-3 px-3 font-bold">{doc.to_serial}</td>
-                      <td className="py-3 px-3 text-center">{doc.total_count}</td>
-                      <td className="py-3 px-3 text-center text-neutral-400">{doc.cancelled_count}</td>
-                      <td className="py-3 px-4 text-center font-bold text-[#34C759]">{doc.net_count}</td>
+                      <td className="py-3 px-3 text-center">{formatQuantity(doc.total_count)}</td>
+                      <td className="py-3 px-3 text-center text-neutral-400">{formatQuantity(doc.cancelled_count)}</td>
+                      <td className="py-3 px-4 text-center font-bold text-[#34C759]">{formatQuantity(doc.net_count)}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -1,3 +1,5 @@
+import { displayDate } from "../utils/dateUtils";
+import { formatQuantity } from "../utils/billDisplay";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Item, Party } from "../types";
 import { CHIME_KEY, READ_ALERTS_KEY, REMINDERS_KEY, parseReadAlerts, parseReminders, reminderDueAt, reminderStatus, type Reminder } from "../utils/reminders";
@@ -87,9 +89,9 @@ export function useNotifications(items: Item[], parties: Party[], enabled: boole
     catch { setError("Audio is unavailable on this device."); }
   };
   const alerts = useMemo<BusinessAlert[]>(() => [
-    ...items.filter((item) => item.stock_quantity <= (item.min_stock_level ?? item.min_stock_alert)).map((item) => ({ id: `stock:${item.id}:${item.stock_quantity}:${item.min_stock_level ?? item.min_stock_alert}`, title: `Low stock: ${item.name}`, detail: `${item.stock_quantity} ${item.unit} remaining · Minimum ${item.min_stock_level ?? item.min_stock_alert}`, tab: "inventory" as const })),
+    ...items.filter((item) => item.stock_quantity <= (item.min_stock_level ?? item.min_stock_alert)).map((item) => ({ id: `stock:${item.id}:${item.stock_quantity}:${item.min_stock_level ?? item.min_stock_alert}`, title: `Low stock: ${item.name}`, detail: `${formatQuantity(item.stock_quantity)} ${item.unit} remaining · Minimum ${formatQuantity(item.min_stock_level ?? item.min_stock_alert)}`, tab: "inventory" as const })),
     ...parties.filter((party) => party.current_balance > 0).map((party) => ({ id: `credit:${party.id}:${party.current_balance}`, title: `Payment pending: ${party.name}`, detail: String(party.current_balance), tab: "credit_ledger" as const })),
-    ...reminders.filter((reminder) => !reminder.completed).sort((a, b) => reminderDueAt(a) - reminderDueAt(b)).map((reminder) => ({ id: `reminder:${reminder.id}:${reminderStatus(reminder, now)}`, title: reminder.title, detail: `${reminderStatus(reminder, now)} · ${reminder.date} ${reminder.time}${reminder.note ? ` · ${reminder.note}` : ""}`, reminderId: reminder.id })),
+    ...reminders.filter((reminder) => !reminder.completed).sort((a, b) => reminderDueAt(a) - reminderDueAt(b)).map((reminder) => ({ id: `reminder:${reminder.id}:${reminderStatus(reminder, now)}`, title: reminder.title, detail: `${reminderStatus(reminder, now)} · ${displayDate(reminder.date)} ${reminder.time}${reminder.note ? ` · ${reminder.note}` : ""}`, reminderId: reminder.id })),
   ], [items, parties, reminders, now]);
   const unreadCount = alerts.filter((alert) => !readIds.includes(alert.id)).length;
   const markAllRead = () => { const next = alerts.map((alert) => alert.id); if (write(READ_ALERTS_KEY, next)) setReadIds(next); };

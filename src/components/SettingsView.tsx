@@ -1,3 +1,5 @@
+import { formatQuantity } from "../utils/billDisplay";
+import { displayDate, displayDateTime } from "../utils/dateUtils";
 import React, { useState, useEffect, useRef } from "react";
 import {
   Save,
@@ -26,7 +28,7 @@ import type { Settings, BackupInfo, AuthState, PrinterDeviceInfo } from "../type
 import { api } from "../services/api";
 import { AppleSelect } from "./common/AppleSelect";
 import { useAppleDialog } from "./common/AppleDialog";
-import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
+import { formatAmount, useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
 import type { GstSettings } from "../modules/india_gst/gstTypes";
 import { gstApi } from "../modules/india_gst/gstApi";
 import { INDIAN_STATES } from "../modules/india_gst/gstUtils";
@@ -258,7 +260,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     const openSoftwareUpdate = () => {
       setActiveCategory("security");
-      requestAnimationFrame(() => document.getElementById("software-update")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      requestAnimationFrame(() => document.getElementById("software-update")?.scrollIntoView({ behavior: "instant", block: "start" }));
     };
     window.addEventListener("lynterminal_open_software_update", openSoftwareUpdate);
     return () => window.removeEventListener("lynterminal_open_software_update", openSoftwareUpdate);
@@ -1165,7 +1167,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }}
                   className="sr-only peer"
                 />
-                <div className="w-11 h-6 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#FF9500]"></div>
+                <div className="w-11 h-6 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:bg-[#FF9500]"></div>
               </label>
             </div>
           </div>
@@ -1440,7 +1442,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }
                     className="sr-only peer"
                   />
-                  <div className="w-9 h-5 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-black"></div>
+                  <div className="w-9 h-5 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:bg-black"></div>
                 </label>
               </div>
 
@@ -1486,7 +1488,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }
                     className="sr-only peer"
                   />
-                  <div className="w-9 h-5 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-black"></div>
+                  <div className="w-9 h-5 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:bg-black"></div>
                 </label>
               </div>
 
@@ -1674,7 +1676,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }}
                 className="w-full mt-1.5 px-2.5 py-1.5 rounded-lg border border-black/[0.08] bg-white text-[11px] text-[#6E6E73] focus:outline-none"
               >
-                <option value="">Quick-pick detected device ({discoveredPrinters.length})...</option>
+                <option value="">Quick-pick detected device ({formatQuantity(discoveredPrinters.length)})...</option>
                 {discoveredPrinters.map((d, idx) => (
                   <option key={`${d.printer_type}-${d.target}-${idx}`} value={String(idx)}>
                     {d.name} [{d.printer_type}]{d.is_default ? " ★" : ""}
@@ -1836,7 +1838,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
               <span className="text-xs font-mono font-bold text-black bg-black/5 px-2 py-0.5 rounded-lg border border-black/10">
-                Total: {currencySymbol}{(Number(formData.opening_cash || 0) + Number(formData.opening_bank || 0)).toFixed(dec)}
+                Total: {currencySymbol}{formatAmount(Number(formData.opening_cash || 0) + Number(formData.opening_bank || 0), dec)}
               </span>
             </div>
 
@@ -1951,7 +1953,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
               <span className="text-xs font-mono font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200/50">
-                Total: {currencySymbol}{(Number(formData.capital_cash || 0) + Number(formData.capital_bank || 0)).toFixed(dec)}
+                Total: {currencySymbol}{formatAmount(Number(formData.capital_cash || 0) + Number(formData.capital_bank || 0), dec)}
               </span>
             </div>
 
@@ -2060,24 +2062,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center gap-2">
             <span className="text-[#86868B]">Starting Physical Cash Float:</span>
             <span className="font-mono font-bold text-[#1D1D1F]">
-              {currencySymbol}{(Number(formData.opening_cash || 0) + Number(formData.capital_cash || 0)).toFixed(dec)}
+              {currencySymbol}{formatAmount(Number(formData.opening_cash || 0) + Number(formData.capital_cash || 0), dec)}
             </span>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[#86868B]">Starting Bank Liquidity:</span>
             <span className="font-mono font-bold text-[#1D1D1F]">
-              {currencySymbol}{(Number(formData.opening_bank || 0) + Number(formData.capital_bank || 0)).toFixed(dec)}
+              {currencySymbol}{formatAmount(Number(formData.opening_bank || 0) + Number(formData.capital_bank || 0), dec)}
             </span>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[#86868B]">Total Initial Capital Equity:</span>
             <span className="font-mono font-bold text-black">
-              {currencySymbol}{(
+              {currencySymbol}{formatAmount(
                 Number(formData.opening_cash || 0) +
                 Number(formData.opening_bank || 0) +
                 Number(formData.capital_cash || 0) +
-                Number(formData.capital_bank || 0)
-              ).toFixed(dec)}
+                Number(formData.capital_bank || 0),
+                dec
+              )}
             </span>
           </div>
         </div>
@@ -2100,8 +2103,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {!softwareUpdate.supported ? "Software updates are available in the desktop app." : softwareUpdate.available ? <span className="font-semibold text-[#1D1D1F]">LynTerminal {softwareUpdate.version} is available.</span> : softwareUpdate.checked && !softwareUpdate.error ? "LynTerminal is up to date." : "Keep LynTerminal up to date with the latest improvements."}
         </div>
         {softwareUpdate.available && <div className="space-y-3 rounded-2xl bg-[#F5F5F7] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xs font-semibold text-[#1D1D1F]">What’s new</h3>{softwareUpdate.date && <span className="text-[11px] text-[#86868B]">{Number.isNaN(Date.parse(softwareUpdate.date)) ? softwareUpdate.date : new Date(softwareUpdate.date).toLocaleDateString()}</span>}</div>
-          <p className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-[#6E6E73]">{softwareUpdate.body || "This release includes the latest improvements for LynTerminal."}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xs font-semibold text-[#1D1D1F]">What’s new</h3>{softwareUpdate.date && <span className="text-[11px] text-[#86868B]">{Number.isNaN(Date.parse(softwareUpdate.date)) ? softwareUpdate.date : displayDate(new Date(softwareUpdate.date))}</span>}</div>
+          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[#6E6E73]">{softwareUpdate.body || "This release includes the latest improvements for LynTerminal."}</p>
           <p className="flex items-start gap-2 text-[11px] leading-relaxed text-[#6E6E73]"><ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />Finish your current work first. A verified local database snapshot is created before the update downloads. LynTerminal will restart during installation.</p>
           <button type="button" onClick={() => { void installSoftwareUpdate(); }} disabled={updateBusy} className="rounded-full bg-[#0071E3] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0077ED] disabled:opacity-50 disabled:cursor-not-allowed">Update &amp; Restart Safely</button>
         </div>}
@@ -2340,7 +2343,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div>
                     <div className="font-semibold text-[#1D1D1F] font-mono text-[11px]">{b.filename}</div>
                     <div className="text-[10px] text-[#86868B] mt-0.5">
-                      Size: {(b.size_bytes / 1024).toFixed(1)} KB · Created: {new Date(b.created_at).toLocaleString()}
+                      Size: {(b.size_bytes / 1024).toFixed(1)} KB · Created: {displayDateTime(b.created_at)}
                     </div>
                   </div>
 
@@ -2358,7 +2361,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClick={() => setShowAllBackups((prev) => !prev)}
                   className="w-full py-2 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F5F5F7] text-xs font-semibold text-[#1D1D1F] transition cursor-pointer"
                 >
-                  {showAllBackups ? "Show Latest 10 Snapshots" : `Show All ${backups.length} Snapshots`}
+                  {showAllBackups ? "Show Latest 10 Snapshots" : `Show All ${formatQuantity(backups.length)} Snapshots`}
                 </button>
               )}
             </>

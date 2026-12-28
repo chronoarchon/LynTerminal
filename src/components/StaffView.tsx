@@ -1,3 +1,4 @@
+import { formatQuantity } from "../utils/billDisplay";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Plus,
@@ -18,7 +19,7 @@ import type {
   Settings,
   BankAccount,
 } from "../types";
-import { formatLocalDate } from "../utils/dateUtils";
+import { displayDate, formatLocalDate } from "../utils/dateUtils";
 import { api } from "../services/api";
 import { AppleSelect } from "./common/AppleSelect";
 import { useAppleDialog } from "./common/AppleDialog";
@@ -97,7 +98,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     title: "Salary Slip · Draft (not paid)",
     rows: [
       { label: "Employee", value: employees.find((employee) => employee.id === payForm.employee_id)?.name || "" },
-      { label: "Payroll Month", value: payForm.for_month }, { label: "Payment Date", value: payForm.payment_date },
+      { label: "Payroll Month", value: payForm.for_month }, { label: "Payment Date", value: displayDate(payForm.payment_date) },
       { label: "Base Salary", value: formatCurrency(payForm.amount) }, { label: "Overtime / Bonus", value: formatCurrency(payForm.bonus) },
       { label: "Advance / Deduction", value: formatCurrency(payForm.deductions) }, { label: "Net Payable", value: formatCurrency(draftNet) },
       { label: "Payment Mode", value: payForm.payment_source },
@@ -107,7 +108,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     company: settings?.business_name || "LynTerminal", title: "Salary Slip · Paid",
     rows: [
       { label: "Voucher #", value: viewingVoucher.voucher_number }, { label: "Employee", value: viewingVoucher.employee_name },
-      { label: "Payroll Month", value: viewingVoucher.for_month }, { label: "Payment Date", value: viewingVoucher.payment_date },
+      { label: "Payroll Month", value: viewingVoucher.for_month }, { label: "Payment Date", value: displayDate(viewingVoucher.payment_date) },
       { label: "Base Salary", value: formatCurrency(viewingVoucher.amount - viewingVoucher.bonus + viewingVoucher.deductions) },
       { label: "Overtime / Bonus", value: formatCurrency(viewingVoucher.bonus) }, { label: "Advance / Deduction", value: formatCurrency(viewingVoucher.deductions) },
       { label: "Net Paid", value: formatCurrency(viewingVoucher.amount) }, { label: "Payment Mode", value: viewingVoucher.payment_source },
@@ -186,7 +187,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       setAttendanceList(await api.listAttendance(selectedDate));
       if (onRefreshAll) onRefreshAll();
     } catch (err) {
-      appleAlert({ title: "Bulk Attendance Partially Saved", message: `${completed} of ${activeStaff.length} staff marked present. ${String(err)}`, type: "error" });
+      appleAlert({ title: "Bulk Attendance Partially Saved", message: `${completed} of ${formatQuantity(activeStaff.length)} staff marked present. ${String(err)}`, type: "error" });
     } finally {
       try {
         setAttendanceList(await api.listAttendance(selectedDate));
@@ -402,7 +403,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
           { label: "Net Payable", value: formatCurrency(payroll.netPayable) },
         ].map((kpi) => <div key={kpi.label} className="apple-card p-4 rounded-2xl"><div className="text-[11px] font-medium text-[#86868B]">{kpi.label}</div><div className="text-xl font-bold font-mono mt-1">{kpi.value}</div></div>)}
       </div>
-      <p className="text-xs text-neutral-500">Active staff for {payrollMonth}: base + recorded overtime/bonus ({formatCurrency(payroll.bonus)}) minus recorded advances/deductions and paid salaries ({formatCurrency(payroll.paid)}). Present on {selectedDate}: {attendanceList.filter((entry) => entry.status === "PRESENT" || entry.status === "HALF_DAY").length}.</p>
+      <p className="text-xs text-neutral-500">Active staff for {payrollMonth}: base + recorded overtime/bonus ({formatCurrency(payroll.bonus)}) minus recorded advances/deductions and paid salaries ({formatCurrency(payroll.paid)}). Present on {displayDate(selectedDate)}: {attendanceList.filter((entry) => entry.status === "PRESENT" || entry.status === "HALF_DAY").length}.</p>
 
       {/* Segmented Switcher & Date Picker */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl apple-card shrink-0">
@@ -425,7 +426,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 : "text-[#86868B] hover:text-[#1D1D1F]"
             }`}
           >
-            Roster ({employees.length})
+            Roster ({formatQuantity(employees.length)})
           </button>
           <button
             onClick={() => setSubTab("vouchers")}
@@ -435,7 +436,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 : "text-[#86868B] hover:text-[#1D1D1F]"
             }`}
           >
-            Payroll Vouchers ({vouchers.length})
+            Payroll Vouchers ({formatQuantity(vouchers.length)})
           </button>
         </div>
 
@@ -488,7 +489,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
               <tr className="border-b border-black/[0.06] bg-[#FBFBFC] text-[#86868B] font-semibold text-[11px]">
                 <th className="py-3 px-4">Employee</th>
                 <th className="py-3 px-3">Role</th>
-                <th className="py-3 px-3">Status for {selectedDate}</th>
+                <th className="py-3 px-3">Status for {displayDate(selectedDate)}</th>
                 <th className="py-3 px-4 text-right">Quick Action</th>
               </tr>
             </thead>
@@ -672,7 +673,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                     {v.voucher_number}
                   </td>
                   <td className="py-3.5 px-3 text-[#6E6E73]">
-                    {v.payment_date}
+                    {displayDate(v.payment_date)}
                   </td>
                   <td className="py-3.5 px-3 font-semibold text-[#1D1D1F]">
                     {v.employee_name}

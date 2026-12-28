@@ -253,6 +253,8 @@ pub struct Invoice {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InvoiceItem {
+    pub brand: Option<String>,
+    pub size: Option<String>,
     pub id: String,
     pub invoice_id: String,
     pub item_id: Option<String>,

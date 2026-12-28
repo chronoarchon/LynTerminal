@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 183;
+pub const CURRENT_SCHEMA_VERSION: i32 = 184;
 
 fn move_missing_data(source: &Path, destination: &Path) -> std::io::Result<()> {
     if !source.exists() {
@@ -1705,6 +1705,17 @@ impl DatabaseManager {
 
         Self::add_column_if_missing(conn, "items", "size", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "items", "brand", "TEXT DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "invoice_items", "brand", "TEXT")?;
+        Self::add_column_if_missing(conn, "invoice_items", "size", "TEXT")?;
+        if old_user_version < 184 {
+            // Older bills only stored an item ID. Capture the best available details once.
+            conn.execute(
+                "UPDATE invoice_items SET (brand, size) =
+                    (SELECT brand, size FROM items WHERE id = invoice_items.item_id)
+                 WHERE item_id IS NOT NULL AND brand IS NULL AND size IS NULL",
+                [],
+            )?;
+        }
         Self::add_column_if_missing(conn, "items", "tax_rate", "REAL DEFAULT NULL")?;
 
         Self::add_column_if_missing(conn, "invoices", "reference", "TEXT DEFAULT ''")?;

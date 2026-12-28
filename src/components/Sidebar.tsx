@@ -1,3 +1,4 @@
+import { formatQuantity } from "../utils/billDisplay";
 import React from "react";
 import {
   Zap,
@@ -109,7 +110,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="flex items-center gap-1.5 shrink-0">
                 {item.count !== undefined && (
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-600 text-white">
-                    {item.count}
+                    {formatQuantity(item.count)}
                   </span>
                 )}
                 <kbd

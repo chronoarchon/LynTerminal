@@ -7,7 +7,7 @@ import { AppleSelect } from "./common/AppleSelect";
 import { FeatureModal } from "./common/FeatureModal";
 import { DocumentPreview } from "./common/DocumentPreview";
 import { InvoiceDocModal } from "./InvoiceDocModal";
-import { formatLocalDate } from "../utils/dateUtils";
+import { displayDate, displayDateTime, formatLocalDate } from "../utils/dateUtils";
 import { creditBuyers, buyerCreditInvoices, validateCollection } from "../utils/creditLedger";
 import type { BusinessDocument } from "../utils/businessDocuments";
 
@@ -87,7 +87,7 @@ export function CreditLedgerView({ parties, settings, onDataRefresh, isActive = 
       const timestamp = new Date();
       const reference = `RCP-${formatLocalDate(timestamp).replace(/-/g, "")}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       const payment = await api.addPayment({ id: "", party_id: latest.id, party_name: latest.name, invoice_id: null, amount: paid, payment_type: "IN", payment_method: mode, payment_date: formatLocalDate(timestamp), reference, notes: `Credit collection receipt ${reference} · ${timestamp.toISOString()}`, bank_account_id: mode === "BANK" ? bankId : null });
-      setReceipt({ payment, company: settings.business_name, previousBalance: latest.current_balance, remainingBalance: Math.round((latest.current_balance - payment.amount) * 100) / 100, timestamp: timestamp.toLocaleString(), bankName: mode === "BANK" ? banks.find((bank) => bank.id === bankId)?.account_name : undefined });
+      setReceipt({ payment, company: settings.business_name, previousBalance: latest.current_balance, remainingBalance: Math.round((latest.current_balance - payment.amount) * 100) / 100, timestamp: displayDateTime(timestamp), bankName: mode === "BANK" ? banks.find((bank) => bank.id === bankId)?.account_name : undefined });
       setCollecting(false); setAmount("");
       setReload((value) => value + 1);
       // A refresh failure must never turn a committed collection into a retryable payment.
@@ -124,19 +124,19 @@ export function CreditLedgerView({ parties, settings, onDataRefresh, isActive = 
           company: settings.business_name,
           title: "Friendly Payment Reminder",
           rows: [
-            { label: "Reminder Date", value: formatLocalDate(new Date()) },
+            { label: "Reminder Date", value: displayDate(new Date()) },
             { label: "Buyer Name", value: selected.name },
             { label: "Credit Balance Due", value: formatCurrency(selected.current_balance) },
             {
               label: "Last Bill Date",
               value: latestCreditBill
-                ? `${latestCreditBill.invoice_date} (${latestCreditBill.invoice_number})`
+                ? `${displayDate(latestCreditBill.invoice_date)} (${latestCreditBill.invoice_number})`
                 : "Running Credit Balance",
             },
             {
               label: "Last Paid",
               value: lastPaid
-                ? `${formatCurrency(lastPaid.amount)} on ${lastPaid.payment_date}`
+                ? `${formatCurrency(lastPaid.amount)} on ${displayDate(lastPaid.payment_date)}`
                 : "No prior payments recorded",
             },
           ],
@@ -155,8 +155,8 @@ export function CreditLedgerView({ parties, settings, onDataRefresh, isActive = 
       <section className="apple-card rounded-2xl p-5 min-w-0 space-y-4">{selected ? <>
         <div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-semibold text-lg">{selected.name}</h2><p className="text-xs text-neutral-500">Balance: {formatCurrency(selected.current_balance)}</p></div><div className="flex flex-wrap items-center gap-2"><button disabled={selected.current_balance <= 0 || loading || !!loadError} onClick={() => setReminderOpen(true)} className="flex items-center gap-1.5 rounded-full bg-white border border-black/10 hover:bg-neutral-50 text-[#1D1D1F] px-3.5 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"><Send size={14} />Friendly Reminder</button><button disabled={selected.current_balance <= 0 || loading || !!loadError} onClick={() => { setCollecting(true); setAmount(""); setMode("CASH"); setPaymentError(""); }} className="flex items-center gap-2 rounded-full bg-[#0071E3] text-white px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"><Receipt size={15} />Collect Payment & Generate Receipt</button></div></div>
         <h3 className="text-sm font-semibold">Credit Bills & Invoices</h3>
-        {loading ? <p role="status" className="text-xs text-neutral-500">Loading ledger…</p> : <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead className="text-neutral-500 border-b border-black/10"><tr>{["Invoice", "Date", "Total", "Paid", "Balance", "Status"].map((label) => <th key={label} className="py-3 pr-4">{label}</th>)}</tr></thead><tbody>{creditInvoices.map((invoice) => { const collectible = invoice.status === "RETURNED" || invoice.status === "CANCELLED" || invoice.invoice_type === "RETURN" ? 0 : Math.max(0, invoice.total_amount - invoice.paid_amount); return <tr key={invoice.id} className="border-b border-black/[0.05]"><td className="py-3 pr-4"><button disabled={openingInvoice} className="text-[#0071E3] font-semibold" onClick={async () => { setOpeningInvoice(true); try { setDetail(await api.getInvoice(invoice.id)); } catch (error) { setLoadError(`Could not open invoice: ${String(error)}`); } finally { setOpeningInvoice(false); } }}>{invoice.invoice_number}</button></td><td className="pr-4 whitespace-nowrap">{invoice.invoice_date}</td><td className="pr-4">{formatCurrency(invoice.total_amount)}</td><td className="pr-4">{formatCurrency(invoice.paid_amount)}</td><td className="pr-4">{formatCurrency(collectible)}</td><td>{invoice.status}</td></tr>; })}</tbody></table>{!creditInvoices.length && <p className="py-6 text-xs text-neutral-500">No credit invoices stored for this buyer. Opening balances can still be collected.</p>}</div>}
-        <h3 className="text-sm font-semibold pt-2">Payment History</h3><div className="space-y-2">{payments.filter((payment) => payment.party_id === selected.id && payment.payment_type === "IN").map((payment) => <div key={payment.id} className="flex flex-wrap justify-between gap-2 text-xs border-b border-black/[0.05] py-2"><span>{payment.payment_date} · {payment.reference || "Payment"} · {payment.payment_method}</span><span className="font-semibold text-emerald-700">{formatCurrency(payment.amount)}</span></div>)}</div>
+        {loading ? <p role="status" className="text-xs text-neutral-500">Loading ledger…</p> : <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead className="text-neutral-500 border-b border-black/10"><tr>{["Invoice", "Date", "Total", "Paid", "Balance", "Status"].map((label) => <th key={label} className="py-3 pr-4">{label}</th>)}</tr></thead><tbody>{creditInvoices.map((invoice) => { const collectible = invoice.status === "RETURNED" || invoice.status === "CANCELLED" || invoice.invoice_type === "RETURN" ? 0 : Math.max(0, invoice.total_amount - invoice.paid_amount); return <tr key={invoice.id} className="border-b border-black/[0.05]"><td className="py-3 pr-4"><button disabled={openingInvoice} className="text-[#0071E3] font-semibold" onClick={async () => { setOpeningInvoice(true); try { setDetail(await api.getInvoice(invoice.id)); } catch (error) { setLoadError(`Could not open invoice: ${String(error)}`); } finally { setOpeningInvoice(false); } }}>{invoice.invoice_number}</button></td><td className="pr-4 whitespace-nowrap">{displayDate(invoice.invoice_date)}</td><td className="pr-4">{formatCurrency(invoice.total_amount)}</td><td className="pr-4">{formatCurrency(invoice.paid_amount)}</td><td className="pr-4">{formatCurrency(collectible)}</td><td>{invoice.status}</td></tr>; })}</tbody></table>{!creditInvoices.length && <p className="py-6 text-xs text-neutral-500">No credit invoices stored for this buyer. Opening balances can still be collected.</p>}</div>}
+        <h3 className="text-sm font-semibold pt-2">Payment History</h3><div className="space-y-2">{payments.filter((payment) => payment.party_id === selected.id && payment.payment_type === "IN").map((payment) => <div key={payment.id} className="flex flex-wrap justify-between gap-2 text-xs border-b border-black/[0.05] py-2"><span>{displayDate(payment.payment_date)} · {payment.reference || "Payment"} · {payment.payment_method}</span><span className="font-semibold text-emerald-700">{formatCurrency(payment.amount)}</span></div>)}</div>
       </> : <p className="text-sm text-neutral-500 text-center py-20">Select a buyer to inspect their credit ledger.</p>}</section>
     </div>
     {collecting && selected && <FeatureModal title="Collect Payment & Generate Receipt" onClose={() => { if (!submitting) setCollecting(false); }}><form onSubmit={collect} className="space-y-4 text-sm"><p>{selected.name} · Outstanding {formatCurrency(selected.current_balance)}</p>

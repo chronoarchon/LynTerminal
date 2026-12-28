@@ -1,3 +1,5 @@
+import { formatQuantity } from "../utils/billDisplay";
+import { displayDate } from "../utils/dateUtils";
 import React, { useState, useMemo } from "react";
 import {
   TrendingUp,
@@ -259,8 +261,8 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
           .reduce((sum, inv) => sum + inv.total_amount, 0);
         return {
           key,
-          label: showLabel ? d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "",
-          tooltipLabel: `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} (${dayNum})`,
+          label: showLabel ? displayDate(d) : "",
+          tooltipLabel: `${displayDate(d)} (${dayNum})`,
           sales: daySales,
           isCurrent: i === 29,
         };
@@ -283,7 +285,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
         d.setDate(1);
         d.setMonth(d.getMonth() - (5 - i));
         const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-        const label = d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
+        const label = d.toLocaleDateString("en-IN", { month: "short", year: "2-digit" });
         const monthSales = activeSales
           .filter((inv) => inv.invoice_date.slice(0, 7) === ym)
           .reduce((sum, inv) => sum + inv.total_amount, 0);
@@ -311,7 +313,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
       const d = new Date();
       d.setDate(d.getDate() - (6 - i));
       const key = getLocalDateString(d);
-      const dayName = d.toLocaleDateString("en-US", { weekday: "short" });
+      const dayName = d.toLocaleDateString("en-IN", { weekday: "short" });
       const daySales = activeSales
         .filter((inv) => inv.invoice_date.slice(0, 10) === key)
         .reduce((sum, inv) => sum + inv.total_amount, 0);
@@ -610,7 +612,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
               </span>
             )}
             <span className="text-[11px] font-mono text-neutral-500">
-              {periodMetrics.orderCount} order{periodMetrics.orderCount === 1 ? "" : "s"}
+              {formatQuantity(periodMetrics.orderCount)} order{periodMetrics.orderCount === 1 ? "" : "s"}
             </span>
           </div>
         </div>
@@ -706,7 +708,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
             {debtorCustomers.length > 0 ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md">
                 <AlertTriangle className="w-3 h-3" />
-                {debtorCustomers.length} active debtor{debtorCustomers.length > 1 ? "s" : ""}
+                {formatQuantity(debtorCustomers.length)} active debtor{debtorCustomers.length > 1 ? "s" : ""}
               </span>
             ) : (
               <span className="text-[11px] font-medium text-emerald-700 flex items-center gap-1">
@@ -876,7 +878,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                 <div className="flex items-center justify-between py-1 border-b border-neutral-50">
                   <span className="flex items-center gap-2 text-neutral-600">
                     <span className="w-2 h-2 rounded-full bg-blue-600" />
-                    Commercial Bank Reserves {bankAccounts.length > 0 ? `(${bankAccounts.length})` : ""}
+                    Commercial Bank Reserves {bankAccounts.length > 0 ? `(${formatQuantity(bankAccounts.length)})` : ""}
                   </span>
                   <span className="font-mono font-bold text-neutral-900">
                     {formatCurrency(cashInBank)}
@@ -1018,7 +1020,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                         <div className="text-[11px] text-neutral-500 flex items-center gap-2 mt-0.5">
                           <span className="font-mono text-neutral-400">{inv.invoice_number}</span>
                           <span>·</span>
-                          <span>{inv.invoice_date}</span>
+                          <span>{displayDate(inv.invoice_date)}</span>
                           <span>·</span>
                           <span className="px-1.5 py-0.2 rounded bg-neutral-100 text-neutral-700 font-medium text-[10px]">
                             {inv.payment_method || "Cash"}
@@ -1065,7 +1067,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
 
           <div className="pt-2 border-t border-neutral-100 flex items-center justify-between text-xs">
             <span className="text-neutral-400 text-[11px]">
-              Showing {recentSales.length} counter transaction{recentSales.length === 1 ? "" : "s"}
+              Showing {formatQuantity(recentSales.length)} counter transaction{recentSales.length === 1 ? "" : "s"}
             </span>
             <button
               onClick={() => onNavigate("invoices")}
@@ -1089,7 +1091,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                     : "border-transparent text-neutral-400 hover:text-neutral-700"
                 }`}
               >
-                Debtors Watchlist ({debtorCustomers.length})
+                Debtors Watchlist ({formatQuantity(debtorCustomers.length)})
               </button>
               <button
                 onClick={() => setRightPanelTab("inventory")}
@@ -1099,7 +1101,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                     : "border-transparent text-neutral-400 hover:text-neutral-700"
                 }`}
               >
-                Catalog Health ({lowStockItems.length} Low)
+                Catalog Health ({formatQuantity(lowStockItems.length)} Low)
               </button>
             </div>
 
@@ -1192,13 +1194,13 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                               {it.category || "General"}
                             </span>
                             <span>·</span>
-                            <span className="font-mono">Min Alert: {it.min_stock_alert} {it.unit}</span>
+                            <span className="font-mono">Min Alert: {formatQuantity(it.min_stock_alert)} {it.unit}</span>
                           </div>
                         </div>
 
                         <div className="text-right shrink-0">
                           <div className={`font-mono font-bold text-xs ${isCritical ? "text-rose-600" : "text-amber-600"}`}>
-                            {it.stock_quantity} {it.unit} left
+                            {formatQuantity(it.stock_quantity)} {it.unit} left
                           </div>
                           <span className={`text-[10px] font-bold ${isCritical ? "text-rose-600" : "text-amber-600"}`}>
                             {isCritical ? "Critical Reorder" : "Low Stock"}

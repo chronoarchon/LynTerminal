@@ -1,3 +1,4 @@
+import { formatQuantity } from "../utils/billDisplay";
 import React, { useState, useEffect } from "react";
 import {
   X,
@@ -19,7 +20,7 @@ import {
 import type { Settings, DashboardSummary, BankAccount } from "../types";
 import { api } from "../services/api";
 import { getLocalDateString } from "../utils/date";
-import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
+import { formatAmount, useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
 
 interface ManageMoneyModalProps {
   isOpen: boolean;
@@ -197,7 +198,7 @@ export function ManageMoneyModal({
 
       setFeedback({
         type: "success",
-        message: `Deposited ${currencySymbol}${amountNum.toFixed(dec)} to ${
+        message: `Deposited ${currencySymbol}${formatAmount(amountNum, dec)} to ${
           depositDestination === "CASH"
             ? "Cash Drawer"
             : depositDestination === "BANK"
@@ -241,7 +242,7 @@ export function ManageMoneyModal({
 
       setFeedback({
         type: "success",
-        message: `Transferred ${currencySymbol}${amountNum.toFixed(dec)} (${
+        message: `Transferred ${currencySymbol}${formatAmount(amountNum, dec)} (${
           transferDirection === "CASH_TO_BANK" ? "Drawer -> Bank" : "Bank -> Drawer"
         }).`,
       });
@@ -430,7 +431,7 @@ export function ManageMoneyModal({
               <span>Drawer</span>
             </div>
             <div className="font-mono font-bold text-black text-xs mt-0.5">
-              {currencySymbol}{cashInHand.toFixed(dec)}
+              {currencySymbol}{formatAmount(cashInHand, dec)}
             </div>
           </div>
 
@@ -440,7 +441,7 @@ export function ManageMoneyModal({
               <span>Banks ({bankAccounts.length || 1})</span>
             </div>
             <div className="font-mono font-bold text-black text-xs mt-0.5">
-              {currencySymbol}{cashInBank.toFixed(dec)}
+              {currencySymbol}{formatAmount(cashInBank, dec)}
             </div>
           </div>
 
@@ -450,7 +451,7 @@ export function ManageMoneyModal({
               <span>Net Liquid</span>
             </div>
             <div className="font-mono font-bold text-black text-xs mt-0.5">
-              {currencySymbol}{(cashInHand + cashInBank).toFixed(dec)}
+              {currencySymbol}{formatAmount(cashInHand + cashInBank, dec)}
             </div>
           </div>
         </div>
@@ -572,7 +573,7 @@ export function ManageMoneyModal({
                   >
                     {bankAccounts.map((acct) => (
                       <option key={acct.id} value={acct.id}>
-                        {acct.account_name} · {acct.account_type || "Current Account"} ({currencySymbol}{acct.current_balance.toFixed(dec)})
+                        {acct.account_name} · {acct.account_type || "Current Account"} ({currencySymbol}{formatAmount(acct.current_balance, dec)})
                       </option>
                     ))}
                   </select>
@@ -735,7 +736,7 @@ export function ManageMoneyModal({
                   {bankAccounts.length > 0 ? (
                     bankAccounts.map((acct) => (
                       <option key={acct.id} value={acct.id}>
-                        {acct.account_name} · {acct.account_type || "Current Account"} ({currencySymbol}{acct.current_balance.toFixed(dec)})
+                        {acct.account_name} · {acct.account_type || "Current Account"} ({currencySymbol}{formatAmount(acct.current_balance, dec)})
                       </option>
                     ))
                   ) : (
@@ -762,10 +763,11 @@ export function ManageMoneyModal({
                     className="text-[10px] font-semibold text-[#0071E3] hover:underline cursor-pointer"
                   >
                     Max ({currencySymbol}
-                    {(transferDirection === "CASH_TO_BANK"
+                    {formatAmount(transferDirection === "CASH_TO_BANK"
                       ? cashInHand
-                      : selectedTransferAcct?.current_balance ?? cashInBank
-                    ).toFixed(dec)})
+                      : selectedTransferAcct?.current_balance ?? cashInBank,
+                      dec
+                    )})
                   </button>
                 </div>
                 <div className="relative">
@@ -811,7 +813,7 @@ export function ManageMoneyModal({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-neutral-700">
-                  Connected Accounts ({bankAccounts.length})
+                  Connected Accounts ({formatQuantity(bankAccounts.length)})
                 </span>
                 <button
                   type="button"
@@ -852,7 +854,7 @@ export function ManageMoneyModal({
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className="font-mono font-bold text-xs text-black mr-1">
-                        {currencySymbol}{acct.current_balance.toFixed(dec)}
+                        {currencySymbol}{formatAmount(acct.current_balance, dec)}
                       </span>
                       <button
                         type="button"
@@ -1149,12 +1151,13 @@ export function ManageMoneyModal({
                 <span className="text-neutral-500 font-medium">Total Net Equity</span>
                 <span className="font-mono font-bold text-black">
                   {currencySymbol}
-                  {(
+                  {formatAmount(
                     Number(manageOpeningCash || 0) +
                     Number(manageOpeningBank || 0) +
                     Number(manageCapitalCash || 0) +
-                    Number(manageCapitalBank || 0)
-                  ).toFixed(dec)}
+                    Number(manageCapitalBank || 0),
+                    dec
+                  )}
                 </span>
               </div>
 

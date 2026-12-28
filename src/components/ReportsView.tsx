@@ -1,3 +1,5 @@
+import { formatQuantity } from "../utils/billDisplay";
+import { displayDate } from "../utils/dateUtils";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   Printer,
@@ -437,7 +439,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
 
             {!loadingDaybook && daybookEntries.length === 0 && (
               <div className="py-12 text-center text-[#86868B] text-xs">
-                No transactions recorded on {selectedDate}.
+                No transactions recorded on {displayDate(selectedDate)}.
               </div>
             )}
           </div>
@@ -524,7 +526,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
             <div className="apple-card p-4 rounded-2xl">
               <div className="text-[11px] font-medium text-[#86868B]">Units on Hand</div>
               <div className="text-xl font-bold font-mono text-[#1D1D1F] mt-0.5">
-                {totalStockUnits.toLocaleString()}
+                {formatQuantity(totalStockUnits)}
               </div>
             </div>
             <div className="apple-card p-4 rounded-2xl">
@@ -568,7 +570,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
                 ) : positiveStockItems.map((i) => (
                   <tr key={i.id} className="hover:bg-[#FBFBFC] transition-colors">
                     <td className="py-3 px-4 font-semibold text-[#1D1D1F]">{i.name}</td>
-                    <td className="py-3 px-3 font-mono">{i.stock_quantity} {i.unit}</td>
+                    <td className="py-3 px-3 font-mono">{formatQuantity(i.stock_quantity)} {i.unit}</td>
                     <td className="py-3 px-3 text-right font-mono text-[#6E6E73]">{formatCurrency(i.purchase_price)}</td>
                     <td className="py-3 px-3 text-right font-mono text-[#1D1D1F]">{formatCurrency(i.sale_price)}</td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-black">
@@ -605,7 +607,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
                 </tr>
               ) : cashClosings.map((c) => (
                 <tr key={c.id} className="hover:bg-[#FBFBFC] transition-colors">
-                  <td className="py-3.5 px-4 font-semibold text-[#1D1D1F]">{c.shift_date}</td>
+                  <td className="py-3.5 px-4 font-semibold text-[#1D1D1F]">{displayDate(c.shift_date)}</td>
                   <td className="py-3.5 px-3 font-mono text-[#6E6E73]">{formatCurrency(c.opening_cash)}</td>
                   <td className="py-3.5 px-3 font-mono text-[#6E6E73]">{formatCurrency(c.sales_cash)}</td>
                   <td className="py-3.5 px-3 font-mono text-[#1D1D1F]">{formatCurrency(c.expected_cash)}</td>
