@@ -8,12 +8,12 @@
 
 No cloud account. No monthly subscription. No telemetry leaving your counter PC.
 
-[![Release](https://img.shields.io/badge/release-v1.9.4-111318?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.4)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0071e3?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.4/lynterminal_1.9.4_x64-setup.exe)
+[![Release](https://img.shields.io/badge/release-v2.0.0-111318?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/tag/v2.0.0)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0071e3?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/download/v2.0.0/lynterminal_2.0.0_x64-setup.exe)
 [![Linux](https://img.shields.io/badge/Linux-Coming%20Soon-6b7280?style=flat-square)](#linux-coming-soon)
 [![License](https://img.shields.io/badge/license-Source--Available-dc2626?style=flat-square)](LICENSE)
 
-[Website](https://lynterminal.wintershogun.tech) · [Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.4) · [Windows License](https://wintershogun.tech/pricing) · [Report a Bug](https://github.com/chronoarchon/LynTerminal/issues)
+[Website](https://lynterminal.wintershogun.tech) · [Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v2.0.0) · [Windows License](https://wintershogun.tech/pricing) · [Report a Bug](https://github.com/chronoarchon/LynTerminal/issues)
 
 </div>
 
@@ -37,7 +37,7 @@ LynTerminal skips the cloud. It writes straight to a local SQLite database in WA
 
 ---
 
-## Install (v1.9.4)
+## Install (v2.0.0 · Ledger King)
 
 ### Windows 10 / 11 (x64)
 
@@ -46,9 +46,9 @@ PowerShell:
 irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 ```
 
-Direct download from [v1.9.4 Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.4):
-- [`lynterminal_1.9.4_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.4/lynterminal_1.9.4_x64-setup.exe)
-- [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.4/SHA256SUMS.txt)
+Direct download from [v2.0.0 Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v2.0.0):
+- [`lynterminal_2.0.0_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v2.0.0/lynterminal_2.0.0_x64-setup.exe)
+- [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v2.0.0/SHA256SUMS.txt)
 
 Windows includes a 7-day trial. After that, it uses a one-time single-PC commercial license (`₹1,999`, verified offline with an Ed25519 certificate) from [wintershogun.tech/pricing](https://wintershogun.tech/pricing).
 
@@ -58,7 +58,7 @@ Prebuilt Linux releases (`.deb`, `.rpm`, standalone binary, and `install.sh`) ar
 
 | Platform | Status | Download / Notes |
 | :--- | :--- | :--- |
-| Windows 10/11 (x64) | Active (`v1.9.4`) | [`lynterminal_1.9.4_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.4/lynterminal_1.9.4_x64-setup.exe) |
+| Windows 10/11 (x64) | Active (`v2.0.0`) | [`lynterminal_2.0.0_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v2.0.0/lynterminal_2.0.0_x64-setup.exe) |
 | Linux (`.deb` / `.rpm` / binary) | Coming Soon | Builds paused while syncing with current Windows release |
 
 ---
