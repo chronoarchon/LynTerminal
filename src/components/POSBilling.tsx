@@ -23,11 +23,16 @@ import {
   Pause,
   Clock,
 } from "lucide-react";
-import type { Item, Party, Settings, InvoicePayload, InvoiceDetail, LicenseStatus, BankAccount } from "../types";
+import type { Item, Party, Settings, InvoicePayload, InvoiceDetail, LicenseStatus, BankAccount, Invoice } from "../types";
+import type { InvoiceMutation, LedgerInvoice, MutationPreview, ScheduleInput } from "../types/ledger";
 import { api } from "../services/api";
 import { invoiceReceiptPayload } from "../utils/escpos";
 import { getLocalDateString, getLocalDateOffset } from "../utils/date";
 import { InvoiceDocModal } from "./InvoiceDocModal";
+import { PriceChangeDialog } from "./billing/PriceChangeDialog";
+import { PreviousBalanceBar } from "./billing/PreviousBalanceBar";
+import { DateField, RateField, ScheduleFields } from "./billing/Fields";
+import { accountBalance, calculateLines, paise } from "../utils/ledger";
 import { useAppleDialog } from "./common/AppleDialog";
 import { formatAmount, useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
 import { CurrencyIcon } from "./common/CurrencyIcon";
@@ -59,8 +64,10 @@ interface POSBillingProps {
   settings: Settings;
   items: Item[];
   parties: Party[];
+  invoices?: Invoice[];
   licenseStatus?: LicenseStatus | null;
   isActive?: boolean;
+  duplicateDraft?: { seq: number; invoice: LedgerInvoice } | null;
   onInvoiceCreated: () => void;
   onRefreshData: () => void;
   onOpenLicenseModal?: () => void;
@@ -76,14 +83,17 @@ interface CartItem {
   unit_price: number;
   discount_percent: number;
   tax_rate: number;
+  sale_price?: number;
 }
 
 export const POSBilling: React.FC<POSBillingProps> = ({
   settings,
   items,
   parties,
+  invoices = [],
   licenseStatus,
   isActive = true,
+  duplicateDraft = null,
   onInvoiceCreated,
   onRefreshData,
   onOpenLicenseModal,
@@ -108,6 +118,16 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   const [isHalfCredit, setIsHalfCredit] = useState(false);
   const [creditPaidAmount, setCreditPaidAmount] = useState<string>("");
   const [creditPaidMethod, setCreditPaidMethod] = useState<string>("CASH");
+  const [supplierBillNo, setSupplierBillNo] = useState("");
+  const [inwardDate, setInwardDate] = useState(getLocalDateString);
+  const [supplierSchedule, setSupplierSchedule] = useState<ScheduleInput>({
+    frequency: "WEEKLY",
+    first_due_date: getLocalDateOffset(-7),
+  });
+  const [inwardPreview, setInwardPreview] = useState<MutationPreview | null>(null);
+  const [pendingInwardPayload, setPendingInwardPayload] = useState<InvoiceMutation | null>(null);
+  const [includePreviousBalance, setIncludePreviousBalance] = useState(false);
+  const [applyAdvanceCredit, setApplyAdvanceCredit] = useState(false);
   const [referenceNumber, setReferenceNumber] = useState("");
   const [tenderedAmount, setTenderedAmount] = useState<string>("");
   const cashInputRef = useRef<HTMLInputElement>(null);
@@ -198,6 +218,33 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     };
   }, [isCustomerMenuOpen]);
 
+  useEffect(() => {
+    if (!duplicateDraft) return;
+    const inv = duplicateDraft.invoice.invoice;
+    const mode = inv.invoice_type === "PURCHASE" ? "PURCHASE" : "SALE";
+    setBillMode(mode);
+    setSelectedPartyId(inv.party_id || "");
+    setCustomCustomerName(inv.party_id ? "" : inv.party_name || "");
+    setNotes(inv.notes || "");
+    setIncludePreviousBalance(false);
+    setApplyAdvanceCredit(false);
+    setCart(
+      duplicateDraft.invoice.items
+        .filter((it) => !it.is_additional_charge && it.item_id)
+        .map((it) => ({
+          item_id: it.item_id as string,
+          item_name: it.item_name,
+          sku: items.find((c) => c.id === it.item_id)?.sku || "",
+          quantity: it.quantity,
+          unit: it.unit,
+          unit_price: it.unit_price,
+          discount_percent: it.discount_percent || 0,
+          tax_rate: it.tax_rate || 0,
+        }))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [duplicateDraft?.seq]);
+
   const handleTogglePreview = (val: boolean) => {
     setPreviewAfterSale(val);
     localStorage.setItem("lynterminal_pos_preview", val ? "true" : "false");
@@ -255,20 +302,23 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     setBillMode(nextMode);
     setSelectedPartyId("");
     setCustomCustomerName("");
+    setIncludePreviousBalance(false);
+    setApplyAdvanceCredit(false);
+    setSupplierBillNo("");
     const nextIsPurchase = nextMode === "PURCHASE";
     setCart((prev) =>
       prev.map((ci) => {
         const catalogItem = items.find((it) => it.id === ci.item_id);
         if (!catalogItem) {
-          return {
-            ...ci,
-            tax_rate: nextIsPurchase ? 0 : ci.tax_rate,
-          };
+          return ci;
         }
         return {
           ...ci,
           unit_price: nextIsPurchase ? catalogItem.purchase_price : catalogItem.sale_price,
-          tax_rate: nextIsPurchase ? 0 : (catalogItem.tax_rate ?? settings.default_tax_rate),
+          tax_rate: nextIsPurchase
+            ? (settings.tax_preset === "NO_TAX" ? 0 : (catalogItem.tax_rate ?? settings.default_tax_rate ?? 0))
+            : (catalogItem.tax_rate ?? settings.default_tax_rate),
+          sale_price: nextIsPurchase ? catalogItem.sale_price : undefined,
         };
       })
     );
@@ -295,7 +345,10 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           unit: item.unit,
           unit_price: unitPrice,
           discount_percent: 0,
-          tax_rate: isPurchase ? 0 : (item.tax_rate ?? settings.default_tax_rate),
+          tax_rate: isPurchase
+            ? (settings.tax_preset === "NO_TAX" ? 0 : (item.tax_rate ?? settings.default_tax_rate ?? 0))
+            : (item.tax_rate ?? settings.default_tax_rate),
+          sale_price: isPurchase ? item.sale_price : undefined,
         },
       ];
     });
@@ -336,6 +389,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     setShowCustomChargeInput(false);
     setTenderedAmount("");
     setReferenceNumber("");
+    setSupplierBillNo("");
+    setIncludePreviousBalance(false);
+    setApplyAdvanceCredit(false);
     setNotes("");
     setSelectedPartyId("");
     setCustomCustomerName("");
@@ -403,9 +459,23 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
   if (billMode === "PURCHASE") {
     displaySubtotal = roundCurrency(rawSubtotal, decimals);
-    taxAmount = 0;
     effectiveDiscount = grossDiscount;
-    totalAmount = roundCurrency(Math.max(0, displaySubtotal - effectiveDiscount), decimals);
+    const purchaseLines = calculateLines(
+      cart.map((ci) => ({
+        item_id: ci.item_id,
+        item_name: ci.item_name,
+        unit: ci.unit,
+        quantity: ci.quantity,
+        unit_price: ci.unit_price,
+        discount_percent: ci.discount_percent,
+        tax_rate: settings.tax_preset === "NO_TAX" ? 0 : ci.tax_rate,
+      })),
+      effectiveDiscount,
+      false,
+      false
+    );
+    taxAmount = roundCurrency(purchaseLines.reduce((s, r) => s + r.tax, 0), decimals);
+    totalAmount = roundCurrency(purchaseLines.reduce((s, r) => s + r.total, 0), decimals);
   } else if (isTaxInclusive) {
     const chargeLines = [
       settings.enable_delivery_charge && deliveryChargeAmount > 0 ? { unit_price: deliveryChargeAmount, quantity: 1, discount_percent: 0, tax_rate: deliveryTaxRate } : null,
@@ -514,7 +584,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         purchase_price: quickProduct.purchase_price ? parseFloat(quickProduct.purchase_price) : null,
         category: quickProduct.category.trim() || "General",
         tax_rate: quickProduct.tax_rate !== "" ? parseFloat(quickProduct.tax_rate) : null,
-        stock_quantity: Number.isNaN(parsedStock) ? 50 : Math.max(0, parsedStock),
+        stock_quantity: Number.isNaN(parsedStock) ? (billMode === "PURCHASE" ? 0 : 50) : Math.max(0, parsedStock),
         unit: quickProduct.unit.trim() || "pcs",
       });
 
@@ -530,7 +600,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         sale_price: "",
         purchase_price: "",
         tax_rate: "",
-        stock_quantity: "50",
+        stock_quantity: billMode === "PURCHASE" ? "0" : "50",
         unit: "pcs",
       });
       setSearchTerm("");
@@ -615,12 +685,17 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         return;
       }
 
+      const partyBal = accountBalance(selectedParty, invoices);
+      const prevAdded = billMode === "SALE" && includePreviousBalance ? partyBal.previous : 0;
+      const advApplied = billMode === "SALE" && applyAdvanceCredit ? Math.min(roundCurrency(totalAmount, decimals), partyBal.advance) : 0;
+      const combinedCollectible = roundCurrency(Math.max(0, roundCurrency(totalAmount, decimals) + prevAdded - advApplied), decimals);
+
       const cashTol = decimals === 0 ? 0.001 : 0.01;
       if (paymentMethod === "CASH" && !isSplitPayment && tenderedAmount.trim() !== "") {
-        if (!Number.isFinite(tenderedNum) || tenderedNum < totalAmount - cashTol) {
+        if (!Number.isFinite(tenderedNum) || tenderedNum < combinedCollectible - cashTol) {
           appleAlert({
             title: "Insufficient Cash Tendered",
-            message: `Cash tendered (${formatCurrency(Number.isFinite(tenderedNum) ? tenderedNum : 0)}) is less than bill total (${formatCurrency(totalAmount)}). Use Split or Credit for partial payments.`,
+            message: `Cash tendered (${formatCurrency(Number.isFinite(tenderedNum) ? tenderedNum : 0)}) is less than collectible total (${formatCurrency(combinedCollectible)}). Use Split or Credit for partial payments.`,
             type: "warning",
           });
           setIsSubmitting(false);
@@ -628,7 +703,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         }
       }
 
-      let effectivePaid = roundCurrency(totalAmount, decimals);
+      let effectivePaid = combinedCollectible;
       let paymentMethodDesc = "Cash";
 
       if (isSplitPayment) {
@@ -672,8 +747,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
         if (isHalfCredit) {
           const partial = parseFloat(creditPaidAmount) || 0;
-          effectivePaid = Math.min(roundCurrency(totalAmount, decimals), Math.max(0, roundCurrency(partial, decimals)));
-          const remCredit = roundCurrency(roundCurrency(totalAmount, decimals) - effectivePaid, decimals);
+          effectivePaid = Math.min(combinedCollectible, Math.max(0, roundCurrency(partial, decimals)));
+          const remCredit = roundCurrency(combinedCollectible - effectivePaid, decimals);
           paymentMethodDesc = `Partial Credit (${currency}${effectivePaid.toFixed(decimals)} ${creditPaidMethod} + ${currency}${remCredit.toFixed(decimals)} Credit)`;
         } else {
           effectivePaid = 0;
@@ -684,10 +759,13 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       const opFingerprint = JSON.stringify([
         billMode,
         selectedPartyId,
-        cart.map((c) => [c.item_id, c.quantity, c.unit_price, c.discount_percent]),
+        cart.map((c) => [c.item_id, c.quantity, c.unit_price, c.discount_percent, c.tax_rate, c.sale_price]),
         effectivePaid,
-        roundCurrency(totalAmount, decimals),
+        combinedCollectible,
         paymentMethodDesc,
+        includePreviousBalance,
+        applyAdvanceCredit,
+        supplierBillNo,
       ]);
       if (!checkoutOpKeyRef.current || checkoutFingerprintRef.current !== opFingerprint) {
         checkoutOpKeyRef.current =
@@ -695,6 +773,110 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             ? crypto.randomUUID()
             : `op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
         checkoutFingerprintRef.current = opFingerprint;
+      }
+
+      if (isPurchase) {
+        const inwardPayload: InvoiceMutation = {
+          invoice_type: "PURCHASE",
+          party_id: selectedPartyId || null,
+          party_name: partyName,
+          invoice_date: inwardDate || today,
+          due_date: effectivePaid < totalAmount ? supplierSchedule.first_due_date : (inwardDate || today),
+          items: cart.map((ci) => ({
+            item_id: ci.item_id,
+            item_name: ci.item_name,
+            unit: ci.unit,
+            quantity: ci.quantity,
+            unit_price: ci.unit_price,
+            discount_percent: ci.discount_percent,
+            tax_rate: settings.tax_preset === "NO_TAX" ? 0 : ci.tax_rate,
+            sale_price: ci.sale_price,
+          })),
+          discount_amount: roundCurrency(effectiveDiscount, decimals),
+          tax_mode: "EXCLUSIVE",
+          tax_preset: settings.tax_preset,
+          notes: notes || "Purchase Inward",
+          reference: referenceNumber.trim() || null,
+          supplier_bill_no: supplierBillNo.trim() || null,
+          schedule: selectedPartyId && effectivePaid < totalAmount ? supplierSchedule : undefined,
+          paid_amount: effectivePaid,
+          payment_method: paymentMethodDesc,
+          bank_account_id: selectedBankId || null,
+          idempotency_key: checkoutOpKeyRef.current,
+        };
+        const preview = await api.previewInvoiceMutation(inwardPayload);
+        setPendingInwardPayload(inwardPayload);
+        setInwardPreview(preview);
+        setIsSubmitting(false);
+        return;
+      }
+
+      if (billMode === "SALE" && (includePreviousBalance || advApplied > 0)) {
+        const salePayload: InvoiceMutation = {
+          invoice_type: "SALE",
+          party_id: selectedPartyId || null,
+          party_name: partyName,
+          invoice_date: today,
+          due_date: today,
+          items: [
+            ...cart.map((ci) => ({
+              item_id: ci.item_id,
+              item_name: ci.item_name,
+              unit: ci.unit,
+              quantity: ci.quantity,
+              unit_price: ci.unit_price,
+              discount_percent: ci.discount_percent,
+              tax_rate: effectiveItemTaxRate(ci.tax_rate),
+            })),
+            ...(settings.enable_delivery_charge && deliveryChargeAmount > 0 ? [{
+              item_id: null,
+              item_name: settings.delivery_charge_label || "Delivery Charge",
+              unit: "Job",
+              quantity: 1,
+              unit_price: deliveryChargeAmount,
+              discount_percent: 0,
+              tax_rate: deliveryTaxRate,
+              is_additional_charge: true,
+            }] : []),
+            ...(settings.enable_custom_charge && customChargeAmount > 0 ? [{
+              item_id: null,
+              item_name: settings.custom_charge_label || "Service Charge",
+              unit: "Job",
+              quantity: 1,
+              unit_price: customChargeAmount,
+              discount_percent: 0,
+              tax_rate: serviceTaxRate,
+              is_additional_charge: true,
+            }] : []),
+          ],
+          discount_amount: roundCurrency(effectiveDiscount, decimals),
+          tax_mode: settings.tax_mode,
+          tax_preset: settings.tax_preset,
+          notes: notes || "Counter Sale",
+          reference: referenceNumber.trim() || null,
+          paid_amount: effectivePaid,
+          payment_method: paymentMethodDesc,
+          bank_account_id: selectedBankId || null,
+          previous_invoice_ids: includePreviousBalance ? partyBal.ids : [],
+          opening_due_paise: includePreviousBalance ? partyBal.opening : 0,
+          advance_paise: advApplied > 0 ? paise(advApplied) : 0,
+          idempotency_key: checkoutOpKeyRef.current,
+        };
+        const ledgerRes = await api.checkoutWithPreviousBalance(salePayload);
+        checkoutOpKeyRef.current = null;
+        checkoutFingerprintRef.current = "";
+        setSuccessToast({
+          number: ledgerRes.invoice.invoice_number,
+          total: ledgerRes.invoice.total_amount,
+          detail: ledgerRes,
+        });
+        if (previewAfterSale) setCompletedInvoice(ledgerRes);
+        clearCart();
+        onInvoiceCreated();
+        onRefreshData();
+        setMobileView("catalog");
+        barcodeInputRef.current?.focus();
+        return;
       }
 
       const payload: InvoicePayload = {
@@ -937,14 +1119,19 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           <button
             type="button"
             onClick={() => {
-              setQuickProduct((prev) => ({ ...prev, name: "", barcode: searchTerm }));
+              setQuickProduct((prev) => ({
+                ...prev,
+                name: "",
+                barcode: searchTerm,
+                stock_quantity: billMode === "PURCHASE" ? "0" : "50",
+              }));
               setShowQuickAddModal(true);
             }}
             className="px-3 py-2 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs shrink-0 transition apple-press"
             title="Add uncataloged product immediately"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>+ Product</span>
+            <span>{billMode === "PURCHASE" ? "Add Product" : "+ Product"}</span>
           </button>
         </div>
 
@@ -1349,6 +1536,44 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               className="mt-2 w-full h-7 px-2.5 rounded-lg bg-[#F5F5F7] border border-black/[0.06] text-[11px] font-medium text-[#1D1D1F] placeholder-[#86868B] focus:outline-none focus:bg-white focus:border-black"
             />
           )}
+
+          {billMode === "PURCHASE" && (
+            <div className="mt-2 grid grid-cols-2 gap-2 text-[11px]">
+              <label className="block font-semibold text-neutral-700">
+                Supplier Bill No.
+                <input
+                  type="text"
+                  placeholder="e.g. SUP/2026/041"
+                  value={supplierBillNo}
+                  onChange={(e) => setSupplierBillNo(e.target.value)}
+                  className="mt-1 w-full h-8 px-2.5 rounded-lg bg-white border border-black/[0.1] text-xs font-mono text-[#1D1D1F] focus:outline-none focus:border-black"
+                />
+              </label>
+              <DateField label="Purchase Date" value={inwardDate} onChange={setInwardDate} />
+            </div>
+          )}
+
+          {billMode === "SALE" && (
+            <PreviousBalanceBar
+              party={parties.find((p) => p.id === selectedPartyId)}
+              invoices={invoices}
+              currentTotal={roundedBillTotal}
+              includePrevious={includePreviousBalance}
+              onToggleInclude={setIncludePreviousBalance}
+              applyAdvance={applyAdvanceCredit}
+              onToggleAdvance={setApplyAdvanceCredit}
+              onQuickFullPay={(totalCol) => {
+                setPaymentMethod("CASH");
+                setIsHalfCredit(false);
+                setTenderedAmount(totalCol.toFixed(decimals));
+              }}
+              onQuickHalfPay={(halfAmt) => {
+                setPaymentMethod("CREDIT");
+                setIsHalfCredit(true);
+                setCreditPaidAmount(halfAmt.toFixed(decimals));
+              }}
+            />
+          )}
         </div>
 
         {/* Scrollable Ticket Items + Payment Controls (always keeps 3+ items visible on 14" screens) */}
@@ -1405,17 +1630,39 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
                 <div className="text-right">
                   {billMode === "PURCHASE" ? (
-                    <div className="flex items-center gap-1">
-                      <span className="text-[10px] text-[#86868B] font-mono">{currency}</span>
-                      <input
-                        type="number"
-                        step={decimals === 0 ? "1" : "0.01"}
-                        value={item.unit_price}
-                        onChange={(e) =>
-                          updateItemPrice(item.item_id, parseFloat(e.target.value) || 0)
-                        }
-                        className="w-16 px-1.5 py-0.5 text-xs font-mono font-bold text-[#1D1D1F] bg-white border border-black/[0.08] rounded text-right focus:outline-none"
-                      />
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 text-[10px]">
+                      <label className="flex items-center gap-0.5 text-[#86868B]">
+                        <span>Base</span>
+                        <input
+                          type="number"
+                          step={decimals === 0 ? "1" : "0.01"}
+                          value={item.unit_price}
+                          onChange={(e) =>
+                            updateItemPrice(item.item_id, parseFloat(e.target.value) || 0)
+                          }
+                          className="w-16 px-1.5 py-0.5 text-xs font-mono font-bold text-[#1D1D1F] bg-white border border-black/[0.08] rounded text-right focus:outline-none"
+                        />
+                      </label>
+                      <div className="w-14">
+                        <RateField
+                          value={item.tax_rate}
+                          onChange={(tax) => setCart((prev) => prev.map((ci) => ci.item_id === item.item_id ? { ...ci, tax_rate: tax } : ci))}
+                        />
+                      </div>
+                      <label className="flex items-center gap-0.5 text-[#86868B]">
+                        <span>Sale</span>
+                        <input
+                          type="number"
+                          step={decimals === 0 ? "1" : "0.01"}
+                          placeholder="Keep"
+                          value={item.sale_price ?? ""}
+                          onChange={(e) => {
+                            const val = e.target.value === "" ? undefined : Math.max(0, parseFloat(e.target.value) || 0);
+                            setCart((prev) => prev.map((ci) => ci.item_id === item.item_id ? { ...ci, sale_price: val } : ci));
+                          }}
+                          className="w-16 px-1.5 py-0.5 text-xs font-mono text-[#1D1D1F] bg-white border border-black/[0.08] rounded text-right focus:outline-none"
+                        />
+                      </label>
                     </div>
                   ) : (
                     <span className="text-xs font-bold font-mono text-[#1D1D1F]">
@@ -1464,9 +1711,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               </div>
             )}
 
-            {billMode !== "PURCHASE" && settings.show_tax_on_invoice !== false && !noTaxMode && (
+            {settings.show_tax_on_invoice !== false && !noTaxMode && (billMode !== "PURCHASE" || taxAmount > 0) && (
               <div className="flex justify-between text-[#6E6E73]">
-                <span>{settings.tax_name} after discount (included in total)</span>
+                <span>{billMode === "PURCHASE" ? "Input GST on Purchase" : `${settings.tax_name} after discount (included in total)`}</span>
                 <span className="font-mono">{formatCurrency(taxAmount)}</span>
               </div>
             )}
@@ -2047,6 +2294,16 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       })()}
                     </div>
                   )}
+
+                  {billMode === "PURCHASE" && selectedPartyId && (
+                    <div className="pt-2 border-t border-amber-200/70">
+                      <ScheduleFields
+                        min={inwardDate}
+                        value={supplierSchedule}
+                        onChange={setSupplierSchedule}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2353,6 +2610,44 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Price & Stock Update Confirmation Dialog (Inward) */}
+      {inwardPreview && pendingInwardPayload && (
+        <PriceChangeDialog
+          preview={inwardPreview}
+          items={items}
+          busy={isSubmitting}
+          onCancel={() => {
+            setInwardPreview(null);
+            setPendingInwardPayload(null);
+          }}
+          onConfirm={async () => {
+            setIsSubmitting(true);
+            try {
+              const saved = await api.commitInvoiceMutation(pendingInwardPayload);
+              checkoutOpKeyRef.current = null;
+              checkoutFingerprintRef.current = "";
+              setInwardPreview(null);
+              setPendingInwardPayload(null);
+              setSuccessToast({
+                number: saved.invoice.invoice_number,
+                total: saved.invoice.total_amount,
+                detail: saved,
+              });
+              if (previewAfterSale) setCompletedInvoice(saved);
+              clearCart();
+              onInvoiceCreated();
+              onRefreshData();
+              setMobileView("catalog");
+              barcodeInputRef.current?.focus();
+            } catch (err) {
+              appleAlert({ title: "Purchase Inward Failed", message: String(err), type: "error" });
+            } finally {
+              setIsSubmitting(false);
+            }
+          }}
+        />
       )}
 
       {/* Invoice Document / Receipt Modal */}

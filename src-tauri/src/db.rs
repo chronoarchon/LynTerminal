@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::LicenseStatus;
 
 const LICENSE_SECRET_SALT: &str = "WINTERSHOGUN_LYNTERMINAL_SOVEREIGN_OFFLINE_SECRET_2026";
-pub const CURRENT_SCHEMA_VERSION: i32 = 184;
+pub const CURRENT_SCHEMA_VERSION: i32 = 200;
 
 fn move_missing_data(source: &Path, destination: &Path) -> std::io::Result<()> {
     if !source.exists() {
@@ -591,6 +591,30 @@ impl DatabaseManager {
         (parent.join("backups"), parent.join("vault"))
     }
 
+    /// Mirror only a just-created, closed VACUUM INTO snapshot. Live or imported
+    /// databases still need copy_file_verified to incorporate WAL sidecars.
+    pub(crate) fn mirror_snapshot(src: &Path, dst: &Path) -> std::result::Result<(), String> {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let staged = dst.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
+        let copied = (|| -> std::result::Result<(), String> {
+            let bytes = fs::copy(src, &staged).map_err(|e| e.to_string())?;
+            if bytes == 0 || bytes != fs::metadata(src).map_err(|e| e.to_string())?.len() {
+                return Err("Incomplete vault snapshot".into());
+            }
+            let verify = Connection::open_with_flags(&staged, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|e| e.to_string())?;
+            Self::verify_sqlite_quick_check(&verify).map_err(|e| e.to_string())?;
+            drop(verify);
+            fs::rename(&staged, dst).map_err(|e| e.to_string())
+        })();
+        if copied.is_err() {
+            let _ = fs::remove_file(staged);
+        }
+        copied
+    }
+
     pub fn copy_file_verified(src: &Path, dst: &Path) -> std::result::Result<(), String> {
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Create dir failed: {}", e))?;
@@ -641,7 +665,7 @@ impl DatabaseManager {
             )
         })?;
 
-        if let Err(e) = Self::copy_file_verified(&target_path, &vault_path) {
+        if let Err(e) = Self::mirror_snapshot(&target_path, &vault_path) {
             eprintln!("[LynTerminal Upgrade] Warning: Could not mirror pre-upgrade snapshot to vault: {}", e);
         }
         Ok(())
@@ -1721,10 +1745,6 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "invoices", "reference", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "invoices", "bank_account_id", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "invoices", "return_of_invoice_id", "TEXT")?;
-        conn.execute_batch(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_return_source
-             ON invoices(return_of_invoice_id) WHERE return_of_invoice_id IS NOT NULL;",
-        )?;
         Self::add_column_if_missing(conn, "expenses", "created_at", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "payments", "bank_account_id", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "bank_accounts", "account_type", "TEXT NOT NULL DEFAULT 'Current Account'")?;
@@ -2196,6 +2216,80 @@ impl DatabaseManager {
                 [],
             )?;
         }
+
+        // Apply v200 after legacy migrations that rebuild bill_settlements.
+        for (column, definition) in [
+            ("supplier_bill_no", "TEXT"),
+            ("revision", "INTEGER NOT NULL DEFAULT 1"),
+            ("updated_at", "TEXT"),
+            ("party_snapshot_json", "TEXT"),
+            ("previous_due_paise", "INTEGER NOT NULL DEFAULT 0"),
+        ] {
+            Self::add_column_if_missing(conn, "invoices", column, definition)?;
+        }
+        Self::add_column_if_missing(conn, "items", "track_stock", "INTEGER NOT NULL DEFAULT 1")?;
+        Self::add_column_if_missing(conn, "invoice_items", "source_invoice_item_id", "TEXT")?;
+        Self::add_column_if_missing(conn, "bill_settlements", "settlement_kind", "TEXT NOT NULL DEFAULT 'PAYMENT'")?;
+        Self::add_column_if_missing(conn, "bill_settlements", "source_credit_note_id", "TEXT")?;
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_index_list('invoices') WHERE name='idx_invoices_return_source' AND [unique]=1)",
+            [], |r| r.get::<_, bool>(0),
+        )? {
+            conn.execute("DROP INDEX IF EXISTS idx_invoices_return_source", [])?;
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_invoices_return_source ON invoices(return_of_invoice_id)
+                WHERE return_of_invoice_id IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS idx_return_item_source ON invoice_items(source_invoice_item_id);
+             CREATE INDEX IF NOT EXISTS idx_settlement_kind ON bill_settlements(invoice_id, settlement_kind);
+             CREATE INDEX IF NOT EXISTS idx_credit_note_source ON bill_settlements(source_credit_note_id);
+
+             CREATE TABLE IF NOT EXISTS supplier_credit_schedules (
+                id TEXT PRIMARY KEY,
+                invoice_id TEXT NOT NULL UNIQUE REFERENCES invoices(id) ON DELETE CASCADE,
+                party_id TEXT NOT NULL REFERENCES parties(id),
+                frequency TEXT NOT NULL CHECK (frequency IN ('DAILY','EVERY_3_DAYS','WEEKLY','MONTHLY','CUSTOM','ONCE')),
+                interval_days INTEGER, anchor_day INTEGER, first_due_date TEXT NOT NULL,
+                next_due_date TEXT NOT NULL, installment_paise INTEGER,
+                status TEXT NOT NULL DEFAULT 'ACTIVE', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_supplier_due ON supplier_credit_schedules(status,next_due_date);
+
+             -- All payment entry points (direct, FIFO and GST) update paid_amount.
+             -- Advance once per allocation, preserving the anchor across short months.
+             CREATE TRIGGER IF NOT EXISTS supplier_payment_schedule
+             AFTER UPDATE OF paid_amount,status ON invoices WHEN NEW.invoice_type='PURCHASE'
+               AND (NEW.paid_amount>OLD.paid_amount OR NEW.status IN ('CANCELLED','RETURNED'))
+             BEGIN
+               UPDATE supplier_credit_schedules SET
+                 status=CASE WHEN NEW.status IN ('CANCELLED','RETURNED') THEN 'CANCELLED'
+                    WHEN round(NEW.total_amount-NEW.paid_amount,2)<=0 THEN 'PAID' ELSE 'ACTIVE' END,
+                 next_due_date=CASE
+                    WHEN NEW.status IN ('CANCELLED','RETURNED') OR NEW.paid_amount>=NEW.total_amount THEN next_due_date
+                    WHEN frequency='MONTHLY' THEN min(date(next_due_date,'start of month','+2 months','-1 day'),
+                        date(next_due_date,'start of month','+1 month',printf('+%d days',anchor_day-1)))
+                    WHEN frequency='ONCE' THEN next_due_date
+                    ELSE date(next_due_date,printf('+%d days',interval_days)) END,
+                 updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+               WHERE invoice_id=NEW.id AND status='ACTIVE';
+             END;
+
+             CREATE TABLE IF NOT EXISTS inventory_cost_events (
+                id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+                invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL, event_type TEXT NOT NULL, quantity_delta REAL NOT NULL,
+                stock_before REAL NOT NULL, stock_after REAL NOT NULL,
+                cost_before_paise INTEGER NOT NULL, cost_after_paise INTEGER NOT NULL,
+                sale_before_paise INTEGER NOT NULL, sale_after_paise INTEGER NOT NULL,
+                received_value_paise INTEGER NOT NULL, created_at TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_inventory_cost_item ON inventory_cost_events(item_id,invoice_id);
+             CREATE TABLE IF NOT EXISTS notification_events (
+                event_key TEXT PRIMARY KEY, event_type TEXT NOT NULL, entity_id TEXT NOT NULL,
+                occurrence_date TEXT NOT NULL, delivery_status TEXT NOT NULL,
+                notified_at TEXT, read_at TEXT, resolved_at TEXT, windows_tag TEXT
+             );",
+        )?;
 
         // Stamp schema version and validate database integrity at end of migration
         conn.execute(&format!("PRAGMA user_version = {};", CURRENT_SCHEMA_VERSION), [])?;

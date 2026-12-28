@@ -24,6 +24,7 @@ import { displayDate, formatLocalDate } from "../utils/dateUtils";
 import { printSection } from "../utils/printSection";
 import { downloadCsv } from "../utils/csvExport";
 import { formatUdhaarReminderText, copyShareText } from "../utils/shareSummary";
+import { SupplierSchedules } from "./billing/SupplierSchedules";
 
 interface PartiesViewProps {
   parties: Party[];
@@ -70,6 +71,7 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
   const [paymentMethod, setPaymentMethod] = useState("CASH");
   const [paymentBankId, setPaymentBankId] = useState("");
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [purchaseInvoices, setPurchaseInvoices] = useState<Invoice[]>([]);
   const [paymentRef, setPaymentRef] = useState("");
 
   useEffect(() => {
@@ -81,6 +83,10 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    api.listInvoices("PURCHASE").then(setPurchaseInvoices).catch(() => {});
+  }, [parties]);
   const [paymentNotes, setPaymentNotes] = useState("");
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
 
@@ -621,6 +627,18 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
             Press "+ New Contact" to register a customer or supplier account
           </p>
         </div>
+      )}
+
+      {activeTab !== "CUSTOMER" && (
+        <SupplierSchedules
+          parties={parties}
+          invoices={purchaseInvoices}
+          onRefresh={() => {
+            onRefresh();
+            api.listInvoices("PURCHASE").then(setPurchaseInvoices).catch(() => {});
+          }}
+          search={searchTerm}
+        />
       )}
 
       {/* CREATE / EDIT CONTACT MODAL */}

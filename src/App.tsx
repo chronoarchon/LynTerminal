@@ -9,6 +9,7 @@ import { CurrencyProvider } from "./context/CurrencyContext";
 import { gstApi } from "./modules/india_gst/gstApi";
 import type { GstSettings } from "./modules/india_gst/gstTypes";
 import type { Settings, Item, Party, Invoice, DashboardSummary, AuthState, LicenseStatus, BankAccount, Expense } from "./types";
+import type { LedgerInvoice } from "./types/ledger";
 import { api } from "./services/api";
 import { isWindowsEdition } from "./utils/platform";
 
@@ -125,8 +126,10 @@ export function AppContent() {
     return false;
   });
   const [initialLoading, setInitialLoading] = useState(true);
+  const [creditorsRequest, setCreditorsRequest] = useState(0);
+  const [duplicateDraft, setDuplicateDraft] = useState<{ seq: number; invoice: LedgerInvoice } | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const notifications = useNotifications(items, parties, !initialLoading && !isLocked && !isSetupOpen);
+  const notifications = useNotifications(!initialLoading && !isLocked && !isSetupOpen, items, parties, invoices);
   useEffect(() => { startAppUpdater(); }, []);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
   const [licenseStatus, setLicenseStatus] = useState<LicenseStatus | null>(null);
@@ -139,6 +142,18 @@ export function AppContent() {
     }
     return false;
   });
+
+  const handleDuplicateInvoice = useCallback(async (invoiceId: string) => {
+    try {
+      const detail = await api.getInvoice(invoiceId);
+      setDuplicateDraft({ seq: Date.now(), invoice: detail });
+      const targetTab = gstSettings?.is_enabled && detail.invoice.tax_preset === "INDIA_GST" ? "gst_pos" : "pos";
+      setActiveTab(targetTab);
+      toast({ message: `Loaded ${detail.invoice.invoice_number} into editable POS draft`, type: "success" });
+    } catch (e) {
+      toast({ message: `Failed to duplicate bill: ${String(e)}`, type: "error" });
+    }
+  }, [gstSettings?.is_enabled, toast]);
 
   const handleLockApp = useCallback(async () => {
     try {
@@ -462,8 +477,10 @@ export function AppContent() {
             settings={settings}
             items={items}
             parties={parties}
+            invoices={invoices}
             licenseStatus={licenseStatus}
             isActive={activeTab === "pos"}
+            duplicateDraft={duplicateDraft}
             onInvoiceCreated={refreshOperationalData}
             onRefreshData={refreshOperationalData}
             onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
@@ -499,6 +516,7 @@ export function AppContent() {
             parties={parties}
             settings={settings}
             onRefresh={refreshOperationalData}
+            onDuplicateInvoice={(id) => { void handleDuplicateInvoice(id); }}
             showGst={isGstActive}
           />
         ),
@@ -582,9 +600,11 @@ export function AppContent() {
               gstSettings={gstSettings}
               items={items}
               parties={parties}
+              invoices={invoices}
               licenseStatus={licenseStatus}
               isActive={activeTab === "gst_pos"}
               requestedBillMode={gstModeSignal}
+              duplicateDraft={duplicateDraft}
               onInvoiceCreated={refreshOperationalData}
               onRefreshData={refreshOperationalData}
               onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
@@ -595,6 +615,7 @@ export function AppContent() {
           id: "gst_credit",
           node: (
             <CreditManagementView
+              creditorsRequest={creditorsRequest}
               settings={settings}
               parties={parties}
               onRefresh={refreshOperationalData}
@@ -645,7 +666,7 @@ export function AppContent() {
         <div className="flex flex-col flex-1 min-w-0 h-full overflow-hidden bg-[#F5F5F7] relative">
           <Header
             settings={settings}
-            onOpenNotifications={() => { setNotificationsOpen(true); void notifications.resumeChime(); }}
+            onOpenNotifications={() => { setNotificationsOpen(true); }}
             unreadNotifications={notifications.unreadCount}
             licenseStatus={licenseStatus}
             onOpenQuickSale={() => {
@@ -659,7 +680,10 @@ export function AppContent() {
             onOpenLicenseModal={() => setIsLicenseModalOpen(true)}
           />
 
-          {notificationsOpen && !isLocked && !isSetupOpen && <NotificationsCenter state={notifications} onClose={() => setNotificationsOpen(false)} onNavigate={setActiveTab} />}
+          {notificationsOpen && !isLocked && !isSetupOpen && <NotificationsCenter state={notifications} onClose={() => setNotificationsOpen(false)} onNavigate={tab => {
+            if (tab === "gst_credit") setCreditorsRequest(n => n + 1);
+            setActiveTab(tab === "gst_credit" && !isGstActive ? "parties" : tab);
+          }} />}
 
           <main
             className={`flex-1 min-w-0 min-h-0 ${

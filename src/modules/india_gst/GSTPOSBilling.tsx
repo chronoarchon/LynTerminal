@@ -18,8 +18,11 @@ import {
   ExternalLink,
   Pause,
   Clock,
+  UserPlus,
+  X,
 } from "lucide-react";
-import type { Item, Party, Settings, LicenseStatus, BankAccount } from "../../types";
+import type { Item, Party, Settings, LicenseStatus, BankAccount, Invoice } from "../../types";
+import type { InvoiceMutation, LedgerInvoice, MutationPreview, ScheduleInput } from "../../types/ledger";
 import type {
   GstSettings,
   CompleteGstInvoice,
@@ -28,6 +31,10 @@ import type {
 } from "./gstTypes";
 import { gstApi } from "./gstApi";
 import { api } from "../../services/api";
+import { PriceChangeDialog } from "../../components/billing/PriceChangeDialog";
+import { PreviousBalanceBar } from "../../components/billing/PreviousBalanceBar";
+import { DateField, RateField, ScheduleFields } from "../../components/billing/Fields";
+import { accountBalance, paise } from "../../utils/ledger";
 import { invoiceReceiptPayload } from "../../utils/escpos";
 import {
   useBarcodeScanner,
@@ -67,9 +74,11 @@ interface GSTPOSBillingProps {
   gstSettings: GstSettings;
   items: Item[];
   parties: Party[];
+  invoices?: Invoice[];
   licenseStatus?: LicenseStatus | null;
   isActive?: boolean;
   requestedBillMode?: { mode: "SALE" | "PURCHASE"; seq: number } | null;
+  duplicateDraft?: { seq: number; invoice: LedgerInvoice } | null;
   onInvoiceCreated: () => void;
   onRefreshData: () => void;
   onOpenLicenseModal?: () => void;
@@ -84,9 +93,10 @@ interface GSTCartItem {
   unit: string;
   rate: number;
   discount_amount: number;
-  tax_rate: number; // 0, 5, 12, 18, 28
+  tax_rate: number; // 0, 5, 12, 18, 28 or custom
   cess_rate: number;
   is_service: boolean;
+  sale_price?: number;
 }
 
 export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
@@ -94,9 +104,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   gstSettings,
   items,
   parties,
+  invoices = [],
   licenseStatus,
   isActive = true,
   requestedBillMode = null,
+  duplicateDraft = null,
   onInvoiceCreated,
   onRefreshData,
   onOpenLicenseModal,
@@ -138,6 +150,27 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   // Credit Period in Days & Credit Limit
   const [creditDays, setCreditDays] = useState<number>(30);
   const [partyCreditLimit, setPartyCreditLimit] = useState<number>(0);
+
+  // Ledger King v2.0 states (Inward, Schedules, Previous Balance, Quick Create)
+  const [supplierBillNo, setSupplierBillNo] = useState("");
+  const [inwardDate, setInwardDate] = useState(getLocalDateString);
+  const [supplierSchedule, setSupplierSchedule] = useState<ScheduleInput>({
+    frequency: "WEEKLY",
+    first_due_date: getLocalDateOffset(-7),
+  });
+  const [inwardPreview, setInwardPreview] = useState<MutationPreview | null>(null);
+  const [pendingInwardPayload, setPendingInwardPayload] = useState<InvoiceMutation | null>(null);
+  const [includePreviousBalance, setIncludePreviousBalance] = useState(false);
+  const [applyAdvanceCredit, setApplyAdvanceCredit] = useState(false);
+  const [showQuickAddModal, setShowQuickAddModal] = useState(false);
+  const [quickProduct, setQuickProduct] = useState({
+    name: "", brand: "", size: "", category: "General", hsn_code: "8536",
+    purchase_price: "", sale_price: "", tax_rate: "18", stock_quantity: "0", unit: "pcs",
+  });
+  const [isQuickAdding, setIsQuickAdding] = useState(false);
+  const [showAddPartyModal, setShowAddPartyModal] = useState(false);
+  const [newPartyForm, setNewPartyForm] = useState({ name: "", phone: "", tax_number: "", address: "" });
+  const [isSavingParty, setIsSavingParty] = useState(false);
 
   // Completed Invoice Modal
   const [completedInvoice, setCompletedInvoice] = useState<CompleteGstInvoice | null>(null);
@@ -213,6 +246,35 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
     };
   }, [selectedParty, gstSettings.state_code, gstBillMode]);
 
+  useEffect(() => {
+    if (!duplicateDraft) return;
+    const inv = duplicateDraft.invoice.invoice;
+    const mode = inv.invoice_type === "PURCHASE" ? "PURCHASE" : "SALE";
+    setGstBillMode(mode);
+    setSelectedPartyId(inv.party_id || "");
+    setCustomCustomerName(inv.party_id ? "" : inv.party_name || "");
+    setNotes(inv.notes || "");
+    setIncludePreviousBalance(false);
+    setApplyAdvanceCredit(false);
+    setCart(
+      duplicateDraft.invoice.items
+        .filter((it) => !it.is_additional_charge)
+        .map((it) => ({
+          item_id: it.item_id || undefined,
+          item_name: it.item_name,
+          hsn_code: duplicateDraft.invoice.gst_items?.find((g: { id: string; hsn_code: string }) => g.id === it.id)?.hsn_code || "8536",
+          quantity: it.quantity,
+          unit: it.unit,
+          rate: it.unit_price,
+          discount_amount: 0,
+          tax_rate: it.tax_rate || 0,
+          cess_rate: 0,
+          is_service: false,
+        }))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [duplicateDraft?.seq]);
+
   const categories = useMemo(() => {
     return ["All", ...Array.from(new Set(items.map((i) => i.category))).filter(Boolean)];
   }, [items]);
@@ -276,6 +338,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           tax_rate: item.tax_rate ?? settings.default_tax_rate ?? 18,
           cess_rate: 0,
           is_service: false,
+          sale_price: gstBillMode === "PURCHASE" ? item.sale_price : undefined,
         },
       ];
     });
@@ -345,6 +408,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
     setShowCustomChargeInput(false);
     setPaidAmountStr("");
     setRefNumber("");
+    setSupplierBillNo("");
+    setIncludePreviousBalance(false);
+    setApplyAdvanceCredit(false);
     setNotes("");
     setPartyCreditLimit(0);
     setSplitCash("");
@@ -353,6 +419,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   };
 
   // Calculations with Place of Supply & INCLUSIVE/EXCLUSIVE tax mode logic
+  // Purchases always enter pre-GST base rate cleanly regardless of Sales INCLUSIVE setting
   const shopStateCode = gstSettings.state_code || "27";
   const purchaseVendorStateCode =
     /^\d{2}/.test(customerGstin.trim())
@@ -361,7 +428,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const supplierCode = gstBillMode === "PURCHASE" ? purchaseVendorStateCode : shopStateCode;
   const posCode = posStateCode || shopStateCode;
   const isInterstate = supplierCode !== posCode;
-  const isTaxInclusive = (settings.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
+  const isTaxInclusive = gstBillMode === "PURCHASE" ? false : (settings.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
 
   const chargeCartItems = useMemo<GSTCartItem[]>(() => {
     const charges: GSTCartItem[] = [];
@@ -478,6 +545,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
   const switchBillMode = (mode: "SALE" | "PURCHASE") => {
     setGstBillMode(mode);
+    setIncludePreviousBalance(false);
+    setApplyAdvanceCredit(false);
+    setSupplierBillNo("");
     if (mode === "SALE") {
       setIsReverseCharge(false);
     }
@@ -498,6 +568,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         return {
           ...ci,
           rate: mode === "PURCHASE" ? catalogItem.purchase_price : catalogItem.sale_price,
+          sale_price: mode === "PURCHASE" ? catalogItem.sale_price : undefined,
         };
       })
     );
@@ -640,6 +711,141 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         is_additional_charge: Boolean(l.is_service && !l.item_id),
       }));
 
+      const partyBal = accountBalance(selectedParty || undefined, invoices);
+      const prevAdded = gstBillMode === "SALE" && includePreviousBalance ? partyBal.previous : 0;
+      const advApplied = gstBillMode === "SALE" && applyAdvanceCredit ? Math.min(payableGrandTotal, partyBal.advance) : 0;
+      const combinedPayable = Math.round(Math.max(0, payableGrandTotal + prevAdded - advApplied) * 100) / 100;
+
+      const resolvedPaid =
+        paymentType === "CREDIT"
+          ? Math.min(combinedPayable, Math.max(0, parseFloat(paidAmountStr) || 0))
+          : combinedPayable;
+      const resolvedDue = Math.max(0, Math.round((combinedPayable - resolvedPaid) * 100) / 100);
+
+      const opFingerprint = JSON.stringify([
+        gstBillMode,
+        selectedPartyId,
+        cart.map((it) => [it.item_id, it.quantity, it.rate, it.tax_rate, it.discount_amount, it.sale_price]),
+        resolvedPaid,
+        combinedPayable,
+        paymentType,
+        includePreviousBalance,
+        applyAdvanceCredit,
+        supplierBillNo,
+      ]);
+      if (!checkoutOpKeyRef.current || checkoutFingerprintRef.current !== opFingerprint) {
+        checkoutOpKeyRef.current =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `gst-op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        checkoutFingerprintRef.current = opFingerprint;
+      }
+
+      if (gstBillMode === "PURCHASE") {
+        const inwardPayload: InvoiceMutation = {
+          invoice_type: "PURCHASE",
+          party_id: selectedPartyId || null,
+          party_name: partyName,
+          invoice_date: inwardDate || todayStr,
+          due_date: resolvedDue > 0 ? supplierSchedule.first_due_date : (inwardDate || todayStr),
+          items: billCart.map((ci) => ({
+            item_id: ci.item_id || null,
+            item_name: ci.item_name,
+            unit: ci.unit,
+            quantity: ci.quantity,
+            unit_price: ci.rate,
+            discount_percent: 0,
+            tax_rate: ci.tax_rate,
+            cess_rate: ci.cess_rate || 0,
+            hsn_code: ci.hsn_code,
+            is_additional_charge: Boolean(ci.is_service && !ci.item_id),
+            sale_price: ci.sale_price,
+          })),
+          discount_amount: taxableBillDiscount,
+          tax_mode: "EXCLUSIVE",
+          tax_preset: "INDIA_GST",
+          is_interstate: isInterstate,
+          is_reverse_charge: isReverseCharge,
+          customer_gstin: customerGstin.trim().toUpperCase(),
+          pos_state_code: posCode,
+          pos_state_name: posStateName,
+          place_of_supply: placeOfSupplyDesc,
+          round_off: roundOff,
+          notes: notes || (isReverseCharge ? "GST RCM Purchase Voucher" : "GST Purchase Voucher (ITC)"),
+          reference: refNumber.trim() || null,
+          supplier_bill_no: supplierBillNo.trim() || null,
+          schedule: selectedPartyId && resolvedDue > 0 ? supplierSchedule : undefined,
+          paid_amount: resolvedPaid,
+          payment_method:
+            paymentType === "CREDIT"
+              ? resolvedPaid > 0
+                ? `Partial Credit (₹${resolvedPaid.toFixed(2)} ${creditPaidMethod} + ₹${resolvedDue.toFixed(2)} Credit)`
+                : `Credit (${creditDays} Days)`
+              : paymentType,
+          bank_account_id: selectedBankId || null,
+          idempotency_key: checkoutOpKeyRef.current,
+        };
+        const preview = await api.previewInvoiceMutation(inwardPayload);
+        setPendingInwardPayload(inwardPayload);
+        setInwardPreview(preview);
+        return;
+      }
+
+      if (gstBillMode === "SALE" && (includePreviousBalance || advApplied > 0)) {
+        const salePayload: InvoiceMutation = {
+          invoice_type: "SALE",
+          party_id: selectedPartyId || null,
+          party_name: partyName,
+          invoice_date: todayStr,
+          due_date: dueDateStr,
+          items: billCart.map((ci) => ({
+            item_id: ci.item_id || null,
+            item_name: ci.item_name,
+            unit: ci.unit,
+            quantity: ci.quantity,
+            unit_price: ci.rate,
+            discount_percent: 0,
+            tax_rate: ci.tax_rate,
+            cess_rate: ci.cess_rate || 0,
+            hsn_code: ci.hsn_code,
+            is_additional_charge: Boolean(ci.is_service && !ci.item_id),
+          })),
+          discount_amount: taxableBillDiscount,
+          tax_mode: settings.tax_mode,
+          tax_preset: "INDIA_GST",
+          is_interstate: isInterstate,
+          customer_gstin: customerGstin.trim().toUpperCase(),
+          pos_state_code: posCode,
+          pos_state_name: posStateName,
+          place_of_supply: placeOfSupplyDesc,
+          round_off: roundOff,
+          notes: notes || "GST POS Sale",
+          reference: refNumber.trim() || null,
+          paid_amount: resolvedPaid,
+          payment_method:
+            paymentType === "CREDIT"
+              ? resolvedPaid > 0
+                ? `Partial Credit (₹${resolvedPaid.toFixed(2)} ${creditPaidMethod} + ₹${resolvedDue.toFixed(2)} Credit)`
+                : `Credit (${creditDays} Days)`
+              : paymentType,
+          bank_account_id: selectedBankId || null,
+          previous_invoice_ids: includePreviousBalance ? partyBal.ids : [],
+          opening_due_paise: includePreviousBalance ? partyBal.opening : 0,
+          advance_paise: advApplied > 0 ? paise(advApplied) : 0,
+          idempotency_key: checkoutOpKeyRef.current,
+        };
+        const res = await api.checkoutWithPreviousBalance(salePayload);
+        const gstRes = await gstApi.getGstInvoice(res.invoice.id);
+        checkoutOpKeyRef.current = null;
+        checkoutFingerprintRef.current = "";
+        if (settings.preview_after_sale !== false) setCompletedInvoice(gstRes);
+        clearCart();
+        onInvoiceCreated();
+        onRefreshData();
+        toast({ message: `GST Tax Invoice #${gstRes.invoice.invoice_number} created successfully`, type: "success" });
+        return;
+      }
+
       const payload: CreateGstInvoicePayload = {
         invoice_type: gstBillMode,
         party_id: selectedPartyId ? selectedPartyId : null,
@@ -672,14 +878,14 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               )
             : paymentType,
         bank_account_id: selectedBankId || null,
-        notes: notes || (gstBillMode === "PURCHASE" ? (isReverseCharge ? "GST RCM Purchase Voucher" : "GST Purchase Voucher (ITC)") : paymentType === "CREDIT" ? "Credit Tax Invoice" : "GST POS Cash Sale"),
+        notes: notes || (paymentType === "CREDIT" ? "Credit Tax Invoice" : "GST POS Cash Sale"),
         reference: refNumber.trim() || null,
         place_of_supply: placeOfSupplyDesc,
         pos_state_code: posCode,
         pos_state_name: posStateName,
         customer_gstin: customerGstin.trim().toUpperCase(),
         is_interstate: isInterstate,
-        is_reverse_charge: gstBillMode === "PURCHASE" && isReverseCharge,
+        is_reverse_charge: false,
         eway_bill_no: null,
         vehicle_no: null,
         transporter_name: null,
@@ -687,21 +893,6 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         items: itemsPayload,
       };
 
-      const opFingerprint = JSON.stringify([
-        payload.invoice_type,
-        payload.party_id,
-        payload.items.map((it) => [it.item_id, it.quantity, it.rate, it.discount_amount]),
-        payload.paid_amount,
-        payload.total_amount,
-        payload.payment_method,
-      ]);
-      if (!checkoutOpKeyRef.current || checkoutFingerprintRef.current !== opFingerprint) {
-        checkoutOpKeyRef.current =
-          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-            ? crypto.randomUUID()
-            : `gst-op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        checkoutFingerprintRef.current = opFingerprint;
-      }
       payload.idempotency_key = checkoutOpKeyRef.current;
 
       const result = await gstApi.createGstInvoice(payload);
@@ -891,6 +1082,22 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               className="w-full text-xs pl-9 pr-3 py-2 rounded-xl bg-white border border-black/[0.08] focus:outline-hidden focus:border-black transition"
             />
           </form>
+
+          <button
+            type="button"
+            onClick={() => {
+              setQuickProduct((prev) => ({
+                ...prev,
+                name: "",
+                stock_quantity: gstBillMode === "PURCHASE" ? "0" : "0",
+              }));
+              setShowQuickAddModal(true);
+            }}
+            className="px-3 py-2 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{gstBillMode === "PURCHASE" ? "Add Product" : "+ Product"}</span>
+          </button>
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
             {categories.map((cat) => (
@@ -1113,9 +1320,19 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           {/* Party Selector & Place of Supply */}
           <div className="grid grid-cols-2 gap-2 pt-1">
             <div>
-              <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-0.5">
-                {gstBillMode === "PURCHASE" ? "Sundry Creditor (Vendor)" : "Sundry Debtor (Customer)"}
-              </label>
+              <div className="flex items-center justify-between mb-0.5">
+                <label className="block text-[10px] font-bold uppercase text-neutral-500">
+                  {gstBillMode === "PURCHASE" ? "Sundry Creditor (Vendor)" : "Sundry Debtor (Customer)"}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowAddPartyModal(true)}
+                  className="text-[10px] font-bold text-[#0071E3] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                >
+                  <UserPlus className="w-3 h-3" />
+                  <span>{gstBillMode === "PURCHASE" ? "+ Supplier" : "+ Customer"}</span>
+                </button>
+              </div>
               <select
                 value={selectedPartyId}
                 onChange={(e) => setSelectedPartyId(e.target.value)}
@@ -1185,6 +1402,42 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               </span>
             )}
           </div>
+
+          {gstBillMode === "PURCHASE" && (
+            <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
+              <label className="block font-semibold text-neutral-700">
+                Supplier Bill No.
+                <input
+                  type="text"
+                  placeholder="e.g. SUP/2026/041"
+                  value={supplierBillNo}
+                  onChange={(e) => setSupplierBillNo(e.target.value)}
+                  className="mt-1 w-full h-8 px-2.5 rounded-lg bg-white border border-black/[0.1] text-xs font-mono text-black focus:outline-hidden"
+                />
+              </label>
+              <DateField label="Purchase Date" value={inwardDate} onChange={setInwardDate} />
+            </div>
+          )}
+
+          {gstBillMode === "SALE" && (
+            <PreviousBalanceBar
+              party={selectedParty || undefined}
+              invoices={invoices}
+              currentTotal={payableGrandTotal}
+              includePrevious={includePreviousBalance}
+              onToggleInclude={setIncludePreviousBalance}
+              applyAdvance={applyAdvanceCredit}
+              onToggleAdvance={setApplyAdvanceCredit}
+              onQuickFullPay={(totalCol) => {
+                setPaymentType("CASH");
+                setPaidAmountStr(totalCol.toFixed(2));
+              }}
+              onQuickHalfPay={(halfAmt) => {
+                setPaymentType("CREDIT");
+                setPaidAmountStr(halfAmt.toFixed(2));
+              }}
+            />
+          )}
         </div>
 
         {/* Scrollable Cart + Payment/Tax Details (keeps at least 3 cart items visible on 14" screens) */}
@@ -1215,7 +1468,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between text-[11px] gap-x-2 gap-y-1.5">
                   <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-neutral-400">Rate ₹:</span>
+                    <span className="text-[10px] text-neutral-400">{gstBillMode === "PURCHASE" ? "Base ₹:" : "Rate ₹:"}</span>
                     <input
                       type="number"
                       min="0"
@@ -1225,7 +1478,30 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                         const r = Math.max(0, parseFloat(e.target.value) || 0);
                         setCart((prev) => prev.map((ci, i) => (i === idx ? { ...ci, rate: r } : ci)));
                       }}
-                      className="w-14 font-mono text-[10px] px-1 py-0.5 rounded bg-white border border-black/10 text-right"
+                      className="w-16 font-mono text-[10px] px-1 py-0.5 rounded bg-white border border-black/10 text-right"
+                    />
+                  </div>
+                  {gstBillMode === "PURCHASE" && (
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10px] text-neutral-400">Sale ₹:</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="Keep"
+                        value={line.sale_price ?? ""}
+                        onChange={(e) => {
+                          const v = e.target.value === "" ? undefined : Math.max(0, parseFloat(e.target.value) || 0);
+                          setCart((prev) => prev.map((ci, i) => (i === idx ? { ...ci, sale_price: v } : ci)));
+                        }}
+                        className="w-16 font-mono text-[10px] px-1 py-0.5 rounded bg-white border border-black/10 text-right"
+                      />
+                    </div>
+                  )}
+                  <div className="w-16">
+                    <RateField
+                      value={line.tax_rate}
+                      onChange={(rate) => updateTaxRate(idx, rate)}
                     />
                   </div>
                   <div className="flex items-center gap-1">
@@ -1537,6 +1813,16 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   <span>Warning: Bill pushes customer balance over ₹{formatAmount(partyCreditLimit)} credit limit</span>
                 </div>
               )}
+
+              {gstBillMode === "PURCHASE" && selectedPartyId && (
+                <div className="pt-2 border-t border-amber-200/70">
+                  <ScheduleFields
+                    min={inwardDate}
+                    value={supplierSchedule}
+                    onChange={setSupplierSchedule}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -1712,6 +1998,164 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Quick Add Product Modal (0 opening stock in Inward mode) */}
+      {showQuickAddModal && (
+        <div className="fixed inset-0 z-50 bg-black/20 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md border border-black/[0.08] p-5 space-y-3 text-xs text-black">
+            <div className="flex justify-between items-center border-b border-black/[0.06] pb-3">
+              <h3 className="text-sm font-bold">{gstBillMode === "PURCHASE" ? "Add New Inward Product" : "Add Product"}</h3>
+              <button type="button" onClick={() => setShowQuickAddModal(false)} className="p-1 text-neutral-400 hover:text-black cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!quickProduct.name.trim() || !quickProduct.sale_price || isQuickAdding) return;
+                setIsQuickAdding(true);
+                try {
+                  const created = await api.quickCreateProduct({
+                    name: quickProduct.name.trim(),
+                    brand: quickProduct.brand.trim() || null,
+                    size: quickProduct.size.trim() || null,
+                    category: quickProduct.category.trim() || "General",
+                    sale_price: parseFloat(quickProduct.sale_price) || 0,
+                    purchase_price: quickProduct.purchase_price ? parseFloat(quickProduct.purchase_price) : null,
+                    tax_rate: parseFloat(quickProduct.tax_rate) || 18,
+                    stock_quantity: Math.max(0, parseFloat(quickProduct.stock_quantity) || 0),
+                    unit: quickProduct.unit.trim() || "pcs",
+                  });
+                  addToCart(created);
+                  if (quickProduct.hsn_code.trim()) {
+                    setCart((prev) => prev.map((ci) => ci.item_id === created.id ? { ...ci, hsn_code: quickProduct.hsn_code.trim() } : ci));
+                  }
+                  onRefreshData();
+                  setShowQuickAddModal(false);
+                  setQuickProduct({ name: "", brand: "", size: "", category: "General", hsn_code: "8536", purchase_price: "", sale_price: "", tax_rate: "18", stock_quantity: "0", unit: "pcs" });
+                } catch (err) {
+                  alert({ title: "Product Creation Failed", message: String(err), type: "error" });
+                } finally {
+                  setIsQuickAdding(false);
+                }
+              }}
+            >
+              <label className="block font-semibold">Product Name *<input required className="mt-1 w-full rounded-lg border border-black/15 px-3 py-2" value={quickProduct.name} onChange={(e) => setQuickProduct({ ...quickProduct, name: e.target.value })} /></label>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block">Brand<input className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5" value={quickProduct.brand} onChange={(e) => setQuickProduct({ ...quickProduct, brand: e.target.value })} /></label>
+                <label className="block">Size (e.g. 1&quot;)<input className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5" value={quickProduct.size} onChange={(e) => setQuickProduct({ ...quickProduct, size: e.target.value })} /></label>
+                <label className="block">Category<input className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5" value={quickProduct.category} onChange={(e) => setQuickProduct({ ...quickProduct, category: e.target.value })} /></label>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block">Base Cost ₹<input type="number" step="0.01" className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5 font-mono" value={quickProduct.purchase_price} onChange={(e) => setQuickProduct({ ...quickProduct, purchase_price: e.target.value })} /></label>
+                <label className="block font-semibold">Sale Price ₹ *<input required type="number" step="0.01" className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5 font-mono" value={quickProduct.sale_price} onChange={(e) => setQuickProduct({ ...quickProduct, sale_price: e.target.value })} /></label>
+                <label className="block">GST %<input type="number" step="any" className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5 font-mono" value={quickProduct.tax_rate} onChange={(e) => setQuickProduct({ ...quickProduct, tax_rate: e.target.value })} /></label>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block">HSN / SAC<input className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5 font-mono" value={quickProduct.hsn_code} onChange={(e) => setQuickProduct({ ...quickProduct, hsn_code: e.target.value })} /></label>
+                <label className="block">Unit<input className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5" value={quickProduct.unit} onChange={(e) => setQuickProduct({ ...quickProduct, unit: e.target.value })} /></label>
+                <label className="block">Opening Stock<input type="number" step="any" className="mt-1 w-full rounded-lg border border-black/15 px-2.5 py-1.5 font-mono" value={quickProduct.stock_quantity} onChange={(e) => setQuickProduct({ ...quickProduct, stock_quantity: e.target.value })} /></label>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowQuickAddModal(false)} className="px-4 py-2 rounded-xl border border-black/10 font-semibold cursor-pointer">Cancel</button>
+                <button type="submit" disabled={isQuickAdding} className="px-4 py-2 rounded-xl bg-[#0071E3] text-white font-semibold cursor-pointer disabled:opacity-50">
+                  {isQuickAdding ? "Adding..." : "Create & Add"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Add Supplier / Customer Modal */}
+      {showAddPartyModal && (
+        <div className="fixed inset-0 z-50 bg-black/20 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md border border-black/[0.08] p-5 space-y-3 text-xs text-black">
+            <div className="flex justify-between items-center border-b border-black/[0.06] pb-3">
+              <h3 className="text-sm font-bold">{gstBillMode === "PURCHASE" ? "Add Supplier (Vendor)" : "Add Customer"}</h3>
+              <button type="button" onClick={() => setShowAddPartyModal(false)} className="p-1 text-neutral-400 hover:text-black cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newPartyForm.name.trim() || isSavingParty) return;
+                setIsSavingParty(true);
+                try {
+                  const created = await api.saveParty({
+                    id: "",
+                    party_type: gstBillMode === "PURCHASE" ? "VENDOR" : "CUSTOMER",
+                    name: newPartyForm.name.trim(),
+                    phone: newPartyForm.phone.trim(),
+                    email: "",
+                    address: newPartyForm.address.trim(),
+                    tax_number: newPartyForm.tax_number.trim().toUpperCase(),
+                    opening_balance: 0,
+                    current_balance: 0,
+                    created_at: "",
+                  });
+                  onRefreshData();
+                  setSelectedPartyId(created.id);
+                  if (created.tax_number) setCustomerGstin(created.tax_number);
+                  setShowAddPartyModal(false);
+                  setNewPartyForm({ name: "", phone: "", tax_number: "", address: "" });
+                } catch (err) {
+                  alert({ title: "Save Party Failed", message: String(err), type: "error" });
+                } finally {
+                  setIsSavingParty(false);
+                }
+              }}
+            >
+              <label className="block font-semibold">Name *<input required className="mt-1 w-full rounded-lg border border-black/15 px-3 py-2" value={newPartyForm.name} onChange={(e) => setNewPartyForm({ ...newPartyForm, name: e.target.value })} /></label>
+              <label className="block">Phone<input className="mt-1 w-full rounded-lg border border-black/15 px-3 py-2 font-mono" value={newPartyForm.phone} onChange={(e) => setNewPartyForm({ ...newPartyForm, phone: e.target.value })} /></label>
+              <label className="block">GSTIN<input className="mt-1 w-full rounded-lg border border-black/15 px-3 py-2 font-mono" value={newPartyForm.tax_number} onChange={(e) => setNewPartyForm({ ...newPartyForm, tax_number: e.target.value.toUpperCase() })} /></label>
+              <label className="block">Address<textarea rows={2} className="mt-1 w-full rounded-lg border border-black/15 px-3 py-2" value={newPartyForm.address} onChange={(e) => setNewPartyForm({ ...newPartyForm, address: e.target.value })} /></label>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowAddPartyModal(false)} className="px-4 py-2 rounded-xl border border-black/10 font-semibold cursor-pointer">Cancel</button>
+                <button type="submit" disabled={isSavingParty} className="px-4 py-2 rounded-xl bg-[#0071E3] text-white font-semibold cursor-pointer disabled:opacity-50">
+                  {isSavingParty ? "Saving..." : "Save Party"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Price & Stock Update Confirmation Dialog (Inward) */}
+      {inwardPreview && pendingInwardPayload && (
+        <PriceChangeDialog
+          preview={inwardPreview}
+          items={items}
+          busy={isSubmitting}
+          onCancel={() => {
+            setInwardPreview(null);
+            setPendingInwardPayload(null);
+          }}
+          onConfirm={async () => {
+            setIsSubmitting(true);
+            try {
+              const saved = await api.commitInvoiceMutation(pendingInwardPayload);
+              const gstRes = await gstApi.getGstInvoice(saved.invoice.id);
+              checkoutOpKeyRef.current = null;
+              checkoutFingerprintRef.current = "";
+              setInwardPreview(null);
+              setPendingInwardPayload(null);
+              if (settings.preview_after_sale !== false) setCompletedInvoice(gstRes);
+              clearCart();
+              onInvoiceCreated();
+              onRefreshData();
+              toast({ message: `GST Purchase Bill #${gstRes.invoice.invoice_number} recorded successfully`, type: "success" });
+            } catch (err) {
+              alert({ title: "Purchase Inward Failed", message: String(err), type: "error" });
+            } finally {
+              setIsSubmitting(false);
+            }
+          }}
+        />
+      )}
 
       {/* Completed Rule 46 Tax Invoice Modal */}
       {completedInvoice && (

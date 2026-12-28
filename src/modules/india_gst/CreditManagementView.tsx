@@ -24,19 +24,24 @@ import { displayDate, formatLocalDate } from "../../utils/dateUtils";
 import { printSection } from "../../utils/printSection";
 import { amountToIndianWords } from "./gstUtils";
 import { formatUdhaarReminderText, copyShareText } from "../../utils/shareSummary";
+import { SupplierSchedules } from "../../components/billing/SupplierSchedules";
+import type { Invoice } from "../../types";
 
 interface CreditManagementViewProps {
+  creditorsRequest?: number;
   settings: Settings;
   parties: Party[];
   onRefresh: () => void;
 }
 
 export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
+  creditorsRequest,
   settings,
   parties,
   onRefresh,
 }) => {
   const [activeTab, setActiveTab] = useState<"debtors" | "creditors">("debtors");
+  const [purchaseInvoices, setPurchaseInvoices] = useState<Invoice[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -65,6 +70,14 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
   const [partyPaymentsForStatement, setPartyPaymentsForStatement] = useState<Payment[]>([]);
 
   const { alert, toast } = useAppleDialog();
+
+  useEffect(() => {
+    if (creditorsRequest) setActiveTab("creditors");
+  }, [creditorsRequest]);
+
+  useEffect(() => {
+    api.listInvoices("PURCHASE").then(setPurchaseInvoices).catch(() => {});
+  }, [parties]);
 
   const loadData = async () => {
     try {
@@ -381,6 +394,20 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
           />
         </div>
       </div>
+
+      {/* Supplier Credit Payment Schedules */}
+      {activeTab === "creditors" && (
+        <SupplierSchedules
+          parties={parties}
+          invoices={purchaseInvoices}
+          onRefresh={() => {
+            onRefresh();
+            void loadData();
+            api.listInvoices("PURCHASE").then(setPurchaseInvoices).catch(() => {});
+          }}
+          search={searchTerm}
+        />
+      )}
 
       {/* Aging Table */}
       <div className="bg-white rounded-2xl border border-black/[0.06] shadow-xs overflow-hidden">

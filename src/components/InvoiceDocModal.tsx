@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { invoicePdf } from "../utils/invoicePdf";
 import { billItemName, formatQuantity } from "../utils/billDisplay";
+import { PurchaseBillDocument } from "./billing/PurchaseBillDocument";
+import type { LedgerInvoice } from "../types/ledger";
 import { printPdfDocument } from "../utils/printPdf";
 import type { InvoiceDetail, Settings } from "../types";
 import { api } from "../services/api";
@@ -308,7 +310,18 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
 
         {/* Scrollable Document Area with Clean Light Canvas */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-8 pb-20 bg-[#F5F5F7]">
-          
+          {invoice.invoice_type === "PURCHASE" ? (
+            <div ref={docRef} data-printable="true">
+              <PurchaseBillDocument
+                invoice={invoice as LedgerInvoice["invoice"]}
+                items={items}
+                settings={settings}
+                docFormat={docFormat}
+                copyLabel="INTERNAL PURCHASE VOUCHER"
+              />
+            </div>
+          ) : (
+            <>
           {/* FORMAT 1: 58mm / 80mm Thermal Receipt (Counter POS Slip) */}
           {(docFormat === "58mm" || docFormat === "80mm") && (
             <div
@@ -537,8 +550,6 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                   <div className="text-xl font-bold text-[#1D1D1F] tracking-tight">
                     {invoice.invoice_type === "RETURN"
                       ? "CREDIT NOTE"
-                      : invoice.invoice_type === "PURCHASE"
-                      ? "PURCHASE BILL"
                       : (invoice.tax_amount || 0) <= 0.001
                       ? "BILL OF SUPPLY"
                       : "TAX INVOICE"}
@@ -663,6 +674,22 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                       {formatCurrency(invoice.total_amount)}
                     </span>
                   </div>
+                  {(invoice as Partial<LedgerInvoice>).previous_due_paise ? (
+                    <>
+                      <div className="flex justify-between text-[11px] text-amber-800 pt-1 font-medium">
+                        <span>Previous Balance Added</span>
+                        <span className="font-mono">
+                          +{formatCurrency(((invoice as Partial<LedgerInvoice>).previous_due_paise || 0) / 100)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-xs text-black font-bold border-t border-black/10 pt-1">
+                        <span>Total Payable (with Previous Due)</span>
+                        <span className="font-mono">
+                          {formatCurrency(invoice.total_amount + (((invoice as Partial<LedgerInvoice>).previous_due_paise || 0) / 100))}
+                        </span>
+                      </div>
+                    </>
+                  ) : null}
                   <div className="flex justify-between text-[11px] text-[#86868B] pt-1">
                     <span>Amount Paid</span>
                     <span className="font-mono font-medium">
@@ -691,6 +718,8 @@ export const InvoiceDocModal: React.FC<InvoiceDocModalProps> = ({
                 </div>
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

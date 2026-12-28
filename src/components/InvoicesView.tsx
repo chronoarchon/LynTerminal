@@ -7,7 +7,7 @@ import {
   Plus,
   ArrowRight,
   Download,
-  Copy,
+  CopyPlus,
 } from "lucide-react";
 import { CurrencyIcon } from "./common/CurrencyIcon";
 import type {
@@ -29,6 +29,8 @@ import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyCont
 import type { CompleteGstInvoice, GstSettings } from "../modules/india_gst/gstTypes";
 import { gstApi } from "../modules/india_gst/gstApi";
 import { GSTTaxInvoiceModal } from "../modules/india_gst/GSTTaxInvoiceModal";
+import { FullEditBillModal } from "./billing/FullEditBillModal";
+import { PartialReturnModal } from "./billing/PartialReturnModal";
 import { useAppleDialog } from "./common/AppleDialog";
 import { ResultsPagination, useResultsPage } from "./common/ResultsPagination";
 import { useDesktopTable } from "../hooks/useDesktopTable";
@@ -41,6 +43,7 @@ interface InvoicesViewProps {
   parties?: Party[];
   settings: Settings;
   onRefresh: () => void;
+  onDuplicateInvoice?: (invoiceId: string) => void;
   showGst?: boolean;
 }
 
@@ -50,6 +53,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   parties = [],
   settings,
   onRefresh,
+  onDuplicateInvoice,
   showGst = false,
 }) => {
   const { currencyCode, currencySymbol, formatCurrency } = useCurrency();
@@ -63,6 +67,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [statusFilter, setStatusFilter] = useState("ALL");
   const showTable = useDesktopTable();
   const [editing, setEditing] = useState<Invoice | null>(null);
+  const [partialReturnTargetId, setPartialReturnTargetId] = useState<string | null>(null);
   const [selectedInvoiceDetail, setSelectedInvoiceDetail] = useState<InvoiceDetail | null>(null);
   const [selectedGstInvoice, setSelectedGstInvoice] = useState<CompleteGstInvoice | null>(null);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
@@ -684,25 +689,27 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          {showGst && (
-                            <button
-                              onClick={() => handleOpenGstInvoice(inv.id)}
-                              className="px-2.5 py-1 rounded-lg bg-[#FF9500] hover:bg-[#E68600] text-black text-[11px] font-semibold transition apple-press cursor-pointer"
-                              title="Rule 46 CGST Tax Invoice"
-                            >
-                              GST Bill
-                            </button>
-                          )}
-                          {editButton(inv)}
                           <button
-                            onClick={() => handleOpenInvoice(inv.id)}
-                            className="px-2.5 py-1 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-[11px] font-medium transition apple-press cursor-pointer"
+                            onClick={() => (showGst ? handleOpenGstInvoice(inv.id) : handleOpenInvoice(inv.id))}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition apple-press cursor-pointer ${
+                              inv.invoice_type === "PURCHASE"
+                                ? "bg-amber-100 hover:bg-amber-200 text-amber-950"
+                                : showGst
+                                ? "bg-[#FF9500] hover:bg-[#E68600] text-black"
+                                : "bg-[#0071E3] hover:bg-[#0077ED] text-white"
+                            }`}
+                            title="Open Bill"
                           >
-                            Receipt
+                            {inv.invoice_type === "PURCHASE" ? "Purchase Bill" : showGst ? "GST Bill" : "View Bill"}
                           </button>
+                          {editButton(inv)}
                           <button
                             type="button"
                             onClick={async () => {
+                              if (onDuplicateInvoice) {
+                                onDuplicateInvoice(inv.id);
+                                return;
+                              }
                               const summaryText = formatInvoiceShareText({
                                 businessName: settings.business_name,
                                 phone: settings.phone,
@@ -721,10 +728,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                                 type: ok ? "success" : "error",
                               });
                             }}
-                            title="Copy WhatsApp / SMS Bill Summary"
+                            title="Duplicate Bill as Editable POS Draft"
                             className="p-1 rounded-lg text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.05] cursor-pointer"
                           >
-                            <Copy className="w-3.5 h-3.5" />
+                            <CopyPlus className="w-3.5 h-3.5" />
                           </button>
                           {remainingDue > 0.009 && inv.invoice_type !== "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
                             <button
@@ -735,10 +742,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                               <span>Pay</span>
                             </button>
                           )}
+                          {inv.invoice_type === "SALE" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
+                            <button
+                              onClick={() => setPartialReturnTargetId(inv.id)}
+                              className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold transition cursor-pointer"
+                              title="Item-Level Partial Return"
+                            >
+                              Return
+                            </button>
+                          )}
                           {inv.invoice_type !== "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
                             <button
                               onClick={() => handleOpenVoidModal(inv)}
-                              title="Process Return / Void"
+                              title="Full Void / Cancel Bill"
                               className="p-1 rounded-lg text-[#86868B] hover:text-[#FF3B30] hover:bg-black/[0.05]"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
@@ -786,25 +802,27 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
                   <div className="flex flex-wrap gap-2 items-center justify-between pt-1 border-t border-black/[0.04] text-[11px] text-[#86868B]">
                     <span>{displayDate(inv.invoice_date)} · {inv.payment_method}</span>
-                    <div className="flex items-center gap-1.5">
-                      {showGst && (
-                        <button
-                          onClick={() => handleOpenGstInvoice(inv.id)}
-                          className="px-2 py-1 rounded-lg bg-[#FF9500] text-black text-[10px] font-semibold transition apple-press cursor-pointer"
-                        >
-                          GST
-                        </button>
-                      )}
-                      {editButton(inv)}
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
-                        onClick={() => handleOpenInvoice(inv.id)}
-                        className="px-2.5 py-1 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-[10px] font-semibold transition apple-press cursor-pointer"
+                        onClick={() => (showGst ? handleOpenGstInvoice(inv.id) : handleOpenInvoice(inv.id))}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition apple-press cursor-pointer ${
+                          inv.invoice_type === "PURCHASE"
+                            ? "bg-amber-100 text-amber-950"
+                            : showGst
+                            ? "bg-[#FF9500] text-black"
+                            : "bg-[#0071E3] text-white"
+                        }`}
                       >
-                        Receipt
+                        {inv.invoice_type === "PURCHASE" ? "Purchase Bill" : showGst ? "GST" : "View"}
                       </button>
+                      {editButton(inv)}
                       <button
                         type="button"
                         onClick={async () => {
+                          if (onDuplicateInvoice) {
+                            onDuplicateInvoice(inv.id);
+                            return;
+                          }
                           const summaryText = formatInvoiceShareText({
                             businessName: settings.business_name,
                             phone: settings.phone,
@@ -823,10 +841,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             type: ok ? "success" : "error",
                           });
                         }}
-                        title="Copy Bill Summary"
+                        title="Duplicate as POS Draft"
                         className="p-1 rounded-lg text-[#6E6E73] hover:text-[#1D1D1F]"
                       >
-                        <Copy className="w-3.5 h-3.5" />
+                        <CopyPlus className="w-3.5 h-3.5" />
                       </button>
                       {remainingDue > 0.009 && inv.invoice_type !== "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
                         <button
@@ -836,10 +854,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                           Pay
                         </button>
                       )}
+                      {inv.invoice_type === "SALE" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
+                        <button
+                          onClick={() => setPartialReturnTargetId(inv.id)}
+                          className="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[10px] font-semibold"
+                        >
+                          Return
+                        </button>
+                      )}
                       {inv.invoice_type !== "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
                         <button
                           onClick={() => handleOpenVoidModal(inv)}
-                          title="Return / Void"
+                          title="Full Void / Cancel"
                           className="p-1 rounded-lg text-[#86868B] hover:text-[#FF3B30]"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
@@ -1486,13 +1512,28 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       )}
 
       {editing && (
-        <EditBillDialog
-          invoice={editing}
+        <FullEditBillModal
+          invoiceId={editing.id}
+          itemsCatalog={items}
+          parties={parties}
+          settings={settings}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
             onRefresh();
-            toast({ message: "Bill details saved", type: "success" });
+            toast({ message: "Bill updated and inventory/ledger synchronized", type: "success" });
+          }}
+        />
+      )}
+
+      {partialReturnTargetId && (
+        <PartialReturnModal
+          invoiceId={partialReturnTargetId}
+          onClose={() => setPartialReturnTargetId(null)}
+          onCompleted={() => {
+            setPartialReturnTargetId(null);
+            onRefresh();
+            toast({ message: "Partial return recorded and customer balance adjusted", type: "success" });
           }}
         />
       )}
@@ -1715,66 +1756,3 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     </div>
   );
 };
-
-function EditBillDialog({ invoice, onClose, onSaved }: {
-  invoice: Invoice;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const dialog = React.useRef<HTMLDialogElement>(null);
-  const [name, setName] = useState(invoice.party_name);
-  const [due, setDue] = useState(invoice.due_date || "");
-  const [notes, setNotes] = useState(invoice.notes);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
-
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    if (saving || !name.trim()) return;
-    setSaving(true);
-    try {
-      await api.updateInvoiceDetails(invoice.id, name.trim(), due, notes);
-      onSaved();
-    } catch (err) {
-      setError(String(err));
-      setSaving(false);
-    }
-  }
-
-  const field = "mt-1 w-full rounded-lg border border-black/15 p-2 text-sm font-normal";
-  return (
-    <dialog ref={dialog} aria-labelledby="edit-bill-heading"
-      className="m-auto w-full max-w-md rounded-2xl p-6 backdrop:bg-black/25"
-      onCancel={(event) => saving ? event.preventDefault() : onClose()}>
-      <form onSubmit={save} className="space-y-4 text-sm">
-        <h2 id="edit-bill-heading" className="text-lg font-bold">Edit Bill · {invoice.invoice_number}</h2>
-        <label className="block font-semibold">
-          {invoice.invoice_type === "PURCHASE" ? "Supplier" : "Customer"} name on bill
-          <input className={field} required maxLength={200} value={name} onChange={e => setName(e.target.value)} />
-        </label>
-        <p className="text-xs text-neutral-600">The linked account, items, tax and payments stay unchanged.</p>
-        <label className="block font-semibold">
-          Due date
-          <input className={field} type="date" min={invoice.invoice_date.slice(0, 10)}
-            required={Boolean(invoice.due_date)} value={due} onChange={e => setDue(e.target.value)} />
-        </label>
-        <label className="block font-semibold">
-          Notes printed on bill
-          <textarea className={field} rows={3} maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} />
-        </label>
-        {error && <p role="alert" className="text-red-700">{error}</p>}
-        <div className="flex justify-end gap-3">
-          <button type="button" disabled={saving} onClick={onClose}>Cancel</button>
-          <button type="submit" disabled={saving || !name.trim()}
-            className="rounded-lg bg-[#0071E3] text-white px-4 py-2 disabled:opacity-50">
-            {saving ? "Saving…" : "Save Changes"}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  );
-}

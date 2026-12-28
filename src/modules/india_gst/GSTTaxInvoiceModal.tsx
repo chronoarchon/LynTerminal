@@ -16,6 +16,8 @@ import {
 import { invoicePdf } from "../../utils/invoicePdf";
 import { billItemName, formatQuantity } from "../../utils/billDisplay";
 import { printPdfDocument } from "../../utils/printPdf";
+import { PurchaseBillDocument } from "../../components/billing/PurchaseBillDocument";
+import type { LedgerInvoice } from "../../types/ledger";
 import type { CompleteGstInvoice, GstSettings } from "./gstTypes";
 import type { Settings } from "../../types";
 import { amountToIndianWords, getStateByCode } from "./gstUtils";
@@ -381,7 +383,20 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
 
         {/* Scrollable Document Canvas with Clean Light Desk Canvas */}
         <div className="flex-1 overflow-y-auto p-3 sm:p-6 pb-20 bg-[#F5F5F7]">
-          
+          {invoice.invoice_type === "PURCHASE" ? (
+            <div ref={docRef} data-printable="true">
+              <PurchaseBillDocument
+                invoice={invoice as LedgerInvoice["invoice"]}
+                items={completeInvoice.items}
+                settings={settings}
+                gstInfo={gst_info}
+                gstItems={gst_items}
+                docFormat={docFormat}
+                copyLabel="GST PURCHASE VOUCHER"
+              />
+            </div>
+          ) : (
+            <>
           {/* FORMAT 1: A4 Commercial GST Tax Invoice (Rule 46 CGST Compliant) */}
           {docFormat === "A4" && (
             <div
@@ -405,8 +420,6 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 <h1 className="text-lg sm:text-xl font-black tracking-tight uppercase text-black">
                   {invoice.invoice_type === "RETURN"
                     ? "CREDIT NOTE"
-                    : invoice.invoice_type === "PURCHASE"
-                    ? "PURCHASE BILL"
                     : !isRegisteredSeller
                     ? "RETAIL INVOICE"
                     : (invoice.tax_amount || 0) <= 0.001 && !effectiveGst.gst_composition
@@ -525,12 +538,10 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 {/* Billed To */}
                 <div className="space-y-1">
                   <div className="text-[10px] font-bold uppercase text-neutral-400">
-                    {invoice.invoice_type === "PURCHASE"
-                      ? "Supplier / Vendor (Billed From)"
-                      : "Billed To (Recipient / Buyer)"}
+                    Billed To (Recipient / Buyer)
                   </div>
                   <div className="font-bold text-sm text-black">
-                    {invoice.party_name || (invoice.invoice_type === "PURCHASE" ? "Cash Supplier" : "Cash Walk-in Consumer")}
+                    {invoice.party_name || "Cash Walk-in Consumer"}
                   </div>
                   <div className="text-neutral-600">
                     GSTIN / UIN:{" "}
@@ -793,6 +804,19 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                     <span>₹{formatAmount(invoice.total_amount)}</span>
                   </div>
 
+                  {(invoice as Partial<LedgerInvoice>).previous_due_paise ? (
+                    <>
+                      <div className="flex justify-between py-1 text-amber-800 font-medium">
+                        <span className="font-sans">Previous Balance Added</span>
+                        <span>+₹{formatAmount(((invoice as Partial<LedgerInvoice>).previous_due_paise || 0) / 100)}</span>
+                      </div>
+                      <div className="flex justify-between py-1.5 text-black font-bold border-b border-black/15">
+                        <span className="font-sans">Total Payable (incl. Previous Due)</span>
+                        <span>₹{formatAmount(invoice.total_amount + (((invoice as Partial<LedgerInvoice>).previous_due_paise || 0) / 100))}</span>
+                      </div>
+                    </>
+                  ) : null}
+
                   <div className="flex justify-between py-1 text-neutral-600">
                     <span className="font-sans">Amount Paid</span>
                     <span className="text-emerald-600 font-bold">₹{formatAmount(invoice.paid_amount)}</span>
@@ -1031,6 +1055,8 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                 </div>
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

@@ -1,3 +1,5 @@
+import type { BusinessAlert, InvoiceMutation, LedgerInvoice, MutationPreview, PartialReturn, ScheduleInput, SupplierSchedule } from "../types/ledger";
+import type { InvoiceDetail } from "../types";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Settings,
@@ -5,7 +7,7 @@ import type {
   Party,
   Invoice,
   InvoicePayload,
-  InvoiceDetail,
+
   Payment,
   Expense,
   StockMovement,
@@ -81,7 +83,24 @@ export const api = {
     invoke<InvoiceDetail>("create_invoice", { payload }),
   listInvoices: (invoiceType?: string, status?: string, search?: string) =>
     invoke<Invoice[]>("list_invoices", { invoiceType, status, search }),
-  getInvoice: (id: string) => invoke<InvoiceDetail>("get_invoice", { id }),
+  getInvoice: (id: string) => invoke<LedgerInvoice>("get_invoice", { id }),
+  previewInvoiceMutation: (payload: InvoiceMutation) =>
+    invoke<MutationPreview>("preview_invoice_mutation", { payload }),
+  commitInvoiceMutation: (payload: InvoiceMutation) =>
+    invoke<LedgerInvoice>("commit_invoice_mutation", { payload }),
+  fullEditInvoice: (payload: InvoiceMutation) =>
+    invoke<LedgerInvoice>("full_edit_invoice", { payload }),
+  createPartialSalesReturn: (payload: PartialReturn) =>
+    invoke<LedgerInvoice>("create_partial_sales_return", { payload }),
+  checkoutWithPreviousBalance: (payload: InvoiceMutation) =>
+    invoke<LedgerInvoice>("checkout_with_previous_balance", { payload }),
+  listSupplierCreditSchedules: (partyId?: string) =>
+    invoke<SupplierSchedule[]>("list_supplier_credit_schedules", { partyId }),
+  updateSupplierCreditSchedule: (invoiceId: string, payload: ScheduleInput) =>
+    invoke<void>("update_supplier_credit_schedule", { invoiceId, payload }),
+  listBusinessAlerts: () => invoke<BusinessAlert[]>("list_business_alerts"),
+  dispatchWindowsNotifications: () => invoke<number>("dispatch_windows_notifications"),
+  markAlertRead: (eventKey: string) => invoke<boolean>("mark_alert_read", { eventKey }),
   updateInvoiceDetails: (id: string, partyName: string, dueDate: string, notes: string) =>
     invoke<void>("update_invoice_details", { id, partyName, dueDate, notes }),
   deleteInvoice: (id: string) => invoke<boolean>("delete_invoice", { id }),

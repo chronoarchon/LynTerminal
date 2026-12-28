@@ -158,6 +158,11 @@ pub(crate) fn wrap_text(text: &str, width: usize) -> Vec<String> {
 }
 
 pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload) -> Vec<u8> {
+    format_with_supplier(settings, payload, None)
+}
+
+fn format_with_supplier(settings: &Settings, payload: &ReceiptPrintPayload, bill_no: Option<&str>) -> Vec<u8> {
+    let purchase = payload.invoice_type.eq_ignore_ascii_case("PURCHASE");
     let width_mode = payload
         .paper_width
         .as_deref()
@@ -251,7 +256,14 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf.extend_from_slice(&ESC_BOLD_OFF);
     buf.extend_from_slice(pad_two_col("Date:", &bill_date(&payload.invoice_date), cols).as_bytes());
     buf.push(b'\n');
-    buf.extend_from_slice(pad_two_col("Party:", &payload.party_name, cols).as_bytes());
+    if purchase {
+        buf.extend_from_slice(b"SUPPLIER / FROM\n");
+        buf.extend_from_slice(sanitize_escpos_text(&payload.party_name).as_bytes());
+        buf.push(b'\n');
+        buf.extend_from_slice(pad_two_col("Supplier Bill No.", bill_no.unwrap_or("-"), cols).as_bytes());
+    } else {
+        buf.extend_from_slice(pad_two_col("Party:", &payload.party_name, cols).as_bytes());
+    }
     buf.push(b'\n');
     buf.extend_from_slice(pad_two_col("Mode:", &payload.payment_method, cols).as_bytes());
     buf.push(b'\n');
@@ -284,17 +296,22 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf.push(b'\n');
 
     // Totals
-    let has_gross_discount = payload.gross_discount_amount >= 0.005;
+    if purchase {
+        buf.extend_from_slice(b"Purchase Cost before GST\n");
+        buf.extend_from_slice(pad_two_col("Net:", &format!("{}{}", cur, amount_text(payload.subtotal - payload.discount_amount)), cols).as_bytes());
+        buf.push(b'\n');
+    }
+    let has_gross_discount = !purchase && payload.gross_discount_amount >= 0.005;
     let charge_items: Vec<&ReceiptPrintLine> = payload.items.iter().filter(|item| item.is_additional_charge).collect();
     let has_charges = !charge_items.is_empty();
     let tax_inclusive = eff_mode.eq_ignore_ascii_case("INCLUSIVE");
     let scale = 10_f64.powi(dec as i32);
     let charge_amounts: Vec<f64> = charge_items.iter().map(|item| {
         let amount = item.unit_price * item.quantity;
-        let gross = if tax_inclusive { amount } else { amount * (1.0 + item.tax_rate.unwrap_or(0.0) / 100.0) };
+        let gross = if purchase || tax_inclusive { amount } else { amount * (1.0 + item.tax_rate.unwrap_or(0.0) / 100.0) };
         (gross * scale).round() / scale
     }).collect();
-    let subtotal_shown = if has_gross_discount || has_charges {
+    let subtotal_shown = if !purchase && (has_gross_discount || has_charges) {
         payload.total_amount + payload.gross_discount_amount - payload.round_off
     } else {
         payload.subtotal
@@ -356,7 +373,7 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
                 buf.push(b'\n');
             }
         } else {
-            let tax_lbl = if has_gross_discount || has_charges { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
+            let tax_lbl = if purchase { "GST:".into() } else if has_gross_discount || has_charges { format!("{} included:", sanitize_escpos_text(&settings.tax_name)) } else { format!("{}:", sanitize_escpos_text(&settings.tax_name)) };
             buf.extend_from_slice(
                 pad_two_col(&tax_lbl, &format!("{}{}", cur, amount_text(payload.tax_amount)), cols).as_bytes(),
             );
@@ -384,13 +401,13 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     buf.extend_from_slice(&ESC_BOLD_OFF);
 
     buf.extend_from_slice(
-        pad_two_col("Paid:", &format!("{}{}", cur, amount_text(payload.paid_amount)), cols).as_bytes(),
+        pad_two_col(if purchase { "Paid to Supplier:" } else { "Paid:" }, &format!("{}{}", cur, amount_text(payload.paid_amount)), cols).as_bytes(),
     );
     buf.push(b'\n');
     let due = (payload.total_amount - payload.paid_amount).max(0.0);
-    if !is_credit_note && due > 0.0 {
+    if purchase || (!is_credit_note && due > 0.0) {
         buf.extend_from_slice(
-            pad_two_col("Balance Due:", &format!("{}{}", cur, amount_text(due)), cols).as_bytes(),
+            pad_two_col(if purchase { "Credit Payable:" } else { "Balance Due:" }, &format!("{}{}", cur, amount_text(due)), cols).as_bytes(),
         );
         buf.push(b'\n');
     }
@@ -418,7 +435,11 @@ pub fn format_escpos_receipt(settings: &Settings, payload: &ReceiptPrintPayload)
     } else if payload.invoice_type.eq_ignore_ascii_case("SALE") && !settings.show_tax_on_invoice && eff_mode.eq_ignore_ascii_case("INCLUSIVE") && payload.tax_amount > 0.001 {
         buf.extend_from_slice(b"Applicable taxes included in item prices.\n");
     }
-    buf.extend_from_slice(b"Thank you! Powered by LynTerminal\n\n\n");
+    if purchase {
+        buf.extend_from_slice(b"Purchase record\n\n\n");
+    } else {
+        buf.extend_from_slice(b"Thank you! Powered by LynTerminal\n\n\n");
+    }
 
     if settings.auto_cut {
         buf.extend_from_slice(&GS_CUT_PARTIAL);
@@ -920,11 +941,14 @@ pub fn print_raw_escpos(
     payload: ReceiptPrintPayload,
     state: State<'_, Mutex<AppState>>,
 ) -> Result<String, String> {
-    let settings = {
+    let (settings, bill_no) = {
         let app = state.lock().map_err(|e| e.to_string())?;
         let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
         crate::commands::ensure_app_unlocked(&conn)?;
-        get_settings_internal(&conn)?
+        let bill_no: Option<String> = conn.query_row(
+            "SELECT (SELECT coalesce(supplier_bill_no,reference) FROM invoices WHERE invoice_number=? AND invoice_type='PURCHASE')",
+            [&payload.invoice_number], |r| r.get(0)).map_err(|e| e.to_string())?;
+        (get_settings_internal(&conn)?, bill_no)
     };
     let has_unicode = contains_unsupported_script(&settings.business_name)
         || contains_unsupported_script(&payload.party_name)
@@ -938,7 +962,7 @@ pub fn print_raw_escpos(
                 .to_string(),
         );
     }
-    let bytes = format_escpos_receipt(&settings, &payload);
+    let bytes = format_with_supplier(&settings, &payload, bill_no.as_deref());
     send_raw_bytes(&settings.printer_type, &settings.printer_target, &bytes)
 }
 

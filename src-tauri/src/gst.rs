@@ -1121,7 +1121,7 @@ pub fn create_gst_invoice_internal(
         let valid_item_id: Option<String> = match item_payload.item_id.as_deref().map(str::trim) {
             Some(it_id) if !it_id.is_empty() => {
                 let (stock, is_service): (f64, bool) = tx.query_row(
-                    "SELECT stock_quantity, EXISTS(SELECT 1 FROM gst_items WHERE item_id = items.id AND is_service = 1) FROM items WHERE id = ?1",
+                    "SELECT stock_quantity, NOT track_stock OR EXISTS(SELECT 1 FROM gst_items WHERE item_id = items.id AND is_service = 1) FROM items WHERE id = ?1",
                     params![it_id], |r| Ok((r.get(0)?, r.get(1)?)))
                     .map_err(|_| format!("Item {} not found", it_id))?;
                 if payload.invoice_type == "SALE" && !is_service && stock + 0.0001 < item_payload.quantity {
@@ -1206,7 +1206,7 @@ pub fn create_gst_invoice_internal(
 
         if let Some(ref it_id) = valid_item_id {
             let is_service: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id = ?1 AND is_service = 1)",
+                "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id = ?1 AND is_service = 1) OR EXISTS(SELECT 1 FROM items WHERE id=?1 AND track_stock=0)",
                 params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?;
             if payload.invoice_type == "SALE" && !is_service {
                 tx.execute(
@@ -1530,6 +1530,7 @@ pub fn create_gst_invoice_internal(
         }
     }
 
+    crate::ledger::capture(&tx, &invoice_id)?;
     DatabaseManager::log_audit(
         &tx,
         "CREATE",
@@ -1540,7 +1541,7 @@ pub fn create_gst_invoice_internal(
             invoice_number, payload.party_name, payload.total_amount
         ),
     )
-    .ok();
+    .map_err(|e| e.to_string())?;
 
     crate::commands::record_idempotent_entity(
         &tx,
@@ -2311,6 +2312,23 @@ pub fn settle_bill_by_bill_internal(
     conn: &mut Connection,
     payload: BillSettlementPayload,
 ) -> Result<bool, String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    settle_in_transaction(&tx, &payload)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+pub(crate) fn settle_in_transaction(tx: &Connection, payload: &BillSettlementPayload) -> Result<(), String> {
+    settle_allocations(tx, payload, true)
+}
+
+// Ledger checkout already computed every invoice allocation. Any remainder
+// pays an opening balance, and must not be swept onto another invoice.
+pub(crate) fn settle_explicit_allocations(tx: &Connection, payload: &BillSettlementPayload) -> Result<(), String> {
+    settle_allocations(tx, payload, false)
+}
+
+fn settle_allocations(tx: &Connection, payload: &BillSettlementPayload, sweep: bool) -> Result<(), String> {
     let to_paisa = |amount: f64| (amount * 100.0).round() as i64;
     let payment_paisa = to_paisa(payload.total_amount);
     if !payload.total_amount.is_finite() || payment_paisa <= 0 {
@@ -2338,7 +2356,6 @@ pub fn settle_bill_by_bill_internal(
         return Err("Settlement tender must cover the payment amount".into());
     }
 
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
     let party_exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM parties WHERE id = ?1)",
         [&payload.party_id], |r| r.get(0),
@@ -2348,7 +2365,7 @@ pub fn settle_bill_by_bill_internal(
     }
     let bank_id = if bank_part > 0.0 {
         payload.bank_account_id.as_deref().map(str::trim).filter(|id| !id.is_empty())
-            .map(str::to_string).unwrap_or_else(|| crate::commands::ensure_primary_bank_account(&tx))
+            .map(str::to_string).unwrap_or_else(|| crate::commands::ensure_primary_bank_account(tx))
     } else {
         String::new()
     };
@@ -2378,10 +2395,10 @@ pub fn settle_bill_by_bill_internal(
             _ => e.to_string(),
         })?;
         remaining_paisa -= save_bill_allocation(
-            &tx, &payment_id, &payload, &allocation.invoice_id, to_paisa(total), to_paisa(paid), requested,
+            tx, &payment_id, payload, &allocation.invoice_id, to_paisa(total), to_paisa(paid), requested,
         )?;
     }
-    if remaining_paisa > 0 {
+    if sweep && remaining_paisa > 0 {
         let open_bills = {
             let mut stmt = tx.prepare(
                 "SELECT id, total_amount, paid_amount FROM invoices
@@ -2400,7 +2417,7 @@ pub fn settle_bill_by_bill_internal(
                 break;
             }
             remaining_paisa -= save_bill_allocation(
-                &tx, &payment_id, &payload, &invoice_id, to_paisa(total), to_paisa(paid), remaining_paisa,
+                tx, &payment_id, payload, &invoice_id, to_paisa(total), to_paisa(paid), remaining_paisa,
             )?;
         }
     }
@@ -2420,11 +2437,10 @@ pub fn settle_bill_by_bill_internal(
         params![direction * amount, payload.party_id],
     ).map_err(|e| e.to_string())?;
     DatabaseManager::log_audit(
-        &tx, "SETTLE_BILLS", "PARTY", &payload.party_id,
+        tx, "SETTLE_BILLS", "PARTY", &payload.party_id,
         &format!("Settled bills for {} with amount ?{amount:.2} ({})", payload.party_name, payload.payment_type),
     ).map_err(|e| e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(true)
+    Ok(())
 }
 
 fn state_name_from_gst_code(code: &str) -> &'static str {
@@ -3685,7 +3701,7 @@ pub fn settle_bill_by_bill(
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     crate::commands::ensure_app_unlocked(&conn)?;
-    settle_bill_by_bill_internal(&mut conn, payload)
+    settle_bill_by_bill_internal(&mut conn, payload).inspect(|_| crate::notifications::wake())
 }
 
 #[tauri::command]

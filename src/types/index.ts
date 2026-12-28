@@ -200,6 +200,12 @@ export interface InvoicePayload {
 }
 
 export interface InvoiceDetail {
+  previous_due_paise?: number;
+  supplier_bill_no?: string | null;
+  party_snapshot_json?: string | null;
+  balance_due?: number;
+  cash_paid_amount?: number;
+  credit_adjusted_amount?: number;
   invoice: Invoice;
   items: InvoiceItem[];
 }

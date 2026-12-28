@@ -983,3 +983,118 @@ pub struct ReceiptPrintPayload {
 
 
 
+
+// The wire format remains {invoice, items, ...}. Keep the older literal-constructible
+// models for native printing, imports and existing Rust integrations.
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerInvoiceDetail {
+    pub invoice: Invoice,
+    pub items: Vec<LedgerInvoiceItem>,
+    pub revision: i64,
+    pub supplier_bill_no: Option<String>,
+    pub previous_due_paise: i64,
+    pub cash_paid_amount: f64,
+    pub credit_adjusted_amount: f64,
+    pub balance_due: f64,
+    pub return_of_invoice_id: Option<String>,
+    pub party_snapshot_json: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LedgerInvoiceItem {
+    #[serde(flatten)]
+    pub line: InvoiceItem,
+    pub source_invoice_item_id: Option<String>,
+    pub returnable_qty: f64,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MutationLine {
+    pub id: Option<String>,
+    pub item_id: Option<String>,
+    pub item_name: String,
+    pub unit: String,
+    pub quantity: f64,
+    #[serde(alias="rate")]
+    pub unit_price: f64,
+    pub discount_percent: f64,
+    pub tax_rate: f64,
+    pub cess_rate: f64,
+    pub hsn_code: Option<String>,
+    pub is_additional_charge: bool,
+    pub sale_price: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(default)]
+pub struct InvoiceMutation {
+    pub invoice_id: Option<String>,
+    pub revision: Option<i64>,
+    pub invoice_type: String,
+    pub party_id: Option<String>,
+    pub party_name: String,
+    pub invoice_date: String,
+    pub due_date: String,
+    pub items: Vec<MutationLine>,
+    pub discount_percent: f64,
+    pub discount_amount: f64,
+    pub tax_mode: String,
+    pub tax_preset: String,
+    pub is_interstate: Option<bool>,
+    pub is_reverse_charge: Option<bool>,
+    pub customer_gstin: Option<String>,
+    pub pos_state_code: Option<String>,
+    pub pos_state_name: Option<String>,
+    pub place_of_supply: Option<String>,
+    pub eway_bill_no: Option<String>,
+    pub vehicle_no: Option<String>,
+    pub transporter_name: Option<String>,
+    pub round_off: f64,
+    pub notes: String,
+    pub reference: Option<String>,
+    pub supplier_bill_no: Option<String>,
+    pub schedule: Option<ScheduleInput>,
+    pub paid_amount: f64,
+    pub payment_method: String,
+    pub bank_account_id: Option<String>,
+    pub previous_invoice_ids: Vec<String>,
+    pub opening_due_paise: i64,
+    pub advance_paise: i64,
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ScheduleInput {
+    pub frequency: String,
+    pub first_due_date: String,
+    pub interval_days: Option<i32>,
+    pub installment_paise: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SupplierCreditSchedule {
+    pub id: String,
+    pub invoice_id: String,
+    pub party_id: String,
+    #[serde(flatten)]
+    pub terms: ScheduleInput,
+    pub next_due_date: String,
+    pub status: String,
+    pub balance_due: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PartialReturn {
+    pub invoice_id: String,
+    pub items: Vec<ReturnQuantity>,
+    pub reason: Option<String>,
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReturnQuantity {
+    pub source_invoice_item_id: String,
+    pub quantity: f64,
+}

@@ -1,4 +1,4 @@
-import type { Invoice, InvoiceItem } from "../../types";
+import type { Invoice, InvoiceItem, InvoiceDetail } from "../../types";
 
 export interface IndianState {
   code: string; // 2-digit code: "01", "07", "27", etc.
@@ -87,7 +87,7 @@ export interface GstInvoiceItemRecord {
   line_total: number;
 }
 
-export interface CompleteGstInvoice {
+export interface CompleteGstInvoice extends InvoiceDetail {
   invoice: Invoice;
   items: InvoiceItem[];
   gst_info: GstInvoiceRecord;

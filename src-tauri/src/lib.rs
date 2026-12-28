@@ -1,3 +1,5 @@
+pub mod ledger;
+pub mod notifications;
 pub mod db;
 pub mod models;
 pub mod commands;
@@ -71,6 +73,7 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            notifications::start(app.handle().clone());
             // Instantly reveal and focus the window upon launch without artificial delay
             if let Some(main_win) = app.get_webview_window("main") {
                 let _ = main_win.unminimize();
@@ -95,6 +98,16 @@ pub fn run() {
     let app = builder
         .manage(state)
         .invoke_handler(tauri::generate_handler![
+            notifications::list_business_alerts,
+            notifications::dispatch_windows_notifications,
+            notifications::mark_alert_read,
+            ledger::preview_invoice_mutation,
+            ledger::commit_invoice_mutation,
+            ledger::checkout_with_previous_balance,
+            ledger::full_edit_invoice,
+            ledger::create_partial_sales_return,
+            ledger::list_supplier_credit_schedules,
+            ledger::update_supplier_credit_schedule,
             commands::show_main_window,
             commands::record_deposit,
             commands::get_settings,
