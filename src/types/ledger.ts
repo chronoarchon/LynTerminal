@@ -111,6 +111,7 @@ export interface PartialReturn {
   reason?: string;
   idempotency_key: string;
   items: { source_invoice_item_id: string; quantity: number }[];
+  refund_method?: string;
 }
 
 export interface BusinessAlert {

@@ -21,6 +21,7 @@ export const PartialReturnModal: React.FC<PartialReturnModalProps> = ({
   const [detail, setDetail] = useState<LedgerInvoice | null>(null);
   const [qtyMap, setQtyMap] = useState<Record<string, string>>({});
   const [reason, setReason] = useState("Customer Item Return");
+  const [refundMethod, setRefundMethod] = useState<"CREDIT" | "CASH" | "UPI" | "BANK">("CREDIT");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -93,6 +94,7 @@ export const PartialReturnModal: React.FC<PartialReturnModalProps> = ({
         reason: reason.trim() || "Customer Return",
         idempotency_key: idemKey,
         items: payloadItems,
+        refund_method: summary.excessCredit > 0 ? refundMethod : undefined,
       });
       onCompleted();
       onClose();
@@ -168,7 +170,27 @@ export const PartialReturnModal: React.FC<PartialReturnModalProps> = ({
             <div className="flex justify-between"><span className="font-sans">Estimated Return Value</span><strong>{inr(summary.returnValue)}</strong></div>
             <div className="flex justify-between text-emerald-700"><span className="font-sans">Adjusted Against Due</span><span>-{inr(summary.adjustedDue)}</span></div>
             {summary.excessCredit > 0 && (
-              <div className="flex justify-between text-blue-700"><span className="font-sans">Excess Customer Credit / Refund</span><span>{inr(summary.excessCredit)}</span></div>
+              <>
+                <div className="flex justify-between text-blue-700">
+                  <span className="font-sans">
+                    {refundMethod === "CREDIT" ? "Store Credit Added (Advance)" : `${refundMethod} Refund (Paid Out)`}
+                  </span>
+                  <span>{inr(summary.excessCredit)}</span>
+                </div>
+                <label className="block pt-1 font-sans text-[11px] font-semibold text-neutral-700">
+                  How to handle excess {inr(summary.excessCredit)}?
+                  <select
+                    className={field + " mt-1"}
+                    value={refundMethod}
+                    onChange={(e) => setRefundMethod(e.target.value as "CREDIT" | "CASH" | "UPI" | "BANK")}
+                  >
+                    <option value="CREDIT">Store Credit (Customer Advance)</option>
+                    <option value="CASH">Cash Refund (Deduct from Drawer)</option>
+                    <option value="UPI">UPI Refund (Deduct from Bank)</option>
+                    <option value="BANK">Bank Transfer Refund</option>
+                  </select>
+                </label>
+              </>
             )}
             <div className="flex justify-between border-t border-neutral-200 pt-1 text-rose-700 font-bold">
               <span className="font-sans">Remaining Balance Due</span>

@@ -1105,6 +1105,8 @@ pub struct PartialReturn {
     pub items: Vec<ReturnQuantity>,
     pub reason: Option<String>,
     pub idempotency_key: Option<String>,
+    #[serde(default)]
+    pub refund_method: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

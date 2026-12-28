@@ -139,7 +139,14 @@ fn issue(c: &mut Connection, p: PartialReturn) -> LedgerResult<LedgerInvoiceDeta
     }
     let applied = total.min(paise(original.balance_due));
     let excess = total - applied;
-    if excess > 0 && inv.party_id.is_none() {
+    let refund_channel = p
+        .refund_method
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_uppercase())
+        .filter(|s| s != "CREDIT" && s != "STORE_CREDIT");
+    if excess > 0 && inv.party_id.is_none() && refund_channel.is_none() {
         return Err("A customer account is required to hold excess credit".into());
     }
     tx.execute("INSERT INTO invoices(id,invoice_number,invoice_type,party_id,party_name,invoice_date,due_date,subtotal,
@@ -180,14 +187,40 @@ fn issue(c: &mut Connection, p: PartialReturn) -> LedgerResult<LedgerInvoiceDeta
             }
         }
     }
+    let balance_reduction = if refund_channel.is_some() { applied } else { total };
     if let Some(party) = &inv.party_id {
         if applied > 0 {
             tx.execute("INSERT INTO bill_settlements(id,invoice_id,party_id,settled_amount,settlement_date,notes,settlement_kind,source_credit_note_id)
                 VALUES (?,?,?,?,?,?,'CREDIT_NOTE',?)",params![uid(),inv.id,party,money(applied),today,number,id])?;
         }
+        if balance_reduction > 0 {
+            tx.execute(
+                "UPDATE parties SET current_balance=round(current_balance-?,2) WHERE id=?",
+                params![money(balance_reduction), party],
+            )?;
+        }
+    }
+    if excess > 0
+        && let Some(ref method) = refund_channel
+    {
+        let (_, bank_part) = commands::parse_payment_liquidity(method, money(excess));
+        let bank_id = if bank_part > 0.0 {
+            let bid = commands::ensure_primary_bank_account(&tx);
+            let updated_bank = tx.execute(
+                "UPDATE bank_accounts SET current_balance=current_balance-?1 WHERE id=?2",
+                params![bank_part, bid],
+            )?;
+            if updated_bank != 1 {
+                return Err("Primary bank account could not be updated for refund.".into());
+            }
+            bid
+        } else {
+            String::new()
+        };
         tx.execute(
-            "UPDATE parties SET current_balance=round(current_balance-?,2) WHERE id=?",
-            params![money(total), party],
+            "INSERT INTO payments(id,invoice_id,party_id,party_name,amount,payment_type,payment_method,payment_date,reference,notes,bank_account_id)
+             VALUES (?1,?2,?3,?4,?5,'OUT',?6,?7,?8,'Refund for Partial Return',?9)",
+            params![uid(), id, inv.party_id, inv.party_name, money(excess), method, today, number, bank_id],
         )?;
     }
     let paid = paise(inv.paid_amount) + applied;

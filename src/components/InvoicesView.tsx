@@ -382,6 +382,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const handleAddReturnItem = (itemId: string) => {
     const found = items.find((i) => i.id === itemId);
     if (!found) return;
+    const isInclusiveMode = (settings.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
+    const rate = found.tax_rate ?? settings.default_tax_rate ?? 0;
+    const price = found.purchase_price || found.sale_price;
+    const lineTotal = isInclusiveMode
+      ? Math.round(price * 100) / 100
+      : Math.round(price * (1 + rate / 100) * 100) / 100;
     setReturnItems((prev) => [
       ...prev,
       {
@@ -389,10 +395,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         item_name: found.name,
         quantity: 1,
         unit: found.unit,
-        unit_price: found.purchase_price || found.sale_price,
+        unit_price: price,
         discount_percent: 0,
-        tax_rate: 0,
-        line_total: found.purchase_price || found.sale_price,
+        tax_rate: rate,
+        line_total: lineTotal,
       },
     ]);
   };
@@ -1427,9 +1433,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             value={ri.quantity}
                             onChange={(e) => {
                               const qty = Math.max(0.01, parseFloat(e.target.value) || 0);
+                              const isIncl = (settings.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
                               setReturnItems((prev) =>
                                 prev.map((row, i) =>
-                                  i === idx ? { ...row, quantity: qty, line_total: Math.round(qty * row.unit_price * (1 + row.tax_rate / 100) * 100) / 100 } : row
+                                  i === idx ? { ...row, quantity: qty, line_total: Math.round((isIncl ? qty * row.unit_price : qty * row.unit_price * (1 + row.tax_rate / 100)) * 100) / 100 } : row
                                 )
                               );
                             }}
@@ -1445,9 +1452,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             value={ri.unit_price}
                             onChange={(e) => {
                               const price = Math.max(0, parseFloat(e.target.value) || 0);
+                              const isIncl = (settings.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
                               setReturnItems((prev) =>
                                 prev.map((row, i) =>
-                                  i === idx ? { ...row, unit_price: price, line_total: Math.round(row.quantity * price * (1 + row.tax_rate / 100) * 100) / 100 } : row
+                                  i === idx ? { ...row, unit_price: price, line_total: Math.round((isIncl ? row.quantity * price : row.quantity * price * (1 + row.tax_rate / 100)) * 100) / 100 } : row
                                 )
                               );
                             }}
@@ -1463,9 +1471,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             value={ri.tax_rate}
                             onChange={(e) => {
                               const tax = Math.max(0, parseFloat(e.target.value) || 0);
+                              const isIncl = (settings.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
                               setReturnItems((prev) =>
                                 prev.map((row, i) =>
-                                  i === idx ? { ...row, tax_rate: tax, line_total: Math.round(row.quantity * row.unit_price * (1 + tax / 100) * 100) / 100 } : row
+                                  i === idx ? { ...row, tax_rate: tax, line_total: Math.round((isIncl ? row.quantity * row.unit_price : row.quantity * row.unit_price * (1 + tax / 100)) * 100) / 100 } : row
                                 )
                               );
                             }}

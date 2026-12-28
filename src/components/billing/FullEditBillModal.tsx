@@ -169,7 +169,15 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
         setSaving(false);
         return;
       }
-      await executeCommit(payload);
+      await executeCommit({
+        ...payload,
+        expected_inventory: p.changes.map((c) => ({
+          item_id: c.item_id,
+          stock_before: c.stock_before,
+          cost_before_paise: c.cost_before_paise,
+          sale_before_paise: c.sale_before_paise,
+        })),
+      });
     } catch (err) {
       setError(String(err));
       setSaving(false);

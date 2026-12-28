@@ -591,3 +591,74 @@ fn stale_sending_notification_reclaimed_and_scale_indexes_exist() {
         assert!(exists, "Missing index {idx}");
     }
 }
+
+#[test]
+fn token_payment_does_not_advance_monthly_schedule_and_cash_refund_moves_drawer() {
+    // H2: Rs. 1 payment against Rs. 500 installment must NOT advance next_due_date
+    let db = setup();
+    let mut c = db.conn.lock().unwrap();
+    let mut buy = draft("PURCHASE", 1., 1000., 0.);
+    buy.schedule = Some(ScheduleInput {
+        frequency: "MONTHLY".into(),
+        first_due_date: "2027-01-31".into(),
+        interval_days: None,
+        installment_paise: Some(50000),
+        anchor_day: Some(31),
+    });
+    let inv = commit_invoice_mutation_internal(&mut c, buy).unwrap();
+    c.execute("UPDATE invoices SET paid_amount=1, status='PARTIAL' WHERE id=?1", [&inv.invoice.id]).unwrap();
+    assert_eq!(list_supplier_credit_schedules_internal(&c, Some("v")).unwrap()[0].next_due_date, "2027-01-31");
+    c.execute("UPDATE invoices SET paid_amount=501, status='PARTIAL' WHERE id=?1", [&inv.invoice.id]).unwrap();
+    assert_eq!(list_supplier_credit_schedules_internal(&c, Some("v")).unwrap()[0].next_due_date, "2027-02-28");
+
+    // H3: Partial return with CASH refund moves cash out and leaves zero customer advance
+    let db2 = setup();
+    let mut c2 = db2.conn.lock().unwrap();
+    let mut sale = draft("SALE", 2., 100., 236.);
+    sale.items[0].tax_rate = 18.;
+    let sale = commit_invoice_mutation_internal(&mut c2, sale).unwrap();
+    create_partial_sales_return_internal(
+        &mut c2,
+        PartialReturn {
+            invoice_id: sale.invoice.id.clone(),
+            items: vec![ReturnQuantity {
+                source_invoice_item_id: sale.items[0].line.id.clone(),
+                quantity: 1.,
+            }],
+            reason: Some("Cash refund".into()),
+            idempotency_key: Some("cash-ref-1".into()),
+            refund_method: Some("CASH".into()),
+        },
+    ).unwrap();
+    let (cash, _bank) = calculate_liquidity_internal(&c2).unwrap();
+    assert_eq!(cash, 118.);
+    assert_eq!(balance(&c2), 0.);
+
+    // M4: Inclusive manual debit note rounds tax_amount to exact paise
+    let db3 = setup();
+    let mut c3 = db3.conn.lock().unwrap();
+    c3.execute("UPDATE settings SET tax_mode='INCLUSIVE' WHERE id=1", []).unwrap();
+    create_purchase_return_internal(
+        &mut c3,
+        PurchaseReturnPayload {
+            party_id: Some("v".into()),
+            party_name: "Vendor".into(),
+            return_date: "2026-01-31".into(),
+            reason: "Damaged".into(),
+            notes: "".into(),
+            items: vec![InvoiceItemPayload {
+                item_id: Some("a".into()),
+                item_name: "Cable".into(),
+                quantity: 1.,
+                unit: "pcs".into(),
+                unit_price: 100.,
+                discount_percent: 0.,
+                tax_rate: 18.,
+                line_total: 100.,
+                is_additional_charge: false,
+            }],
+        },
+    ).unwrap();
+    let tax: f64 = c3.query_row("SELECT tax_amount FROM purchase_returns JOIN purchase_return_items ON return_id=purchase_returns.id LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(tax, 15.25);
+}

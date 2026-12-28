@@ -275,7 +275,7 @@ pub fn save_settings_internal(
 
 
     // Sync primary bank balance only when a single bank account exists (avoid clobbering multi-bank balances)
-    let (_, cash_in_bank) = calculate_liquidity_internal(conn).unwrap_or((0.0, 0.0));
+    let (_, cash_in_bank) = calculate_liquidity_internal(conn)?;
     let bank_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
         .unwrap_or(0);
@@ -5135,7 +5135,18 @@ pub fn restore_database_backup(
     let app = state.lock().map_err(|e| e.to_string())?;
     let mut conn = app.db.conn.lock().map_err(|e| e.to_string())?;
     ensure_app_unlocked(&conn)?;
-    restore_database_backup_conn(&backup_path, &mut conn)
+    let requested = std::fs::canonicalize(&backup_path)
+        .map_err(|_| "Selected backup file does not exist or cannot be accessed.".to_string())?;
+    let (backup_dir, vault_dir) = get_backups_storage_dir_for_conn(&conn);
+    let in_allowed_dir = [&backup_dir, &vault_dir].iter().any(|dir| {
+        std::fs::canonicalize(dir)
+            .map(|canon| requested.starts_with(canon))
+            .unwrap_or(false)
+    });
+    if !in_allowed_dir {
+        return Err("Backups can only be restored from the LynTerminal backups or vault folder.".into());
+    }
+    restore_database_backup_conn(&requested.to_string_lossy(), &mut conn)
 }
 
 struct RestoreStage(std::path::PathBuf);
@@ -7158,7 +7169,7 @@ pub fn convert_estimate_to_invoice_internal(
                 (half, ((tax_amount - half) * 100.0).round() / 100.0, 0.0)
             };
             let pos_str = format!("{}-{}", pos_code, pos_name);
-            let _ = tx.execute(
+            tx.execute(
                 "INSERT INTO gst_invoices (
                     invoice_id, place_of_supply, pos_state_code, pos_state_name,
                     supplier_gstin, customer_gstin, is_interstate, is_reverse_charge,
@@ -7176,7 +7187,8 @@ pub fn convert_estimate_to_invoice_internal(
                     sgst_total,
                     igst_total,
                 ],
-            );
+            )
+            .map_err(|e| e.to_string())?;
         }
 
         // Deduct items from stock & create invoice_items (+ gst_invoice_items if GST active)
@@ -7249,7 +7261,7 @@ pub fn convert_estimate_to_invoice_internal(
                 sum_cgst += cg_a;
                 sum_sgst += sg_a;
                 sum_igst += ig_a;
-                let _ = tx.execute(
+                tx.execute(
                     "INSERT INTO gst_invoice_items (
                         id, invoice_id, item_id, hsn_code, quantity, unit, rate,
                         discount_amount, taxable_amount, tax_rate,
@@ -7276,7 +7288,8 @@ pub fn convert_estimate_to_invoice_internal(
                         gross_line_total,
                         cost_price,
                     ],
-                );
+                )
+                .map_err(|e| e.to_string())?;
             }
 
             if let Some(ref it_id) = item.item_id {
@@ -7284,15 +7297,18 @@ pub fn convert_estimate_to_invoice_internal(
                     "SELECT EXISTS(SELECT 1 FROM gst_items WHERE item_id = ?1 AND is_service = 1) OR EXISTS(SELECT 1 FROM items WHERE id=?1 AND track_stock=0)",
                     params![it_id], |r| r.get(0)).map_err(|e| e.to_string())?;
                 if is_service { continue; }
-                tx.execute(
-                    "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2",
+                let updated_stock = tx.execute(
+                    "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2 AND stock_quantity + 0.0001 >= ?1",
                     params![item.quantity, it_id],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
+                if updated_stock != 1 {
+                    return Err(format!("Insufficient stock for {}", item.item_name));
+                }
 
                 let current_stock: f64 = tx
                     .query_row("SELECT stock_quantity FROM items WHERE id = ?1", params![it_id], |r| r.get(0))
-                    .unwrap_or(0.0);
+                    .map_err(|e| e.to_string())?;
 
                 tx.execute(
                     "INSERT INTO stock_movements (id, item_id, item_name, change_quantity,
@@ -7311,7 +7327,7 @@ pub fn convert_estimate_to_invoice_internal(
                         format!("Converted from Quote #{}", estimate.estimate_number),
                     ],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
             }
         }
 
@@ -7321,21 +7337,23 @@ pub fn convert_estimate_to_invoice_internal(
             let h_igst = (sum_igst * 100.0).round() / 100.0;
             let h_tax = ((h_cgst + h_sgst + h_igst) * 100.0).round() / 100.0;
             let h_sub = ((total_amount - h_tax) * 100.0).round() / 100.0;
-            let _ = tx.execute(
+            tx.execute(
                 "UPDATE gst_invoices SET cgst_amount = ?1, sgst_amount = ?2, igst_amount = ?3 WHERE invoice_id = ?4",
                 params![h_cgst, h_sgst, h_igst, inv_id],
-            );
-            let _ = tx.execute(
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
                 "UPDATE invoices SET subtotal = ?1, tax_amount = ?2 WHERE id = ?3",
                 params![h_sub, h_tax, inv_id],
-            );
+            )
+            .map_err(|e| e.to_string())?;
         }
 
         // Record payment & liquidity when paid, OR customer balance when on credit
         if is_paid && paid_amount > 0.0 {
             if let Some(ref pid) = estimate.party_id {
                 let pay_id = Uuid::new_v4().to_string();
-                let _ = tx.execute(
+                tx.execute(
                     "INSERT INTO payments (id, invoice_id, party_id, party_name,
                                            amount, payment_type, payment_method,
                                            payment_date, reference, notes, bank_account_id)
@@ -7352,39 +7370,49 @@ pub fn convert_estimate_to_invoice_internal(
                         format!("Payment on Quote #{} conversion", estimate.estimate_number),
                         effective_bank_id,
                     ],
-                );
+                )
+                .map_err(|e| e.to_string())?;
             }
             let (_, bank_part) = parse_payment_liquidity(&payment_method, paid_amount);
             if bank_part > 0.0 {
-                if !effective_bank_id.is_empty() {
+                let updated_bank = if !effective_bank_id.is_empty() {
                     tx.execute(
                         "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE id = ?2",
                         params![bank_part, effective_bank_id],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?
                 } else {
                     tx.execute(
                         "UPDATE bank_accounts SET current_balance = current_balance + ?1 WHERE is_primary = 1",
                         params![bank_part],
                     )
-                    .ok();
+                    .map_err(|e| e.to_string())?
+                };
+                if updated_bank != 1 {
+                    return Err("Selected bank account could not be updated.".into());
                 }
             }
         } else if !is_paid
             && let Some(ref pid) = estimate.party_id {
-                tx.execute(
+                let updated_party = tx.execute(
                     "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
                     params![total_amount, pid],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
+                if updated_party != 1 {
+                    return Err("Customer balance could not be updated.".into());
+                }
             }
 
         // Mark estimate as CONVERTED
-        tx.execute(
+        let updated_est = tx.execute(
             "UPDATE estimates SET status = 'CONVERTED' WHERE id = ?1",
             params![estimate_id],
         )
-        .ok();
+        .map_err(|e| e.to_string())?;
+        if updated_est != 1 {
+            return Err("Quotation status could not be updated.".into());
+        }
 
         DatabaseManager::log_audit(
             &tx,
@@ -7660,11 +7688,11 @@ pub fn create_purchase_return_internal(
                 it.unit_price,
                 line_tot,
                 it.tax_rate,
-                (if is_inclusive {
+                ((if is_inclusive {
                     line_tot - line_tot / (1.0 + it.tax_rate / 100.0)
                 } else {
                     line_tot - (it.unit_price * it.quantity * (1.0 - it.discount_percent / 100.0))
-                }).max(0.0),
+                }).max(0.0) * 100.0).round() / 100.0,
                 it.discount_percent,
                 tax_mode,
             ],
@@ -7749,11 +7777,14 @@ pub fn create_purchase_return_internal(
                 let alloc = remaining.min(due);
                 let new_paid = from_paise(to_paise(b_paid + alloc));
                 let new_status = if to_paise(new_paid) >= to_paise(b_total) { "PAID" } else { "PARTIAL" };
-                tx.execute(
+                let updated_bill = tx.execute(
                     "UPDATE invoices SET paid_amount = ?1, status = ?2 WHERE id = ?3",
                     params![new_paid, new_status, bill_id],
                 )
-                .ok();
+                .map_err(|e| e.to_string())?;
+                if updated_bill != 1 {
+                    return Err("Failed updating supplier bill during debit note settlement.".into());
+                }
 
                 // Debit note settlement adjustment with NULL payment_id (no synthetic payments row)
                 tx.execute(
@@ -7879,7 +7910,7 @@ pub fn list_bank_accounts(
         list.push(r);
     }
     if list.is_empty() {
-        let (_, cash_in_bank) = calculate_liquidity_internal(&conn).unwrap_or((0.0, 0.0));
+        let (_, cash_in_bank) = calculate_liquidity_internal(&conn)?;
         let now = Local::now().to_rfc3339();
         let default_acc = BankAccount {
             id: "BANK-PRIMARY".to_string(),
@@ -8204,7 +8235,7 @@ pub fn record_deposit_internal(
         }
 
         if updated == 0 {
-            let (_, bank_bal) = calculate_liquidity_internal(conn).unwrap_or((0.0, 0.0));
+            let (_, bank_bal) = calculate_liquidity_internal(conn)?;
             conn.execute(
                 "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, current_balance, is_primary, created_at)
                  VALUES ('BANK-PRIMARY', 'Primary Operating Account', 'Commercial Bank', '0001', ?1, 1, ?2)",
@@ -10002,7 +10033,7 @@ pub fn update_opening_capital_internal(
     .map_err(|e| e.to_string())?;
 
     // Sync primary operating bank account balance without clobbering secondary bank accounts
-    let (_, cash_in_bank) = calculate_liquidity_internal(conn).unwrap_or((0.0, 0.0));
+    let (_, cash_in_bank) = calculate_liquidity_internal(conn)?;
     let bank_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM bank_accounts", [], |r| r.get(0))
         .unwrap_or(0);

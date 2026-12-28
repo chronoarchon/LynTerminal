@@ -31,20 +31,22 @@ pub fn list_business_alerts_internal(
     let tx = c.unchecked_transaction()?;
     let mut alerts = vec![];
     {
-        let mut stmt=tx.prepare("SELECT 'LOW_STOCK',id,'',name,printf('%g %s left',stock_quantity,unit)
+        let mut stmt=tx.prepare("SELECT * FROM (SELECT 'LOW_STOCK',id,'',name,printf('%g %s left',stock_quantity,unit)
             FROM items WHERE track_stock=1 AND stock_quantity<=min_stock_alert
-            AND NOT EXISTS(SELECT 1 FROM gst_items WHERE item_id=items.id AND is_service=1)
+            AND NOT EXISTS(SELECT 1 FROM gst_items WHERE item_id=items.id AND is_service=1) LIMIT 200)
             UNION ALL
-            SELECT CASE WHEN due_date!='' AND substr(due_date,1,10)<?1 THEN 'PAYMENT_OVERDUE' ELSE 'PAYMENT_PENDING' END,
+            SELECT * FROM (SELECT CASE WHEN due_date!='' AND substr(due_date,1,10)<?1 THEN 'PAYMENT_OVERDUE' ELSE 'PAYMENT_PENDING' END,
             id,substr(due_date,1,10),party_name,invoice_number||printf(' · %.2f outstanding',total_amount-paid_amount)
             FROM invoices WHERE invoice_type='SALE' AND status NOT IN ('CANCELLED','RETURNED') AND round(total_amount-paid_amount,2)>0
+            ORDER BY due_date ASC LIMIT 200)
             UNION ALL
-            SELECT CASE WHEN s.next_due_date<?1 THEN 'SUPPLIER_OVERDUE' ELSE 'SUPPLIER_DUE' END,
+            SELECT * FROM (SELECT CASE WHEN s.next_due_date<?1 THEN 'SUPPLIER_OVERDUE' ELSE 'SUPPLIER_DUE' END,
             i.id,s.next_due_date,i.party_name,i.invoice_number||printf(' · %.2f payable',min(
             coalesce(s.installment_paise/100.0,i.total_amount-i.paid_amount),i.total_amount-i.paid_amount))
             FROM supplier_credit_schedules s JOIN invoices i ON i.id=s.invoice_id
             WHERE s.status='ACTIVE' AND s.next_due_date<=?1 AND i.status NOT IN ('RETURNED','CANCELLED')
-            AND i.invoice_type='PURCHASE' AND round(i.total_amount-i.paid_amount,2)>0")?;
+            AND i.invoice_type='PURCHASE' AND round(i.total_amount-i.paid_amount,2)>0
+            ORDER BY s.next_due_date ASC LIMIT 200)")?;
         let mut rows = stmt.query([today])?;
         while let Some(r) = rows.next()? {
             let kind: String = r.get(0)?;

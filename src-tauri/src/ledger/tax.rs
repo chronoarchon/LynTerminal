@@ -154,7 +154,7 @@ pub(super) fn calculate(
         let (a, b, d) = if inter {
             (0, 0, tax)
         } else {
-            (tax / 2, tax - tax / 2, 0)
+            (tax - tax / 2, tax / 2, 0)
         };
         l.cgst_amount = money(a);
         l.sgst_amount = money(b);

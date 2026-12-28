@@ -2261,8 +2261,9 @@ impl DatabaseManager {
              CREATE INDEX IF NOT EXISTS idx_supplier_schedules_party ON supplier_credit_schedules(party_id,next_due_date);
 
              -- All payment entry points (direct, FIFO and GST) update paid_amount.
-             -- Advance once per allocation, preserving the anchor across short months.
-             CREATE TRIGGER IF NOT EXISTS supplier_payment_schedule
+             -- Advance once per full installment (or close on full settlement), preserving anchor across short months.
+             DROP TRIGGER IF EXISTS supplier_payment_schedule;
+             CREATE TRIGGER supplier_payment_schedule
              AFTER UPDATE OF paid_amount,status ON invoices WHEN NEW.invoice_type='PURCHASE'
                AND (NEW.paid_amount>OLD.paid_amount OR NEW.status IN ('CANCELLED','RETURNED'))
              BEGIN
@@ -2270,7 +2271,9 @@ impl DatabaseManager {
                  status=CASE WHEN NEW.status IN ('CANCELLED','RETURNED') THEN 'CANCELLED'
                     WHEN round(NEW.total_amount-NEW.paid_amount,2)<=0 THEN 'PAID' ELSE 'ACTIVE' END,
                  next_due_date=CASE
-                    WHEN NEW.status IN ('CANCELLED','RETURNED') OR NEW.paid_amount>=NEW.total_amount THEN next_due_date
+                    WHEN NEW.status IN ('CANCELLED','RETURNED') OR round(NEW.total_amount-NEW.paid_amount,2)<=0 THEN next_due_date
+                    WHEN installment_paise IS NOT NULL AND round((NEW.paid_amount-OLD.paid_amount)*100.0) < installment_paise THEN next_due_date
+                    WHEN installment_paise IS NULL THEN next_due_date
                     WHEN frequency='MONTHLY' THEN min(date(next_due_date,'start of month','+2 months','-1 day'),
                         date(next_due_date,'start of month','+1 month',printf('+%d days',anchor_day-1)))
                     WHEN frequency='ONCE' THEN next_due_date
