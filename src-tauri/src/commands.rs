@@ -7560,8 +7560,9 @@ pub fn create_purchase_return_internal(
     let now = Local::now().to_rfc3339();
 
     let mut total_amount = 0.0;
-    let tax_mode = "EXCLUSIVE".to_string();
-    let is_inclusive = false;
+    let tax_mode: String = tx.query_row("SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1", [], |r| r.get(0))
+        .unwrap_or_else(|_| "EXCLUSIVE".into());
+    let is_inclusive = tax_mode.eq_ignore_ascii_case("INCLUSIVE");
     let mut line_totals: Vec<f64> = Vec::with_capacity(payload.items.len());
     for it in &payload.items {
         let gross = it.unit_price * it.quantity;
