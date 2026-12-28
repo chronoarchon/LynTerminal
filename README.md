@@ -8,12 +8,12 @@
 
 No cloud account. No monthly subscription. No telemetry leaving your counter PC.
 
-[![Release](https://img.shields.io/badge/release-v1.9.2-111318?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.2)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0071e3?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal_1.9.2_x64-setup.exe)
-[![Linux](https://img.shields.io/badge/Linux-Free%20Edition-16a34a?style=flat-square)](https://lynterminal.wintershogun.tech/install.sh)
+[![Release](https://img.shields.io/badge/release-v1.9.4-111318?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.4)
+[![Windows](https://img.shields.io/badge/Windows-10%2F11%20x64-0071e3?style=flat-square)](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.4/lynterminal_1.9.4_x64-setup.exe)
+[![Linux](https://img.shields.io/badge/Linux-Coming%20Soon-6b7280?style=flat-square)](#linux-coming-soon)
 [![License](https://img.shields.io/badge/license-Source--Available-dc2626?style=flat-square)](LICENSE)
 
-[Website](https://lynterminal.wintershogun.tech) · [Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.2) · [Windows License](https://wintershogun.tech/pricing) · [Report a Bug](https://github.com/chronoarchon/LynTerminal/issues)
+[Website](https://lynterminal.wintershogun.tech) · [Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.4) · [Windows License](https://wintershogun.tech/pricing) · [Report a Bug](https://github.com/chronoarchon/LynTerminal/issues)
 
 </div>
 
@@ -37,7 +37,7 @@ LynTerminal skips the cloud. It writes straight to a local SQLite database in WA
 
 ---
 
-## Install (v1.9.2)
+## Install (v1.9.4)
 
 ### Windows 10 / 11 (x64)
 
@@ -46,34 +46,20 @@ PowerShell:
 irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 ```
 
-Direct download from [v1.9.2 Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.2):
-- [`lynterminal_1.9.2_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal_1.9.2_x64-setup.exe)
-- [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/SHA256SUMS.txt)
+Direct download from [v1.9.4 Releases](https://github.com/chronoarchon/LynTerminal/releases/tag/v1.9.4):
+- [`lynterminal_1.9.4_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.4/lynterminal_1.9.4_x64-setup.exe)
+- [`SHA256SUMS.txt`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.4/SHA256SUMS.txt)
 
 Windows includes a 7-day trial. After that, it uses a one-time single-PC commercial license (`₹1,999`, verified offline with an Ed25519 certificate) from [wintershogun.tech/pricing](https://wintershogun.tech/pricing).
 
-### Linux (free for personal and business use)
+### Linux (Coming Soon)
 
-Works on Ubuntu, Debian, Fedora, Arch, Manjaro, openSUSE, and other standard x86_64 distros:
-```bash
-curl -fsSL https://lynterminal.wintershogun.tech/install.sh | bash
-```
+Prebuilt Linux releases (`.deb`, `.rpm`, standalone binary, and `install.sh`) are temporarily paused as **Coming Soon** while Linux packaging is updated to match the latest Windows changes. Windows 10/11 (x64) is active now, and developers can still read or build from source below.
 
-Packages:
-
-| Platform | File | Install |
+| Platform | Status | Download / Notes |
 | :--- | :--- | :--- |
-| Windows 10/11 (x64) | [`lynterminal_1.9.2_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal_1.9.2_x64-setup.exe) | Run installer |
-| Ubuntu / Debian | [`lynterminal_1.9.2_amd64.deb`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal_1.9.2_amd64.deb) | `sudo apt install ./lynterminal_1.9.2_amd64.deb` |
-| Fedora / RHEL / openSUSE | [`lynterminal-1.9.2-1.x86_64.rpm`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal-1.9.2-1.x86_64.rpm) | `sudo dnf install ./lynterminal-1.9.2-1.x86_64.rpm` |
-| Standalone binary | [`lynterminal.gz`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.2/lynterminal.gz) | `gzip -dc lynterminal.gz > lynterminal && chmod +x lynterminal && ./lynterminal` |
-
-Linux uninstall:
-```bash
-curl -fsSL https://lynterminal.wintershogun.tech/uninstall.sh | bash
-# Pass --purge if you also want local SQLite data removed
-curl -fsSL https://lynterminal.wintershogun.tech/uninstall.sh | bash -s -- --purge
-```
+| Windows 10/11 (x64) | Active (`v1.9.4`) | [`lynterminal_1.9.4_x64-setup.exe`](https://github.com/chronoarchon/LynTerminal/releases/download/v1.9.4/lynterminal_1.9.4_x64-setup.exe) |
+| Linux (`.deb` / `.rpm` / binary) | Coming Soon | Builds paused while syncing with current Windows release |
 
 ---
 
@@ -129,7 +115,7 @@ LynTerminal uses a **strict source-available license** maintained solely by **Wi
 
 - **Inspect the code:** Anyone is welcome to read and audit this repository to verify how it handles data, math, and security.
 - **No external commits:** Only `@chronoarchon` maintains and commits to this repository. Pull requests are not accepted.
-- **Personal use vs commercial code reuse:** You may run the official **Linux** release for free (personal or business use). You may run the **Windows** release with a valid single-PC license from [wintershogun.tech/pricing](https://wintershogun.tech/pricing). You may **not** copy, reuse, repackage, resell, sublicense, or build commercial/competing products from this source code without written permission.
+- **Personal use vs commercial code reuse:** Upcoming official **Linux** releases remain free for personal or business use (Coming Soon). You may run the **Windows** release with a valid single-PC license from [wintershogun.tech/pricing](https://wintershogun.tech/pricing). You may **not** copy, reuse, repackage, resell, sublicense, or build commercial/competing products from this source code without written permission.
 - **No warranty:** Provided as-is. Keep off-device backups of your SQLite file and double-check statutory GST filings before submitting.
 
 Read the full terms in [LICENSE](LICENSE) and [src-tauri/nsis/EULA.txt](src-tauri/nsis/EULA.txt).
