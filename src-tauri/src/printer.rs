@@ -929,7 +929,12 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
 }
 
 #[tauri::command]
-pub async fn list_printers() -> Result<Vec<PrinterDeviceInfo>, String> {
+pub async fn list_printers(state: State<'_, Mutex<AppState>>) -> Result<Vec<PrinterDeviceInfo>, String> {
+    {
+        let app = state.lock().map_err(|e| e.to_string())?;
+        let conn = app.db.conn.lock().map_err(|e| e.to_string())?;
+        crate::commands::ensure_app_unlocked(&conn)?;
+    }
     // Windows printer discovery waits on PowerShell and the spooler.
     tauri::async_runtime::spawn_blocking(list_printers_internal)
         .await

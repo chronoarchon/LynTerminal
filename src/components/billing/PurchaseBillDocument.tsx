@@ -41,6 +41,7 @@ export const PurchaseBillDocument: React.FC<PurchaseBillDocumentProps> = ({
   const creditPayable = Math.max(0, invoice.total_amount - paidAmount);
   const snap = parseSnapshot(invoice.party_snapshot_json);
   const totalTax = gstInfo ? gstInfo.cgst_amount + gstInfo.sgst_amount + gstInfo.igst_amount + (gstInfo.cess_amount || 0) : (invoice.tax_amount || 0);
+  const netCostBeforeGst = Math.max(0, invoice.subtotal - (invoice.discount_amount || 0));
   const gstMap = new Map((gstItems || []).map((g) => [g.id, g]));
 
   if (docFormat === "58mm" || docFormat === "80mm") {
@@ -62,19 +63,34 @@ export const PurchaseBillDocument: React.FC<PurchaseBillDocumentProps> = ({
           <div className="flex justify-between"><span>SUPPLIER:</span><span className="font-bold truncate max-w-[160px]">{invoice.party_name}</span></div>
         </div>
         <div className="space-y-1.5 border-b border-black/15 pb-2">
-          {items.map((item, idx) => (
+          {items.map((item, idx) => {
+            const g = gstMap.get(item.id) || (gstItems ? gstItems[idx] : undefined);
+            const displayLineTotal = g ? g.line_total : item.line_total;
+            return (
             <div key={item.id || idx} className="text-[11px]">
               <div className="font-bold">{billItemName(item)}</div>
               <div className="flex justify-between text-neutral-700">
                 <span>{formatQuantity(item.quantity)} {item.unit} × ₹{formatAmount(item.unit_price)} (GST {item.tax_rate}%)</span>
-                <span className="font-bold">₹{formatAmount(item.line_total)}</span>
+                <span className="font-bold">₹{formatAmount(displayLineTotal)}</span>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
         <div className="space-y-1 text-[11px]">
-          <div className="flex justify-between"><span>Cost Before GST:</span><span>₹{formatAmount(invoice.subtotal)}</span></div>
-          {totalTax > 0 && <div className="flex justify-between"><span>Input GST:</span><span>₹{formatAmount(totalTax)}</span></div>}
+          <div className="flex justify-between"><span>Cost Before GST:</span><span>₹{formatAmount(netCostBeforeGst)}</span></div>
+          {(invoice.discount_amount || 0) > 0.005 && (
+            <div className="flex justify-between"><span>Discount:</span><span>-₹{formatAmount(invoice.discount_amount)}</span></div>
+          )}
+          {gstInfo && gstInfo.cgst_amount > 0 && <div className="flex justify-between"><span>CGST:</span><span>₹{formatAmount(gstInfo.cgst_amount)}</span></div>}
+          {gstInfo && gstInfo.sgst_amount > 0 && <div className="flex justify-between"><span>SGST:</span><span>₹{formatAmount(gstInfo.sgst_amount)}</span></div>}
+          {gstInfo && gstInfo.igst_amount > 0 && <div className="flex justify-between"><span>IGST:</span><span>₹{formatAmount(gstInfo.igst_amount)}</span></div>}
+          {gstInfo && (gstInfo.cess_amount || 0) > 0 && <div className="flex justify-between"><span>Cess:</span><span>₹{formatAmount(gstInfo.cess_amount)}</span></div>}
+          {!gstInfo && totalTax > 0 && <div className="flex justify-between"><span>Input GST:</span><span>₹{formatAmount(totalTax)}</span></div>}
+          {gstInfo && Math.abs(gstInfo.round_off || 0) >= 0.005 && (
+            <div className="flex justify-between"><span>Round Off:</span><span>₹{formatAmount(gstInfo.round_off)}</span></div>
+          )}
+          {gstInfo?.is_reverse_charge && <div className="flex justify-between font-bold"><span>Reverse Charge:</span><span>Yes</span></div>}
           <div className="flex justify-between font-bold text-sm border-t border-black/20 pt-1">
             <span>TOTAL BILL:</span><span>₹{formatAmount(invoice.total_amount)}</span>
           </div>
@@ -154,6 +170,7 @@ export const PurchaseBillDocument: React.FC<PurchaseBillDocumentProps> = ({
             const g = gstMap.get(item.id) || (gstItems ? gstItems[idx] : undefined);
             const taxable = g ? g.taxable_amount : item.quantity * item.unit_price * (1 - (item.discount_percent || 0) / 100);
             const lineTax = g ? (g.cgst_amount + g.sgst_amount + g.igst_amount + (g.cess_amount || 0)) : Math.max(0, item.line_total - taxable);
+            const displayLineTotal = g ? g.line_total : item.line_total;
             return (
               <tr key={item.id || idx} className="print-avoid-break">
                 <td className="py-2.5 pr-2 font-medium">
@@ -164,7 +181,7 @@ export const PurchaseBillDocument: React.FC<PurchaseBillDocumentProps> = ({
                 <td className="py-2.5 text-right font-mono">₹{formatAmount(item.unit_price)}</td>
                 <td className="py-2.5 text-right font-mono">{item.tax_rate}%</td>
                 <td className="py-2.5 text-right font-mono">₹{formatAmount(lineTax)}</td>
-                <td className="py-2.5 text-right font-mono font-bold">₹{formatAmount(item.line_total)}</td>
+                <td className="py-2.5 text-right font-mono font-bold">₹{formatAmount(displayLineTotal)}</td>
               </tr>
             );
           })}
@@ -180,8 +197,14 @@ export const PurchaseBillDocument: React.FC<PurchaseBillDocumentProps> = ({
         <div className="w-full sm:w-72 space-y-1.5 font-mono">
           <div className="flex justify-between text-neutral-600">
             <span className="font-sans">Purchase Cost Before GST</span>
-            <span>₹{formatAmount(invoice.subtotal)}</span>
+            <span>₹{formatAmount(netCostBeforeGst)}</span>
           </div>
+          {(invoice.discount_amount || 0) > 0.005 && (
+            <div className="flex justify-between text-neutral-600">
+              <span className="font-sans">Discount</span>
+              <span>-₹{formatAmount(invoice.discount_amount)}</span>
+            </div>
+          )}
           {gstInfo && gstInfo.cgst_amount > 0 && (
             <>
               <div className="flex justify-between text-neutral-600"><span className="font-sans">CGST</span><span>₹{formatAmount(gstInfo.cgst_amount)}</span></div>
@@ -191,8 +214,17 @@ export const PurchaseBillDocument: React.FC<PurchaseBillDocumentProps> = ({
           {gstInfo && gstInfo.igst_amount > 0 && (
             <div className="flex justify-between text-neutral-600"><span className="font-sans">IGST</span><span>₹{formatAmount(gstInfo.igst_amount)}</span></div>
           )}
+          {gstInfo && (gstInfo.cess_amount || 0) > 0 && (
+            <div className="flex justify-between text-neutral-600"><span className="font-sans">Cess</span><span>₹{formatAmount(gstInfo.cess_amount)}</span></div>
+          )}
           {!gstInfo && totalTax > 0 && (
             <div className="flex justify-between text-neutral-600"><span className="font-sans">Input Tax</span><span>₹{formatAmount(totalTax)}</span></div>
+          )}
+          {gstInfo && Math.abs(gstInfo.round_off || 0) >= 0.005 && (
+            <div className="flex justify-between text-neutral-600"><span className="font-sans">Round Off</span><span>₹{formatAmount(gstInfo.round_off)}</span></div>
+          )}
+          {gstInfo?.is_reverse_charge && (
+            <div className="flex justify-between text-amber-800 font-semibold"><span className="font-sans">Reverse Charge (RCM)</span><span>Yes</span></div>
           )}
           <div className="flex justify-between py-2 text-base font-black text-black border-y border-black">
             <span className="font-sans">Total Purchase Bill</span>

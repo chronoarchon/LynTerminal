@@ -10,14 +10,25 @@ export function useNotifications(enabled: boolean, items: unknown, parties: unkn
 
   const scan = useCallback(async (dispatch: boolean) => {
     const request = ++generation.current;
-    const [list, toast] = await Promise.allSettled([
-      api.listBusinessAlerts(),
-      dispatch ? api.dispatchWindowsNotifications() : Promise.resolve(0),
-    ]);
-    if (request !== generation.current) return;
-    if (list.status === "fulfilled") setAlerts(list.value);
-    setError(list.status === "rejected" ? String(list.reason)
-      : toast.status === "rejected" ? "Windows notifications unavailable. " + String(toast.reason) : "");
+    try {
+      const list = await api.listBusinessAlerts();
+      if (request !== generation.current) return;
+      setAlerts(list);
+      if (dispatch) {
+        try {
+          await api.dispatchWindowsNotifications();
+          if (request === generation.current) setError("");
+        } catch (toastErr) {
+          if (request === generation.current) {
+            setError("Windows notifications unavailable. " + String(toastErr));
+          }
+        }
+      } else {
+        setError("");
+      }
+    } catch (listErr) {
+      if (request === generation.current) setError(String(listErr));
+    }
   }, []);
 
   useEffect(() => {

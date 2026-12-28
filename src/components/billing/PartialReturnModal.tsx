@@ -5,6 +5,7 @@ import { FeatureModal } from "../common/FeatureModal";
 import { billItemName, formatQuantity } from "../../utils/billDisplay";
 import { inr, paise } from "../../utils/ledger";
 import { field, primary } from "./Fields";
+import { QuantityInput } from "../common/QuantityInput";
 
 interface PartialReturnModalProps {
   invoiceId: string;
@@ -49,12 +50,15 @@ export const PartialReturnModal: React.FC<PartialReturnModalProps> = ({
     if (!detail) return { returnValue: 0, adjustedDue: 0, excessCredit: 0, remainingDue: 0, selectedCount: 0 };
     let returnPaise = 0;
     let selectedCount = 0;
+    const gstById = new Map((detail.gst_items || []).map((g) => [g.id, g]));
     for (const item of lines) {
       const q = Number(qtyMap[item.id] || 0);
       if (Number.isFinite(q) && q > 0) {
         selectedCount++;
         const clamped = Math.min(q, item.returnable_qty);
-        const perUnitPaise = item.quantity > 0 ? Math.round((paise(item.line_total) * clamped) / item.quantity) : 0;
+        const gstLine = gstById.get(item.id);
+        const effectiveTotal = gstLine ? gstLine.line_total : item.line_total;
+        const perUnitPaise = item.quantity > 0 ? Math.round((paise(effectiveTotal) * clamped) / item.quantity) : 0;
         returnPaise += perUnitPaise;
       }
     }
@@ -136,16 +140,16 @@ export const PartialReturnModal: React.FC<PartialReturnModalProps> = ({
                         <td className="py-2 px-2 text-right font-mono">{formatQuantity(item.quantity)}</td>
                         <td className="py-2 px-2 text-right font-mono text-blue-700">{formatQuantity(item.returnable_qty)}</td>
                         <td className="py-2 px-3 text-right w-28">
-                          <input
-                            type="number"
-                            min="0"
-                            max={item.returnable_qty}
-                            step="any"
-                            className={field + " text-right font-mono mt-0"}
-                            placeholder="0"
-                            value={qtyMap[item.id] ?? ""}
-                            onChange={(e) => setQtyMap((prev) => ({ ...prev, [item.id]: e.target.value }))}
-                          />
+                          <div className="flex justify-end">
+                            <QuantityInput
+                              name={billItemName(item)}
+                              quantity={Number(qtyMap[item.id] || 0)}
+                              onQuantityChange={(q) => setQtyMap((prev) => ({
+                                ...prev,
+                                [item.id]: String(Math.min(q, item.returnable_qty)),
+                              }))}
+                            />
+                          </div>
                         </td>
                       </tr>
                     );

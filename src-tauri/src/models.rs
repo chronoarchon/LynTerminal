@@ -999,6 +999,8 @@ pub struct LedgerInvoiceDetail {
     pub return_of_invoice_id: Option<String>,
     pub party_snapshot_json: Option<String>,
     pub updated_at: Option<String>,
+    pub gst_info: Option<crate::gst::GstInvoiceRecord>,
+    pub gst_items: Vec<crate::gst::GstInvoiceItemRecord>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1025,6 +1027,15 @@ pub struct MutationLine {
     pub hsn_code: Option<String>,
     pub is_additional_charge: bool,
     pub sale_price: Option<f64>,
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ExpectedItemSnapshot {
+    pub item_id: String,
+    pub stock_before: f64,
+    pub cost_before_paise: i64,
+    pub sale_before_paise: i64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -1063,6 +1074,7 @@ pub struct InvoiceMutation {
     pub opening_due_paise: i64,
     pub advance_paise: i64,
     pub idempotency_key: Option<String>,
+    pub expected_inventory: Vec<ExpectedItemSnapshot>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1071,6 +1083,8 @@ pub struct ScheduleInput {
     pub first_due_date: String,
     pub interval_days: Option<i32>,
     pub installment_paise: Option<i64>,
+    #[serde(default)]
+    pub anchor_day: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]

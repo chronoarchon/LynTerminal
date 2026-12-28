@@ -171,6 +171,13 @@ fn issue(c: &mut Connection, p: PartialReturn) -> LedgerResult<LedgerInvoiceDeta
         {
             tx.execute("INSERT INTO stock_movements(id,item_id,item_name,change_quantity,quantity_after,movement_type,reference_id,timestamp,notes)
                 SELECT ?,id,name,?,stock_quantity,'RETURN',?,?,? FROM items WHERE id=?",params![uid(),g.quantity,number,stamp,inv.invoice_number,l.item_id])?;
+            if let Some(ref item_id) = l.item_id {
+                tx.execute("INSERT INTO inventory_cost_events(id,item_id,invoice_id,revision,event_type,quantity_delta,stock_before,stock_after,
+                    cost_before_paise,cost_after_paise,sale_before_paise,sale_after_paise,received_value_paise,created_at)
+                    SELECT ?,id,?,1,'RETURN',?,stock_quantity-?,stock_quantity,round(100*purchase_price),round(100*purchase_price),
+                    round(100*sale_price),round(100*sale_price),0,? FROM items WHERE id=?",
+                    params![uid(),id,g.quantity,g.quantity,stamp,item_id])?;
+            }
         }
     }
     if let Some(party) = &inv.party_id {

@@ -52,7 +52,8 @@ export function SupplierSchedules({ parties, invoices, onRefresh, search }: {
             payment_date: formatLocalDate(), reference: bill(s)?.invoice_number || "", notes: "Scheduled supplier payment",
           });
           else await api.updateSupplierCreditSchedule(s.invoice_id, {
-            frequency: s.frequency, interval_days: s.interval_days, installment_paise: s.installment_paise, first_due_date: s.next_due_date,
+            frequency: s.frequency, interval_days: s.interval_days, installment_paise: s.installment_paise,
+            first_due_date: s.next_due_date, anchor_day: s.anchor_day ?? Number(s.first_due_date.slice(8, 10)),
           });
           select(undefined);
           setError("");
@@ -65,7 +66,10 @@ export function SupplierSchedules({ parties, invoices, onRefresh, search }: {
             defaultValue={Math.min(selection.balance_due, selection.installment_paise ? selection.installment_paise / 100 : selection.balance_due)}/></label>
           <label className="block">Method<select className={field} name="method"><option>CASH</option><option>UPI</option><option>BANK</option></select></label>
         </> : <ScheduleFields min={bill(selection)?.invoice_date.slice(0,10)} value={{ ...selection, first_due_date: selection.next_due_date }}
-          onChange={v => select({ ...selection, ...v, next_due_date: v.first_due_date })}/>}
+          onChange={v => {
+            const dateChanged = v.first_due_date !== selection.next_due_date;
+            select({ ...selection, ...v, next_due_date: v.first_due_date, anchor_day: dateChanged ? Number(v.first_due_date.slice(8, 10)) : selection.anchor_day });
+          }}/>}
         {error && <p role="alert" className="text-red-700">{error}</p>}
         <button className={primary} disabled={busy}>{pay ? "Pay Supplier" : "Save schedule"}</button>
       </form>

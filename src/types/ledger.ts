@@ -21,6 +21,7 @@ export interface ScheduleInput {
   first_due_date: string;
   interval_days?: number | null;
   installment_paise?: number | null;
+  anchor_day?: number | null;
 }
 
 export interface SupplierSchedule extends ScheduleInput {
@@ -78,6 +79,12 @@ export interface InvoiceMutation {
   opening_due_paise?: number;
   advance_paise?: number;
   idempotency_key: string;
+  expected_inventory?: {
+    item_id: string;
+    stock_before: number;
+    cost_before_paise: number;
+    sale_before_paise: number;
+  }[];
 }
 
 export interface MutationPreview {

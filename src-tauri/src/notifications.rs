@@ -104,13 +104,19 @@ pub fn dispatch_internal(
     today: &str,
     mut send: impl FnMut(&BusinessAlert) -> Result<(), String>,
 ) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE notification_events SET delivery_status='PENDING'
+         WHERE delivery_status='SENDING' AND notified_at IS NOT NULL
+           AND notified_at < datetime('now','-5 minutes')",
+        [],
+    )?;
     let mut delivered = 0;
     for alert in list_business_alerts_internal(c, today)? {
         if alert.read_at.is_some() || alert.delivery_status == "SENT" {
             continue;
         }
         // Claim before crossing the OS boundary. A retry reuses the same Windows tag.
-        if c.execute("UPDATE notification_events SET delivery_status='SENDING' WHERE event_key=?
+        if c.execute("UPDATE notification_events SET delivery_status='SENDING',notified_at=CURRENT_TIMESTAMP WHERE event_key=?
             AND delivery_status IN ('PENDING','FAILED') AND resolved_at IS NULL AND read_at IS NULL",[&alert.event_key])?!=1{continue}
         match send(&alert) {
             Ok(()) => {
@@ -146,7 +152,12 @@ fn show(a: &BusinessAlert) -> Result<(), String> {
             .replace('>', "&gt;")
     }
     // SAFETY: balance each successful initialization on this thread after dropping WinRT objects.
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| e.to_string())?;
+    let should_uninit = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+        Ok(()) => true,
+        // RPC_E_CHANGED_MODE (0x80010106): thread already COM-initialized as STA; safe to proceed without uninit.
+        Err(e) if e.code().0 == 0x80010106u32 as i32 => false,
+        Err(e) => return Err(e.to_string()),
+    };
     let result = (|| -> windows::core::Result<()> {
         let doc = XmlDocument::new()?;
         doc.LoadXml(&HSTRING::from(format!(r#"<toast><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,xml(&a.title),xml(&a.body))))?;
@@ -155,8 +166,10 @@ fn show(a: &BusinessAlert) -> Result<(), String> {
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("com.lynterminal.app"))?
             .Show(&toast)
     })();
-    // SAFETY: this thread successfully called RoInitialize above.
-    unsafe { RoUninitialize() };
+    if should_uninit {
+        // SAFETY: this thread successfully called RoInitialize above.
+        unsafe { RoUninitialize() };
+    }
     result.map_err(|e| e.to_string())
 }
 
@@ -189,9 +202,65 @@ pub fn mark_alert_read(
 #[tauri::command]
 pub fn dispatch_windows_notifications(state: State<'_, Mutex<AppState>>) -> Result<usize, String> {
     #[cfg(windows)]
-    return access(state, |c| {
-        dispatch_internal(c, &Local::now().date_naive().to_string(), show)
-    });
+    {
+        let claimed = access(state.clone(), |c| {
+            c.execute(
+                "UPDATE notification_events SET delivery_status='PENDING'
+                 WHERE delivery_status='SENDING' AND notified_at IS NOT NULL
+                   AND notified_at < datetime('now','-5 minutes')",
+                [],
+            )?;
+            let mut batch = Vec::new();
+            for alert in list_business_alerts_internal(c, &Local::now().date_naive().to_string())? {
+                if alert.read_at.is_some() || alert.delivery_status == "SENT" {
+                    continue;
+                }
+                if c.execute(
+                    "UPDATE notification_events SET delivery_status='SENDING',notified_at=CURRENT_TIMESTAMP
+                     WHERE event_key=? AND delivery_status IN ('PENDING','FAILED') AND resolved_at IS NULL AND read_at IS NULL",
+                    [&alert.event_key],
+                )? == 1
+                {
+                    batch.push(alert);
+                }
+            }
+            Ok(batch)
+        })?;
+        // Never hold AppState or SQLite mutexes while calling WinRT toast APIs.
+        let mut delivered = 0;
+        let mut outcomes = Vec::with_capacity(claimed.len());
+        for alert in &claimed {
+            match show(alert) {
+                Ok(()) => {
+                    delivered += 1;
+                    outcomes.push((alert.event_key.clone(), true));
+                }
+                Err(e) => {
+                    eprintln!("Windows notification failed: {e}");
+                    outcomes.push((alert.event_key.clone(), false));
+                }
+            }
+        }
+        if !outcomes.is_empty() {
+            access(state, |c| {
+                for (key, ok) in outcomes {
+                    if ok {
+                        c.execute(
+                            "UPDATE notification_events SET delivery_status='SENT',notified_at=CURRENT_TIMESTAMP WHERE event_key=?",
+                            [key],
+                        )?;
+                    } else {
+                        c.execute(
+                            "UPDATE notification_events SET delivery_status='FAILED' WHERE event_key=?",
+                            [key],
+                        )?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(delivered)
+    }
     #[cfg(not(windows))]
     access(state, |_| Ok(0))
 }

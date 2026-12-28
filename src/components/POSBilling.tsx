@@ -766,6 +766,15 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         includePreviousBalance,
         applyAdvanceCredit,
         supplierBillNo,
+        discountAmount,
+        discountMode,
+        inwardDate,
+        supplierSchedule,
+        deliveryChargeAmount,
+        customChargeAmount,
+        selectedBankId,
+        notes,
+        referenceNumber,
       ]);
       if (!checkoutOpKeyRef.current || checkoutFingerprintRef.current !== opFingerprint) {
         checkoutOpKeyRef.current =
@@ -849,7 +858,12 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               is_additional_charge: true,
             }] : []),
           ],
-          discount_amount: roundCurrency(effectiveDiscount, decimals),
+          discount_amount: isInclusiveSale
+            ? roundCurrency(Math.max(0, displaySubtotal - (totalAmount - taxAmount)), decimals)
+            : roundCurrency(effectiveDiscount, decimals),
+          round_off: isInclusiveSale
+            ? roundCurrency(totalAmount - ((displaySubtotal - Math.max(0, displaySubtotal - (totalAmount - taxAmount))) + taxAmount), decimals)
+            : 0,
           tax_mode: settings.tax_mode,
           tax_preset: settings.tax_preset,
           notes: notes || "Counter Sale",
@@ -1549,7 +1563,12 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                   className="mt-1 w-full h-8 px-2.5 rounded-lg bg-white border border-black/[0.1] text-xs font-mono text-[#1D1D1F] focus:outline-none focus:border-black"
                 />
               </label>
-              <DateField label="Purchase Date" value={inwardDate} onChange={setInwardDate} />
+              <DateField label="Purchase Date" value={inwardDate} onChange={(nextDate) => {
+                setInwardDate(nextDate);
+                if (nextDate && supplierSchedule.first_due_date < nextDate) {
+                  setSupplierSchedule((prev) => ({ ...prev, first_due_date: nextDate }));
+                }
+              }} />
             </div>
           )}
 
@@ -1643,7 +1662,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                           className="w-16 px-1.5 py-0.5 text-xs font-mono font-bold text-[#1D1D1F] bg-white border border-black/[0.08] rounded text-right focus:outline-none"
                         />
                       </label>
-                      <div className="w-14">
+                      <div className="w-20">
                         <RateField
                           value={item.tax_rate}
                           onChange={(tax) => setCart((prev) => prev.map((ci) => ci.item_id === item.item_id ? { ...ci, tax_rate: tax } : ci))}
@@ -2625,7 +2644,15 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           onConfirm={async () => {
             setIsSubmitting(true);
             try {
-              const saved = await api.commitInvoiceMutation(pendingInwardPayload);
+              const saved = await api.commitInvoiceMutation({
+                ...pendingInwardPayload,
+                expected_inventory: inwardPreview.changes.map((c) => ({
+                  item_id: c.item_id,
+                  stock_before: c.stock_before,
+                  cost_before_paise: c.cost_before_paise,
+                  sale_before_paise: c.sale_before_paise,
+                })),
+              });
               checkoutOpKeyRef.current = null;
               checkoutFingerprintRef.current = "";
               setInwardPreview(null);

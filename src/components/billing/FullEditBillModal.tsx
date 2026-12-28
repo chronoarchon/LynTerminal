@@ -5,6 +5,7 @@ import type { InvoiceMutation, LedgerInvoice, MutationLine, MutationPreview } fr
 import { api } from "../../services/api";
 import { FeatureModal } from "../common/FeatureModal";
 import { DateField, RateField, field, primary } from "./Fields";
+import { QuantityInput } from "../common/QuantityInput";
 import { PriceChangeDialog } from "./PriceChangeDialog";
 import { calculateLines, inr } from "../../utils/ledger";
 
@@ -37,6 +38,11 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
   const [dueDate, setDueDate] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [discountAmount, setDiscountAmount] = useState<number>(0);
+  const [discountPercent, setDiscountPercent] = useState<number>(0);
+  const [roundOff, setRoundOff] = useState<number>(0);
+  const [customerGstin, setCustomerGstin] = useState<string>("");
+  const [posStateCode, setPosStateCode] = useState<string | undefined>(undefined);
+  const [posStateName, setPosStateName] = useState<string | undefined>(undefined);
   const [isInterstate, setIsInterstate] = useState<boolean>(false);
   const [addItemId, setAddItemId] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -58,20 +64,31 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
         setDueDate((res.invoice.due_date || res.invoice.invoice_date).slice(0, 10));
         setNotes(res.invoice.notes || "");
         setDiscountAmount(res.invoice.discount_amount || 0);
+        setDiscountPercent(res.invoice.discount_percent || 0);
+        setRoundOff(res.gst_info?.round_off || 0);
+        setCustomerGstin(res.gst_info?.customer_gstin || "");
+        setPosStateCode(res.gst_info?.pos_state_code || undefined);
+        setPosStateName(res.gst_info?.pos_state_name || undefined);
         setIsInterstate(Boolean(res.gst_info?.is_interstate));
+        const gstById = new Map((res.gst_items || []).map((g) => [g.id, g]));
         setRows(
-          res.items.map((it, i) => ({
-            localKey: it.id || `row-${i}`,
-            id: it.id,
-            item_id: it.item_id,
-            item_name: it.item_name,
-            unit: it.unit,
-            quantity: it.quantity,
-            unit_price: it.unit_price,
-            discount_percent: it.discount_percent || 0,
-            tax_rate: it.tax_rate || 0,
-            is_additional_charge: it.is_additional_charge,
-          }))
+          res.items.map((it, i) => {
+            const g = gstById.get(it.id) || res.gst_items?.[i];
+            return {
+              localKey: it.id || `row-${i}`,
+              id: it.id,
+              item_id: it.item_id,
+              item_name: it.item_name,
+              unit: it.unit,
+              quantity: it.quantity,
+              unit_price: it.unit_price,
+              discount_percent: it.discount_percent || 0,
+              tax_rate: it.tax_rate || 0,
+              cess_rate: g?.cess_rate || 0,
+              hsn_code: g?.hsn_code || "",
+              is_additional_charge: it.is_additional_charge,
+            };
+          })
         );
       })
       .catch((e) => { if (active) setError(String(e)); })
@@ -85,9 +102,9 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
 
   const computed = useMemo(() => {
     const perLine = calculateLines(rows, discountAmount, isInclusive, Boolean(detail?.gst_info?.is_reverse_charge));
-    const total = perLine.reduce((s, r) => s + r.total, 0);
+    const total = perLine.reduce((s, r) => s + r.total, 0) + roundOff;
     return { perLine, total };
-  }, [rows, discountAmount, isInclusive, detail]);
+  }, [rows, discountAmount, isInclusive, detail, roundOff]);
 
   const buildPayload = (): InvoiceMutation | null => {
     if (!detail || rows.length === 0) return null;
@@ -101,10 +118,14 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
       due_date: dueDate || detail.invoice.invoice_date.slice(0, 10),
       items: rows.map(({ localKey: _local, ...rest }) => rest),
       discount_amount: discountAmount,
+      discount_percent: discountPercent,
+      round_off: roundOff,
       tax_mode: isPurchase ? "EXCLUSIVE" : (detail.invoice.tax_mode || settings.tax_mode),
       tax_preset: detail.invoice.tax_preset || settings.tax_preset,
       is_interstate: isInterstate,
-      customer_gstin: detail.gst_info?.customer_gstin || "",
+      customer_gstin: customerGstin,
+      pos_state_code: posStateCode,
+      pos_state_name: posStateName,
       notes,
       supplier_bill_no: isPurchase ? (supplierBillNo.trim() || null) : undefined,
       paid_amount: detail.invoice.paid_amount || 0,
@@ -194,7 +215,21 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
                     const id = e.target.value;
                     setPartyId(id);
                     const found = parties.find((p) => p.id === id);
-                    if (found) setPartyName(found.name);
+                    if (found) {
+                      setPartyName(found.name);
+                      const gstin = (found.tax_number || "").trim().toUpperCase();
+                      setCustomerGstin(gstin);
+                      const nextState = /^\d{2}/.test(gstin) ? gstin.slice(0, 2) : undefined;
+                      const shopState = (detail.gst_info?.supplier_gstin || settings.tax_id || "").trim().slice(0, 2);
+                      setPosStateCode(nextState);
+                      setPosStateName(undefined);
+                      if (nextState && shopState) setIsInterstate(nextState !== shopState);
+                    } else {
+                      setCustomerGstin("");
+                      setPosStateCode(undefined);
+                      setPosStateName(undefined);
+                      setIsInterstate(false);
+                    }
                   }}
                 >
                   <option value="">Walk-in / Manual</option>
@@ -227,7 +262,10 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
                   step="0.01"
                   className={field}
                   value={discountAmount}
-                  onChange={(e) => setDiscountAmount(Math.max(0, Number(e.target.value) || 0))}
+                  onChange={(e) => {
+                    setDiscountPercent(0);
+                    setDiscountAmount(Math.max(0, Number(e.target.value) || 0));
+                  }}
                 />
               </label>
             </div>
@@ -253,18 +291,12 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
               {rows.map((row, idx) => (
                 <div key={row.localKey} className="p-2.5 grid grid-cols-12 gap-2 items-end">
                   <div className="col-span-12 sm:col-span-4 font-semibold truncate">{row.item_name}</div>
-                  <label className="col-span-4 sm:col-span-2">
-                    Qty
-                    <input
-                      type="number"
-                      min="0.001"
-                      step="any"
-                      className={field}
-                      value={row.quantity}
-                      onChange={(e) => {
-                        const q = Math.max(0, Number(e.target.value) || 0);
-                        setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, quantity: q } : r)));
-                      }}
+                  <label className="col-span-4 sm:col-span-2 block">
+                    <span className="block">Qty</span>
+                    <QuantityInput
+                      name={row.item_name}
+                      quantity={row.quantity}
+                      onQuantityChange={(q) => setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, quantity: q } : r)))}
                     />
                   </label>
                   <label className="col-span-4 sm:col-span-2">
@@ -336,7 +368,17 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
             setPreview(null);
             setPendingPayload(null);
           }}
-          onConfirm={() => { void executeCommit(pendingPayload); }}
+          onConfirm={() => {
+            void executeCommit({
+              ...pendingPayload,
+              expected_inventory: preview.changes.map((c) => ({
+                item_id: c.item_id,
+                stock_before: c.stock_before,
+                cost_before_paise: c.cost_before_paise,
+                sale_before_paise: c.sale_before_paise,
+              })),
+            });
+          }}
         />
       )}
     </>

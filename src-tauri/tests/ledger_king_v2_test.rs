@@ -155,6 +155,7 @@ fn supplier_terms_advance_on_payment_and_close_on_settlement() {
             first_due_date: "2026-01-31".into(),
             interval_days: Some(5),
             installment_paise: Some(10000),
+            anchor_day: None,
         });
         let bill = commit_invoice_mutation_internal(&mut c, p).unwrap();
         let pay = |c: &mut Connection| {
@@ -281,6 +282,7 @@ fn v200_restore_preserves_links_costs_and_delivery_guard() {
         first_due_date: "2026-01-31".into(),
         interval_days: None,
         installment_paise: None,
+        anchor_day: None,
     });
     commit_invoice_mutation_internal(&mut c, p).unwrap();
     let sale = commit_invoice_mutation_internal(&mut c, draft("SALE", 4., 100., 0.)).unwrap();
@@ -459,4 +461,133 @@ fn account_only_adjustments_do_not_create_cash_or_sweep_opening_payments() {
     assert_eq!(result.previous_due_paise, 8000);
     assert_eq!(result.balance_due, 90.);
     assert_eq!(balance(&c), 90.);
+}
+
+#[test]
+fn advance_only_checkout_and_expected_inventory_snapshot_guards() {
+    let db = setup();
+    let mut c = db.conn.lock().unwrap();
+    let first = commit_invoice_mutation_internal(&mut c, draft("SALE", 1., 10000., 10000.)).unwrap();
+    return_qty(&mut c, &first.invoice.id, &first.items[0].line.id, 0.3).unwrap();
+    assert_eq!(balance(&c), -3000.);
+
+    // F-01: Checkout with advance credit and NO open invoices must succeed via CHECKOUT op
+    let mut next = draft("SALE", 1., 7000., 4000.);
+    next.advance_paise = 300000;
+    let res = checkout_with_previous_balance_internal(&mut c, next).unwrap();
+    assert_eq!(res.credit_adjusted_amount, 3000.);
+    assert_eq!(res.cash_paid_amount, 4000.);
+    assert_eq!(res.balance_due, 0.);
+    assert_eq!(balance(&c), 0.);
+
+    // F-11: Stale expected_inventory snapshot must reject concurrent commit
+    let mut buy = draft("PURCHASE", 2., 200., 0.);
+    buy.expected_inventory = vec![ExpectedItemSnapshot {
+        item_id: "a".into(),
+        stock_before: 999.,
+        cost_before_paise: 10000,
+        sale_before_paise: 100000,
+    }];
+    assert!(commit_invoice_mutation_internal(&mut c, buy).is_err());
+}
+
+#[test]
+fn inclusive_discount_carry_forward_and_no_tax_gst_isolation() {
+    let db = setup();
+    let mut c = db.conn.lock().unwrap();
+    let mut open = draft("SALE", 1., 100., 0.);
+    open.tax_preset = "INDIA_GST".into();
+    let open = commit_invoice_mutation_internal(&mut c, open).unwrap();
+
+    // F-02: Rs. 60 inclusive @ 18% GST with Rs. 10 gross discount (taxable disc 8.48, round_off 0.00) -> Rs. 50.00 exact
+    let mut next = draft("SALE", 1., 60., 150.);
+    next.tax_mode = "INCLUSIVE".into();
+    next.tax_preset = "INDIA_GST".into();
+    next.items[0].tax_rate = 18.;
+    next.discount_amount = 8.48;
+    next.previous_invoice_ids = vec![open.invoice.id.clone()];
+    let res = checkout_with_previous_balance_internal(&mut c, next).unwrap();
+    assert_eq!(res.invoice.total_amount, 50.);
+    assert_eq!(res.balance_due, 0.);
+
+    // F-05: NO_TAX bill committed via ledger must stay excluded from GSTR-1 and GSTR-3B
+    let db2 = setup();
+    let mut c2 = db2.conn.lock().unwrap();
+    let mut nt = draft("SALE", 1., 500., 500.);
+    nt.tax_mode = "NO_TAX".into();
+    nt.tax_preset = "NO_TAX".into();
+    commit_invoice_mutation_internal(&mut c2, nt).unwrap();
+    let g1 = lynterminal_lib::gst::get_gstr1_report_internal(&c2, "2026-01-01", "2026-12-31").unwrap();
+    let g3 = lynterminal_lib::gst::get_gstr3b_report_internal(&c2, "2026-01-01", "2026-12-31").unwrap();
+    assert_eq!(g1.total_turnover, 0.);
+    assert_eq!(g3.table31.nil_exempt_taxable, 0.);
+}
+
+#[test]
+fn schedule_anchor_preserved_and_reopened_on_payment_reversal() {
+    let db = setup();
+    let mut c = db.conn.lock().unwrap();
+    let mut buy = draft("PURCHASE", 1., 1000., 0.);
+    buy.schedule = Some(ScheduleInput {
+        frequency: "MONTHLY".into(),
+        first_due_date: "2026-01-31".into(),
+        interval_days: None,
+        installment_paise: Some(50000),
+        anchor_day: Some(31),
+    });
+    let inv = commit_invoice_mutation_internal(&mut c, buy).unwrap();
+    c.execute("UPDATE invoices SET paid_amount=500, status='PARTIAL' WHERE id=?1", [&inv.invoice.id]).unwrap();
+    let s1 = list_supplier_credit_schedules_internal(&c, Some("v")).unwrap();
+    assert_eq!(s1[0].next_due_date, "2026-02-28");
+    assert_eq!(s1[0].terms.anchor_day, Some(31));
+
+    // F-07: Editing installment keeps anchor_day = 31
+    update_supplier_credit_schedule_internal(&c, &inv.invoice.id, &ScheduleInput {
+        frequency: "MONTHLY".into(),
+        first_due_date: "2026-02-28".into(),
+        interval_days: None,
+        installment_paise: Some(25000),
+        anchor_day: Some(31),
+    }).unwrap();
+    c.execute("UPDATE invoices SET paid_amount=750, status='PARTIAL' WHERE id=?1", [&inv.invoice.id]).unwrap();
+    let s2 = list_supplier_credit_schedules_internal(&c, Some("v")).unwrap();
+    assert_eq!(s2[0].next_due_date, "2026-03-31");
+
+    // F-09: Reversing a PAID bill back to PARTIAL reopens schedule to ACTIVE
+    c.execute("UPDATE invoices SET paid_amount=1000, status='PAID' WHERE id=?1", [&inv.invoice.id]).unwrap();
+    assert_eq!(list_supplier_credit_schedules_internal(&c, Some("v")).unwrap()[0].status, "PAID");
+    c.execute("UPDATE invoices SET paid_amount=500, status='PARTIAL' WHERE id=?1", [&inv.invoice.id]).unwrap();
+    assert_eq!(list_supplier_credit_schedules_internal(&c, Some("v")).unwrap()[0].status, "ACTIVE");
+}
+
+#[test]
+fn stale_sending_notification_reclaimed_and_scale_indexes_exist() {
+    let db = setup();
+    let c = db.conn.lock().unwrap();
+    c.execute("UPDATE items SET stock_quantity=0 WHERE id='a'", []).unwrap();
+    // F-06: Stale SENDING row older than 5 min gets reclaimed and delivered
+    c.execute(
+        "INSERT INTO notification_events(event_key,event_type,entity_id,occurrence_date,delivery_status,notified_at,windows_tag)
+         VALUES('LOW_STOCK:a:','LOW_STOCK','a','2026-01-31','SENDING',datetime('now','-10 minutes'),'tag1')",
+        [],
+    ).unwrap();
+    let mut sent = 0;
+    let delivered = dispatch_internal(&c, "2026-01-31", |_| { sent += 1; Ok(()) }).unwrap();
+    assert_eq!((sent, delivered), (1, 1));
+
+    // F-14: Verify new scale indexes exist
+    for idx in [
+        "idx_bill_settlements_payment",
+        "idx_supplier_schedules_party",
+        "idx_notification_unresolved",
+        "idx_items_track_stock",
+        "idx_invoices_open_sales",
+    ] {
+        let exists: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?1)",
+            [idx],
+            |r| r.get(0),
+        ).unwrap();
+        assert!(exists, "Missing index {idx}");
+    }
 }

@@ -1998,8 +1998,8 @@ fn render_invoice_pdf(
     y -= 18.0;
 
     if purchase {
-        let bill_no = detail.invoice.reference.as_deref().unwrap_or("");
-        current.push_str(&format!("BT /F2 9 Tf 330 {y:.1} Td (Supplier Bill No. {}) Tj ET\n", escape_pdf_str(bill_no)));
+        let bill_no: String = detail.invoice.reference.as_deref().unwrap_or("").chars().take(34).collect();
+        current.push_str(&format!("BT /F2 9 Tf 330 {y:.1} Td (Supplier Bill No. {}) Tj ET\n", escape_pdf_str(&bill_no)));
     }
     let customer_name = if !detail.invoice.party_name.is_empty() {
         &detail.invoice.party_name
@@ -2371,6 +2371,10 @@ fn save_rendered_pdf(
     let safe_name = sanitize_invoice_filename(&detail.invoice.invoice_number)?;
     let dest_pdf = bills_dir.join(format!("{}.pdf", safe_name));
     let has_unicode = crate::printer::contains_unsupported_script(&settings.business_name)
+        || crate::printer::contains_unsupported_script(&settings.address)
+        || crate::printer::contains_unsupported_script(&settings.tagline)
+        || crate::printer::contains_unsupported_script(party_address)
+        || crate::printer::contains_unsupported_script(detail.invoice.reference.as_deref().unwrap_or(""))
         || crate::printer::contains_unsupported_script(&detail.invoice.notes)
         || crate::printer::contains_unsupported_script(&detail.invoice.party_name)
         || detail
@@ -7556,9 +7560,8 @@ pub fn create_purchase_return_internal(
     let now = Local::now().to_rfc3339();
 
     let mut total_amount = 0.0;
-    let tax_mode: String = tx.query_row("SELECT COALESCE(tax_mode, 'EXCLUSIVE') FROM settings WHERE id = 1", [], |r| r.get(0))
-        .unwrap_or_else(|_| "EXCLUSIVE".into());
-    let is_inclusive = tax_mode.eq_ignore_ascii_case("INCLUSIVE");
+    let tax_mode = "EXCLUSIVE".to_string();
+    let is_inclusive = false;
     let mut line_totals: Vec<f64> = Vec::with_capacity(payload.items.len());
     for it in &payload.items {
         let gross = it.unit_price * it.quantity;
@@ -7701,7 +7704,7 @@ pub fn create_purchase_return_internal(
                     format!("Debit Note to {}: {}", payload.party_name, payload.reason),
                 ],
             )
-            .ok();
+            .map_err(|e| e.to_string())?;
         }
     }
 
@@ -7711,7 +7714,7 @@ pub fn create_purchase_return_internal(
             "UPDATE parties SET current_balance = current_balance + ?1 WHERE id = ?2",
             params![total_amount, pid],
         )
-        .ok();
+        .map_err(|e| e.to_string())?;
 
         if total_amount > 0.0 {
             let open_bills: Vec<(String, f64, f64)> = {

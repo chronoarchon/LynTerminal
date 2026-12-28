@@ -2241,8 +2241,12 @@ impl DatabaseManager {
             "CREATE INDEX IF NOT EXISTS idx_invoices_return_source ON invoices(return_of_invoice_id)
                 WHERE return_of_invoice_id IS NOT NULL;
              CREATE INDEX IF NOT EXISTS idx_return_item_source ON invoice_items(source_invoice_item_id);
+             CREATE INDEX IF NOT EXISTS idx_bill_settlements_payment ON bill_settlements(payment_id);
              CREATE INDEX IF NOT EXISTS idx_settlement_kind ON bill_settlements(invoice_id, settlement_kind);
              CREATE INDEX IF NOT EXISTS idx_credit_note_source ON bill_settlements(source_credit_note_id);
+             CREATE INDEX IF NOT EXISTS idx_items_track_stock ON items(track_stock, stock_quantity);
+             CREATE INDEX IF NOT EXISTS idx_invoices_open_sales ON invoices(invoice_type, status, due_date)
+                WHERE status NOT IN ('CANCELLED','RETURNED') AND round(total_amount - paid_amount, 2) > 0;
 
              CREATE TABLE IF NOT EXISTS supplier_credit_schedules (
                 id TEXT PRIMARY KEY,
@@ -2254,6 +2258,7 @@ impl DatabaseManager {
                 status TEXT NOT NULL DEFAULT 'ACTIVE', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
              );
              CREATE INDEX IF NOT EXISTS idx_supplier_due ON supplier_credit_schedules(status,next_due_date);
+             CREATE INDEX IF NOT EXISTS idx_supplier_schedules_party ON supplier_credit_schedules(party_id,next_due_date);
 
              -- All payment entry points (direct, FIFO and GST) update paid_amount.
              -- Advance once per allocation, preserving the anchor across short months.
@@ -2273,6 +2278,17 @@ impl DatabaseManager {
                  updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                WHERE invoice_id=NEW.id AND status='ACTIVE';
              END;
+             CREATE TRIGGER IF NOT EXISTS supplier_payment_schedule_reopen
+             AFTER UPDATE OF paid_amount,status ON invoices WHEN NEW.invoice_type='PURCHASE'
+               AND NEW.paid_amount<OLD.paid_amount
+               AND NEW.status NOT IN ('CANCELLED','RETURNED')
+               AND round(NEW.total_amount-NEW.paid_amount,2)>0
+             BEGIN
+               UPDATE supplier_credit_schedules SET
+                 status='ACTIVE',
+                 updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+               WHERE invoice_id=NEW.id AND status='PAID';
+             END;
 
              CREATE TABLE IF NOT EXISTS inventory_cost_events (
                 id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -2288,7 +2304,8 @@ impl DatabaseManager {
                 event_key TEXT PRIMARY KEY, event_type TEXT NOT NULL, entity_id TEXT NOT NULL,
                 occurrence_date TEXT NOT NULL, delivery_status TEXT NOT NULL,
                 notified_at TEXT, read_at TEXT, resolved_at TEXT, windows_tag TEXT
-             );",
+             );
+             CREATE INDEX IF NOT EXISTS idx_notification_unresolved ON notification_events(resolved_at) WHERE resolved_at IS NULL;",
         )?;
 
         // Stamp schema version and validate database integrity at end of migration
@@ -2335,11 +2352,14 @@ impl DatabaseManager {
                         .map(|dt| chrono::DateTime::from_naive_utc_and_offset(dt, chrono::Utc))
                 })
         };
-        let first_run = parse_dt(&first_run_str).unwrap_or(now);
-        let last_run = parse_dt(&last_run_str).unwrap_or(first_run);
+        let parsed_first = parse_dt(&first_run_str);
+        let parsed_last = parse_dt(&last_run_str);
+        let dates_corrupt = cfg!(target_os = "windows") && (parsed_first.is_none() || parsed_last.is_none());
+        let first_run = parsed_first.unwrap_or(now);
+        let last_run = parsed_last.unwrap_or(first_run);
 
         // Anti-tamper clock rollback check: if system clock is moved backwards by more than 24 hours
-        let is_clock_tampered = now < (last_run - chrono::Duration::hours(24));
+        let is_clock_tampered = dates_corrupt || now < (last_run - chrono::Duration::hours(24));
 
         // Monotonic forward clock update
         if now > last_run {

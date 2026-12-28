@@ -75,6 +75,7 @@ pub fn get_ledger_invoice_internal(
             returnable_qty,
         });
     }
+    let gst_detail = gst::get_gst_invoice_internal(c, id).ok();
     Ok(LedgerInvoiceDetail {
         cash_paid_amount: money((paise(invoice.paid_amount) - paise(credit)).max(0)),
         credit_adjusted_amount: money(paise(credit)),
@@ -91,6 +92,8 @@ pub fn get_ledger_invoice_internal(
         return_of_invoice_id,
         party_snapshot_json,
         updated_at,
+        gst_info: gst_detail.as_ref().map(|g| g.gst_info.clone()),
+        gst_items: gst_detail.map(|g| g.gst_items).unwrap_or_default(),
     })
 }
 
@@ -109,7 +112,8 @@ fn schedule_terms(s: &ScheduleInput) -> LedgerResult<(i32, u32)> {
     if s.installment_paise.is_some_and(|a| a <= 0) {
         return Err("Installments must be positive".into());
     }
-    Ok((days, date(&s.first_due_date)?.day()))
+    let anchor = s.anchor_day.filter(|d| (1..=31).contains(d)).unwrap_or(date(&s.first_due_date)?.day());
+    Ok((days, anchor))
 }
 pub fn update_supplier_credit_schedule_internal(
     c: &Connection,
@@ -137,7 +141,7 @@ pub fn list_supplier_credit_schedules_internal(
     party: Option<&str>,
 ) -> Result<Vec<SupplierCreditSchedule>, String> {
     let mut stmt=c.prepare("SELECT s.id,invoice_id,s.party_id,frequency,first_due_date,interval_days,installment_paise,next_due_date,s.status,
-        CASE WHEN s.status='ACTIVE' THEN round(total_amount-paid_amount,2) ELSE 0 END
+        CASE WHEN s.status='ACTIVE' THEN round(total_amount-paid_amount,2) ELSE 0 END,s.anchor_day
         FROM supplier_credit_schedules s JOIN invoices i ON i.id=s.invoice_id
         WHERE ?1 IS NULL OR s.party_id=?1 ORDER BY next_due_date,s.id").map_err(err)?;
     stmt.query_map([party], |r| {
@@ -150,6 +154,7 @@ pub fn list_supplier_credit_schedules_internal(
                 first_due_date: r.get(4)?,
                 interval_days: r.get(5)?,
                 installment_paise: r.get(6)?,
+                anchor_day: r.get(10)?,
             },
             next_due_date: r.get(7)?,
             status: r.get(8)?,
@@ -513,12 +518,24 @@ fn mutate(c: &mut Connection, p: InvoiceMutation, op: &str) -> LedgerResult<Ledg
     if let Some(id) = commands::lookup_idempotent_entity(&tx, p.idempotency_key.as_deref(), op)? {
         return Ok(get_ledger_invoice_internal(&tx, &id)?);
     }
+    let has_prior_due = !p.previous_invoice_ids.is_empty() || p.opening_due_paise != 0;
+    let has_adjustment = has_prior_due || p.advance_paise != 0;
     if p.invoice_id.is_some() != (op == "FULL_EDIT")
-        || (p.previous_invoice_ids.is_empty() && p.opening_due_paise == 0) == (op == "CHECKOUT")
+        || (op == "CHECKOUT" && !has_adjustment)
+        || (op != "CHECKOUT" && has_prior_due)
     {
         return Err("Incorrect operation for the selected bill or previous dues".into());
     }
     let plan = prepare(&tx, p)?;
+    for snap in &plan.draft.expected_inventory {
+        if let Some(change) = plan.preview.changes.iter().find(|ch| ch.item_id == snap.item_id)
+            && ((change.stock_before - snap.stock_before).abs() > 1e-6
+                || change.cost_before_paise != snap.cost_before_paise
+                || change.sale_before_paise != snap.sale_before_paise)
+        {
+            return Err("Stock or prices changed since preview. Please review again before saving.".into());
+        }
+    }
     let now = Local::now().to_rfc3339();
     post(&tx, &plan, &now)?;
     let id = &plan.preview.gst_info.invoice_id;

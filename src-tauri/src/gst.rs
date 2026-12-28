@@ -998,7 +998,7 @@ pub fn create_gst_invoice_internal(
                     return Err("GST sales invoices require selecting a CUSTOMER party".into());
                 }
                 Some(_) => Some(pid.to_string()),
-                None => None,
+                None => return Err("Selected party does not exist".into()),
             }
         }
         _ => None,
@@ -2541,7 +2541,7 @@ pub fn get_gstr1_report_internal(
              WHERE i.invoice_type IN ('SALE', 'RETURN')
                AND i.status != 'CANCELLED'
                AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
-               AND NOT (UPPER(COALESCE(i.tax_preset, '')) = 'NO_TAX' AND g.invoice_id IS NULL AND ABS(i.tax_amount) <= 0.001)
+               AND NOT (UPPER(COALESCE(i.tax_preset, '')) = 'NO_TAX' AND ABS(i.tax_amount) <= 0.001)
                AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')
              ORDER BY i.invoice_date ASC, i.invoice_number ASC",
         )
@@ -3035,7 +3035,7 @@ pub fn get_gstr3b_report_internal(
                  WHERE i.invoice_type IN ('SALE', 'RETURN')
                    AND i.status != 'CANCELLED'
                    AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
-                   AND NOT (UPPER(COALESCE(i.tax_preset, '')) = 'NO_TAX' AND g.invoice_id IS NULL AND ABS(i.tax_amount) <= 0.001)
+                   AND NOT (UPPER(COALESCE(i.tax_preset, '')) = 'NO_TAX' AND ABS(i.tax_amount) <= 0.001)
                    AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
             )
             .map_err(|e| e.to_string())?;

@@ -732,6 +732,16 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         includePreviousBalance,
         applyAdvanceCredit,
         supplierBillNo,
+        billDiscount,
+        billDiscountMode,
+        inwardDate,
+        supplierSchedule,
+        deliveryChargeAmount,
+        customChargeAmount,
+        selectedBankId,
+        notes,
+        refNumber,
+        isReverseCharge,
       ]);
       if (!checkoutOpKeyRef.current || checkoutFingerprintRef.current !== opFingerprint) {
         checkoutOpKeyRef.current =
@@ -1415,7 +1425,12 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   className="mt-1 w-full h-8 px-2.5 rounded-lg bg-white border border-black/[0.1] text-xs font-mono text-black focus:outline-hidden"
                 />
               </label>
-              <DateField label="Purchase Date" value={inwardDate} onChange={setInwardDate} />
+              <DateField label="Purchase Date" value={inwardDate} onChange={(nextDate) => {
+                setInwardDate(nextDate);
+                if (nextDate && supplierSchedule.first_due_date < nextDate) {
+                  setSupplierSchedule((prev) => ({ ...prev, first_due_date: nextDate }));
+                }
+              }} />
             </div>
           )}
 
@@ -2137,7 +2152,15 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
           onConfirm={async () => {
             setIsSubmitting(true);
             try {
-              const saved = await api.commitInvoiceMutation(pendingInwardPayload);
+              const saved = await api.commitInvoiceMutation({
+                ...pendingInwardPayload,
+                expected_inventory: inwardPreview.changes.map((c) => ({
+                  item_id: c.item_id,
+                  stock_before: c.stock_before,
+                  cost_before_paise: c.cost_before_paise,
+                  sale_before_paise: c.sale_before_paise,
+                })),
+              });
               const gstRes = await gstApi.getGstInvoice(saved.invoice.id);
               checkoutOpKeyRef.current = null;
               checkoutFingerprintRef.current = "";

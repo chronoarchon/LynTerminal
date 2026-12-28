@@ -89,8 +89,8 @@ pub(super) fn plan(
             let mut stmt=c.prepare("SELECT e.id,e.invoice_id,e.revision,e.event_type,e.quantity_delta,e.stock_before,e.cost_before_paise,
                 e.sale_before_paise,e.cost_after_paise,e.sale_after_paise,e.received_value_paise
                 FROM inventory_cost_events e JOIN invoices i ON i.id=e.invoice_id
-                WHERE e.item_id=?1 AND i.rowid >= (SELECT rowid FROM invoices WHERE id=?2)
-                ORDER BY i.rowid")?;
+                WHERE e.item_id=?1 AND (i.invoice_date,i.created_at,i.rowid) >= (SELECT invoice_date,created_at,rowid FROM invoices WHERE id=?2)
+                ORDER BY i.invoice_date,i.created_at,i.rowid")?;
             events = stmt
                 .query_map(params![item_id, o.invoice.id], |r| {
                     Ok(Event {
