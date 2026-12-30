@@ -1,0 +1,140 @@
+================================================================================
+LYNTERMINAL v2.2.0-rc.1 — SAFE CLEANUP, REFACTOR & HUMANIZATION GUIDE (WINDOWS)
+================================================================================
+Generated from Fedora read-only audit on 2026-12-29 (base: v2.1.0 · Hard Secure,
+commit 8690ac1).
+
+WHY THIS IS SEPARATE:
+Work ONLY on a new branch/copy (never directly on main) so v2.1.0 stays safe.
+Keep ALL 20 Rust integration tests and frontend tests passing after every phase.
+
+--------------------------------------------------------------------------------
+STEP 1 — POWERHELL COMMANDS (CREATE SAFE TEST BRANCH & CHECK BASELINE)
+--------------------------------------------------------------------------------
+cd "C:\Users\Darshan\Documents\Projects\lynterminal"
+
+# 1. Confirm dirty files are only CRLF line endings (expected: empty output)
+git diff --ignore-cr-at-eol --stat
+
+# 2. Make a safe separate branch for the clean test version
+git checkout -b refactor/v2.2.0-clean
+
+# 3. Verify baseline build and tests BEFORE changing anything
+bun install
+bun run build
+bun test
+cd src-tauri
+cargo test
+cd ..
+
+# Optional: run Codex CLI with this prompt file
+# codex "Read WINDOWS_CLEAN_REFACTOR_PROMPT.txt and execute ONLY Phase 0 and Phase 1 first, then stop and report."
+
+--------------------------------------------------------------------------------
+STEP 2 — COPY-PASTE THIS PROMPT TO YOUR AI (ANTIGRAVITY / CODEX CLI)
+--------------------------------------------------------------------------------
+You are refactoring LynTerminal (currently v2.1.0 "Hard Secure", commit 8690ac1)
+into a clean, human-readable, well-organized TEST release (v2.2.0-rc.1) on branch
+`refactor/v2.2.0-clean`.
+
+Use `ponytail` (smallest clean code, no over-engineering or filler wrappers),
+human-friendly naming/prose (plain concise comments only explaining WHY, never
+noisy AI comments), `impeccable` (UI clarity/polish without changing product
+identity), and `verification-before-completion` (run tests before claiming done).
+
+STRICT SAFETY RULES (NEVER BREAK):
+1. Do NOT modify `main` directly; work only on `refactor/v2.2.0-clean`.
+2. Zero behavior changes to:
+   - SQLite schema & migrations (`src-tauri/src/db.rs`)
+   - INR GST math, CGST/SGST/IGST splits, debit/credit notes, partial returns
+   - Backup/restore JSON format
+   - Ed25519 license verification & trial rules
+   - Updater pubkey & endpoint contract (`src-tauri/tauri.conf.json`)
+3. Keep all 20 Rust test files in `src-tauri/tests/` passing after EVERY phase.
+4. Keep changes modular, minimal, and easy for a human developer to read.
+   Prefer deleting dead code/wrappers over adding abstractions.
+5. Work ONE phase at a time. After each phase, run verification and STOP for
+   my approval before starting the next phase.
+
+KNOWN AUDIT FINDINGS TO FIX:
+- Total source size: ~72,481 lines across 144 files.
+- 46 files show fake git diffs due to CRLF/LF mismatch (add `.gitattributes`).
+- Missing `CHANGELOG.md`.
+- Root clutter: stale `analysis_report.md` (Nov 23), empty `.diablo-bun-cache/`
+  and `.codex/`, and 305 MB of old installers inside `artifacts/`.
+- Largest Rust files:
+  - `src-tauri/src/commands.rs` (11,067 lines — split by domain!)
+  - `src-tauri/src/gst.rs` (3,729 lines)
+  - `src-tauri/src/db.rs` (2,713 lines)
+- Largest Frontend files:
+  - `src/components/SettingsView.tsx` (2,831 lines)
+  - `src/components/POSBilling.tsx` (2,691 lines)
+  - `src/modules/india_gst/GSTPOSBilling.tsx` (2,194 lines)
+  - `src/components/InvoicesView.tsx` (1,767 lines)
+  - `src/components/DashboardView.tsx` (1,712 lines)
+  - `src/components/InventoryView.tsx` (1,242 lines)
+  - `src/components/ExecutiveProDashboard.tsx` (1,238 lines)
+  - `src/browserMock.ts` (1,224 lines)
+  - `src/components/ExpensesView.tsx` (1,215 lines)
+  - `src/components/ManageMoneyModal.tsx` (1,178 lines)
+  - `src/components/PartiesView.tsx` (1,079 lines)
+  - `src/components/StaffView.tsx` (1,076 lines)
+  - `src/modules/india_gst/GSTTaxInvoiceModal.tsx` (1,070 lines)
+- Duplicate/fragmented tiny files:
+  - `src/utils/date.ts` vs `src/utils/dateUtils.ts`
+  - `src/modules/india_gst/TallyAccountingHub.tsx` (1-line re-export wrapper)
+  - `src/utils/chargeMath.ts`, `src/utils/invoiceCharges.ts`, `src/utils/posMath.ts`
+- Linux readiness check: keep `cfg(windows)` clean, and ensure tray icon init
+  does not panic on Linux if `libayatana-appindicator3` is absent.
+
+PHASED PLAN:
+
+PHASE 0 — Clean Baseline
+- Verify `git branch` is `refactor/v2.2.0-clean`.
+- Add `.gitattributes` to enforce consistent LF endings across Windows & Linux.
+- Run `bun run build`, `bun test`, and `cd src-tauri && cargo test`.
+- Commit: `chore: add .gitattributes and baseline check`
+
+PHASE 1 — Docs, Changelog, Versioning & Housekeeping
+- Create `CHANGELOG.md` reconstructed from `git log` plus `[2.2.0-rc.1]` section.
+- Sync version `2.2.0-rc.1` (single source of truth) across:
+  `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`,
+  `src/version.ts`, and `release-codename.json`.
+- Review and keep `LICENSE`, `src-tauri/nsis/EULA.txt`, `README.md`, `GUIDE.md`,
+  and `CONTRIBUTING.md` clear, human-written, and accurate (remove fluff).
+- Clean up stale `analysis_report.md` and empty cache dirs (move or remove
+  `artifacts/` from git tracking/working tree only after confirming backup).
+- Verify build & tests. Commit.
+
+PHASE 2 — Rust Backend Split (`src-tauri/src/`)
+- Split `commands.rs` (11,067 lines) into domain modules under `src-tauri/src/commands/`:
+  e.g. `settings.rs`, `auth_license.rs`, `parties.rs`, `inventory.rs`,
+  `billing.rs`, `expenses.rs`, `staff.rs`, `reports.rs`, `backup.rs`, `system.rs`
+  (re-export through `commands/mod.rs` so `lib.rs` invoke_handler stays clean).
+- Remove dead code, redundant clones, and bloated AI wrappers WITHOUT changing
+  any Tauri command name, parameter name, return shape, or SQL query behavior.
+- Split `gst.rs` / `db.rs` ONLY along obvious logical seams if it improves readability.
+- Run `cargo test` (all 20 integration tests MUST pass) and `cargo clippy`. Commit.
+
+PHASE 3 — Frontend Cleanup (`src/`)
+- Merge duplicate utilities (`date.ts` + `dateUtils.ts`), remove 1-line wrapper
+  `TallyAccountingHub.tsx` (update imports), consolidate charge math helpers
+  only where behavior is identical (keep existing unit tests green).
+- Break the biggest views (`SettingsView`, `POSBilling`, `GSTPOSBilling`,
+  `InvoicesView`, `DashboardView`) into clean, readable subcomponents/hooks.
+- Remove heavy unused CSS/blur stutters and noisy comments.
+- Run `bun run build` and `bun test`. Commit.
+
+PHASE 4 — Final Test Release Build & Review
+- Run full verification: `bun run build`, `bun test`, `cargo test`.
+- Build Windows test installer (`bun run tauri build`) — do NOT publish publicly.
+- Summarize: lines removed, files reorganized, test counts, and manual QA checklist
+  (billing, GST split, returns/debit notes, backup/restore, notifications, print,
+  app lock/license).
+
+--------------------------------------------------------------------------------
+STEP 3 — OPTIONAL CROSS-CHECK WITH CODEX CLI
+--------------------------------------------------------------------------------
+After each phase, run:
+  codex "Review git diff HEAD~1 using ponytail-review rules. Flag any changed GST/SQLite/licensing behavior, unused code, or unnecessary complexity."
+================================================================================
