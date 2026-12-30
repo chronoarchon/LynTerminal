@@ -840,7 +840,12 @@ impl DatabaseManager {
                 "[LynTerminal Security] Detected 0-byte database file at {:?}; checking verified backups...",
                 db_path
             );
-            let _ = Self::try_recover_corrupt_db(&db_path);
+            if Self::try_recover_corrupt_db(&db_path).is_none() {
+                eprintln!(
+                    "[LynTerminal Security] ERROR: No valid backup available to recover 0-byte database {:?}",
+                    db_path
+                );
+            }
         }
 
         let had_existing_nonempty = db_path.exists()

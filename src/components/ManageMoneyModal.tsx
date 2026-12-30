@@ -286,7 +286,7 @@ export function ManageMoneyModal({
   // 3. Save Custom Bank Account (Name, Type, Multiple supported)
   const handleBankSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bankForm) return;
+    if (!bankForm || submitRef.current) return;
     if (!bankForm.account_name.trim()) {
       setFeedback({ type: "error", message: "Please enter a custom account name." });
       return;
@@ -300,6 +300,7 @@ export function ManageMoneyModal({
       return;
     }
 
+    submitRef.current = true;
     try {
       setLoading(true);
       setFeedback(null);
@@ -346,11 +347,17 @@ export function ManageMoneyModal({
       const errMsg = err instanceof Error ? err.message : String(err);
       setFeedback({ type: "error", message: errMsg || "Failed to save bank account." });
     } finally {
+      submitRef.current = false;
       setLoading(false);
     }
   };
 
   const handleBankDelete = async (acct: BankAccount) => {
+    if (submitRef.current) return;
+    if (typeof window !== "undefined" && !window.confirm(`Remove bank account "${acct.account_name}"?`)) {
+      return;
+    }
+    submitRef.current = true;
     try {
       setLoading(true);
       setFeedback(null);
@@ -362,6 +369,7 @@ export function ManageMoneyModal({
       const errMsg = err instanceof Error ? err.message : String(err);
       setFeedback({ type: "error", message: errMsg || "Failed to remove bank account." });
     } finally {
+      submitRef.current = false;
       setLoading(false);
     }
   };
@@ -464,7 +472,7 @@ export function ManageMoneyModal({
           <div className="py-1.5 px-2 rounded-xl bg-[#F9FAFB] border border-black/[0.06]">
             <div className="text-[10px] font-medium text-neutral-500 flex items-center justify-center gap-1">
               <Landmark className="w-3 h-3 text-[#0071E3]" />
-              <span>Banks ({bankAccounts.length || 1})</span>
+              <span>Banks ({bankAccounts.length})</span>
             </div>
             <div className="font-mono font-bold text-black text-xs mt-0.5">
               {currencySymbol}{formatAmount(cashInBank, dec)}

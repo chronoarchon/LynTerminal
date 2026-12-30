@@ -621,7 +621,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                     {emp.phone || "—"}
                   </td>
                   <td className="py-3.5 px-3 text-right font-mono font-bold text-[#1D1D1F]">
-                    {formatCurrency(emp.monthly_salary)}
+                    {formatCurrency(monthlyBasePay(emp))}
                   </td>
                   <td className="py-3.5 px-3 text-center">
                     <span
@@ -638,7 +638,8 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         onClick={() => handleOpenPaySalary(emp)}
-                        className="px-2.5 py-1 rounded-lg bg-[#0071E3] text-white hover:bg-[#0077ED] text-[11px] font-semibold transition apple-press"
+                        disabled={emp.status !== "ACTIVE"}
+                        className="px-2.5 py-1 rounded-lg bg-[#0071E3] text-white hover:bg-[#0077ED] text-[11px] font-semibold transition apple-press disabled:opacity-35 disabled:cursor-not-allowed"
                       >
                         Salary Slip
                       </button>
@@ -912,7 +913,14 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                     type="month"
                     required
                     value={payForm.for_month}
-                    onChange={(e) => setPayForm({ ...payForm, for_month: e.target.value })}
+                    onChange={(e) => {
+                      const nextMonth = e.target.value;
+                      setPayForm({
+                        ...payForm,
+                        for_month: nextMonth,
+                        days_present: Math.min(payForm.days_present, daysInPayrollMonth(nextMonth)),
+                      });
+                    }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.08] bg-white text-xs font-medium text-black focus:outline-none focus:border-black"
                   />
                 </div>

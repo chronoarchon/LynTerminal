@@ -3261,7 +3261,18 @@ fn is_bank_tender(tender_str: &str) -> bool {
 }
 
 pub(crate) fn validate_explicit_payment_split(method: &str, amount: f64) -> Result<(), String> {
-    let upper = method.to_uppercase();
+    let upper = method.trim().to_uppercase();
+    if amount > 0.005
+        && !upper.starts_with("SPLIT (")
+        && !upper.starts_with("PARTIAL CREDIT (")
+    {
+        if is_credit_tender_token(&upper) {
+            return Err("Credit/Udhaar cannot be recorded as a paid cash or bank tender.".into());
+        }
+        if upper == "SPLIT" {
+            return Err("Split payment requires an explicit Cash/Bank breakdown.".into());
+        }
+    }
     if !upper.starts_with("SPLIT (") && !upper.starts_with("PARTIAL CREDIT (") {
         return Ok(());
     }
@@ -6195,6 +6206,7 @@ pub fn void_or_delete_invoice_internal(
                 }
             }
 
+            tx.execute("DELETE FROM inventory_cost_events WHERE invoice_id = ?1", params![invoice_id]).map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM bill_settlements WHERE invoice_id = ?1", params![invoice_id]).map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM payments WHERE invoice_id = ?1", params![invoice_id]).map_err(|e| e.to_string())?;
             tx.execute("UPDATE invoices SET status='CANCELLED', paid_amount=0, notes=notes || ?2 WHERE id=?1",
@@ -9326,7 +9338,12 @@ pub fn pay_recurring_bill_internal(conn: &mut Connection, payload: PayRecurringB
         )
         .map_err(|e| format!("Recurring bill not found: {}", e))?;
 
-    let pay_ym: String = payload.payment_date.chars().take(7).collect();
+    let effective_payment_date = if payload.payment_date.trim().is_empty() {
+        Local::now().format("%Y-%m-%d").to_string()
+    } else {
+        payload.payment_date.trim().to_string()
+    };
+    let pay_ym: String = effective_payment_date.chars().take(7).collect();
     if status == "PAID"
         && let Some(ref lpd) = last_paid_date {
             let lpd_ym: String = lpd.chars().take(7).collect();

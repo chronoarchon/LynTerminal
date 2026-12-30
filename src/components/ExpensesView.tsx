@@ -134,7 +134,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       );
       setExpenses(data);
     } catch (err) {
-      console.error("Failed to load expenses:", err);
+      toast({ message: "Failed to load expenses: " + String(err), type: "error" });
     } finally {
       setLoading(false);
     }
@@ -145,7 +145,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       const data = await api.listRecurringBills();
       setRecurringBills(data);
     } catch (err) {
-      console.error("Failed to load recurring bills:", err);
+      toast({ message: "Failed to load recurring bills: " + String(err), type: "error" });
     }
   };
 
@@ -320,6 +320,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const handleCreateRecurringBill = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newBillTitle.trim()) return;
+    const est = newBillEstimated.trim() ? parseFloat(newBillEstimated) : null;
+    if (est !== null && (!Number.isFinite(est) || est < 0)) {
+      alert("Estimated amount cannot be negative.");
+      return;
+    }
 
     try {
       await api.saveRecurringBill({
@@ -327,7 +332,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         title: newBillTitle.trim(),
         category: newBillCategory,
         due_day: newBillDueDay,
-        estimated_amount: newBillEstimated ? parseFloat(newBillEstimated) : null,
+        estimated_amount: est,
         notes: newBillNotes.trim(),
       });
 
@@ -567,8 +572,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         <div className="inline-flex items-center gap-1">
                           <button
                             onClick={() => handleOpenEdit(exp)}
-                            className="p-1.5 rounded-lg text-[#6E6E73] hover:text-black hover:bg-black/[0.05]"
-                            title="Edit"
+                            disabled={exp.id.startsWith("EXP-REC-")}
+                            className="p-1.5 rounded-lg text-[#6E6E73] hover:text-black hover:bg-black/[0.05] disabled:opacity-30 disabled:cursor-not-allowed"
+                            title={exp.id.startsWith("EXP-REC-") ? "Managed via Recurring Bills" : "Edit"}
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
@@ -610,7 +616,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => handleOpenEdit(exp)}
-                      className="text-black font-semibold"
+                      disabled={exp.id.startsWith("EXP-REC-")}
+                      className="text-black font-semibold disabled:opacity-30 disabled:cursor-not-allowed"
                     >
                       Edit
                     </button>
