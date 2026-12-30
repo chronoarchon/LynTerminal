@@ -29,10 +29,10 @@ echo [*] Target Platform: Windows 64-bit (x86_64)
 echo [*] Fetching latest release binary from GitHub Releases...
 
 :: 2. Download Installer using PowerShell with TLS 1.2+
-set "ASSET_NAME=lynterminal_2.1.0_x64-setup.exe"
-set "INSTALLER_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v2.1.0/%ASSET_NAME%"
-set "CHECKSUMS_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v2.1.0/SHA256SUMS.txt"
-set "DEST_FILE=%TEMP%\lynterminal_2.1.0_setup.exe"
+set "ASSET_NAME=lynterminal_2.2.0_x64-setup.exe"
+set "INSTALLER_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v2.2.0/%ASSET_NAME%"
+set "CHECKSUMS_URL=https://github.com/chronoarchon/LynTerminal/releases/download/v2.2.0/SHA256SUMS.txt"
+set "DEST_FILE=%TEMP%\lynterminal_2.2.0_setup.exe"
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13; " ^

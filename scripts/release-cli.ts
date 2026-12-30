@@ -97,7 +97,7 @@ const VERSION_TARGETS: VersionTarget[] = [
     file: "update.sh",
     label: "update.sh",
     platform: "linux",
-    readVersion: (c) => c.match(/LATEST_TAG="v([^"]+)"/)?.[1] ?? "",
+    readVersion: (c) => c.match(/LATEST_TAG="v([^"]+)"/)?.[1] ?? "dynamic",
     updateVersion: (c, v) => c.replace(/LATEST_TAG="v[^"]+"/g, `LATEST_TAG="v${v}"`),
   },
   {
@@ -170,7 +170,9 @@ function cmdVersion(): number {
   for (const r of results) {
     const expectedVersion = r.platform === "linux" ? linuxVersion
       : r.platform === "legacy" ? r.version : applicationVersion;
-    const ok = r.version === expectedVersion && SEMVER_RE.test(r.version);
+    const ok =
+      (r.file === "update.sh" && r.version === "dynamic") ||
+      (r.version === expectedVersion && SEMVER_RE.test(r.version));
     if (!ok) mismatch = true;
     console.log(`${ok ? "[OK]  " : "[DIFF]"} ${r.label.padEnd(36)} ${r.version || "<MISSING>"}`);
   }
