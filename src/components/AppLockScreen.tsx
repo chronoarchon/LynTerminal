@@ -49,6 +49,10 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   if (!isLocked) return null;
 
   const handleQuickUnlock = async () => {
+    if (!authState) {
+      setUnlockError("Unable to verify workstation lock status. Please retry or restart the app.");
+      return;
+    }
     try {
       setIsVerifying(true);
       await api.setAppLocked(false);
@@ -67,6 +71,11 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const handleUnlock = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setUnlockError("");
+
+    if (!authState) {
+      setUnlockError("Unable to verify workstation lock status. Please retry or restart the app.");
+      return;
+    }
 
     if (!hasPassword) {
       await handleQuickUnlock();
@@ -133,7 +142,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#F5F5F7] p-4 select-none">
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-[#F5F5F7] p-4 select-none">
       {/* Central Lock Cockpit */}
       <div className="w-full max-w-sm flex flex-col items-center text-center animate-in fade-in zoom-in-95 duration-200">
         

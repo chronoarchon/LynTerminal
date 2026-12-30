@@ -234,6 +234,10 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
   const handleSaveEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!empForm.name.trim()) return;
+    if (!Number.isFinite(empForm.monthly_salary) || empForm.monthly_salary < 0) {
+      alert("Salary must be a valid non-negative number.");
+      return;
+    }
 
     try {
       await api.saveEmployee({
@@ -268,8 +272,15 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
 
   const handleOpenPaySalary = (emp?: Employee) => {
     const activeEmployees = employees.filter((e) => e.status === "ACTIVE");
-    const target = emp || activeEmployees[0] || employees[0];
-    if (!target) return;
+    if (emp && emp.status !== "ACTIVE") {
+      alert(`Cannot pay salary to inactive employee "${emp.name}". Reactivate them first.`);
+      return;
+    }
+    const target = emp || activeEmployees[0];
+    if (!target) {
+      alert("No active employees available for payroll.");
+      return;
+    }
 
     const primaryBank = bankAccounts.find((b) => b.is_primary) || bankAccounts[0];
     const today = formatLocalDate();

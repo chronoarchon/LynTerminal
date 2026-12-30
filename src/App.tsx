@@ -224,6 +224,9 @@ export function AppContent() {
         } else if (fetchedAuth.is_locked) {
           setIsLocked(true);
         }
+      } else {
+        // Fail closed: if auth state cannot be read transiently, keep workstation locked.
+        setIsLocked(true);
       }
 
       // Unblock UI skeleton immediately!

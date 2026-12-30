@@ -3409,7 +3409,14 @@ pub fn calculate_liquidity_internal(conn: &rusqlite::Connection) -> Result<(f64,
                         payment_method,
                         invoice_type
                  FROM invoices
-                 WHERE status NOT IN ('RETURNED', 'CANCELLED')
+                 WHERE status != 'CANCELLED'
+                   AND (
+                     status != 'RETURNED'
+                     OR EXISTS (
+                       SELECT 1 FROM payments pr
+                       WHERE pr.invoice_id = invoices.id AND pr.payment_type = 'OUT'
+                     )
+                   )
                    AND (party_id IS NULL OR party_id = '')",
             )
             .map_err(|e| e.to_string())?;
@@ -7960,6 +7967,9 @@ pub fn save_bank_account_internal(
         account.account_type.trim().to_string()
     };
     account.account_number = account.account_number.trim().to_string();
+    if !account.current_balance.is_finite() || account.current_balance < 0.0 {
+        return Err("Bank account balance must be a finite non-negative number.".to_string());
+    }
 
     if account.id.trim().is_empty() {
         account.id = format!("BANK-{}", Uuid::new_v4().to_string()[..8].to_uppercase());
@@ -7968,14 +7978,17 @@ pub fn save_bank_account_internal(
         account.created_at = Local::now().to_rfc3339();
     }
 
+    let sp = conn
+        .unchecked_transaction()
+        .map_err(|e| e.to_string())?;
     if account.is_primary {
-        conn.execute(
+        sp.execute(
             "UPDATE bank_accounts SET is_primary = 0 WHERE id != ?1",
             params![account.id],
         )
         .map_err(|e| e.to_string())?;
     } else {
-        let other_primary_count: i64 = conn
+        let other_primary_count: i64 = sp
             .query_row(
                 "SELECT COUNT(*) FROM bank_accounts WHERE is_primary = 1 AND id != ?1",
                 params![account.id],
@@ -7987,7 +8000,7 @@ pub fn save_bank_account_internal(
         }
     }
 
-    conn.execute(
+    sp.execute(
         "INSERT INTO bank_accounts (id, account_name, bank_name, account_number, account_type, current_balance, is_primary, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET
@@ -8008,6 +8021,7 @@ pub fn save_bank_account_internal(
         ],
     )
     .map_err(|e| e.to_string())?;
+    sp.commit().map_err(|e| e.to_string())?;
 
     let persisted_balance: f64 = conn
         .query_row(
@@ -8579,18 +8593,20 @@ pub fn save_business_loan(
         )
         .map_err(|e| e.to_string())?;
 
-        tx.execute(
-            "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp, principal_amount, interest_amount)
-             VALUES (?1, ?2, 'DRAWDOWN', 'CASH', NULL, ?3, 'Initial loan disbursement', ?4, ?5, 0.0)",
-            params![
-                Uuid::new_v4().to_string(),
-                loan.id,
-                loan.principal_amount,
-                Local::now().to_rfc3339(),
-                loan.principal_amount,
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+        if is_new && !loan.status.eq_ignore_ascii_case("PAID_OFF") {
+            tx.execute(
+                "INSERT INTO loan_transactions (id, loan_id, transaction_type, account_type, bank_account_id, amount, notes, timestamp, principal_amount, interest_amount)
+                 VALUES (?1, ?2, 'DRAWDOWN', 'CASH', NULL, ?3, 'Initial loan disbursement', ?4, ?5, 0.0)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    loan.id,
+                    loan.principal_amount,
+                    Local::now().to_rfc3339(),
+                    loan.principal_amount,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
 
     DatabaseManager::log_audit(

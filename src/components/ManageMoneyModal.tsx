@@ -73,6 +73,7 @@ export function ManageMoneyModal({
 }: ManageMoneyModalProps) {
   const [activeTab, setActiveTab] = useState<"deposit" | "transfer" | "banks" | "manage">(initialTab);
   const [loading, setLoading] = useState(false);
+  const submitRef = React.useRef(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
   const { currencyCode } = useCurrency();
@@ -173,8 +174,9 @@ export function ManageMoneyModal({
   // 1. Submit Deposit
   const handleDepositSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitRef.current) return;
     const amountNum = parseFloat(depositAmount);
-    if (!amountNum || amountNum <= 0) {
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
       setFeedback({ type: "error", message: "Enter a valid deposit amount greater than zero." });
       return;
     }
@@ -183,6 +185,7 @@ export function ManageMoneyModal({
       return;
     }
 
+    submitRef.current = true;
     try {
       setLoading(true);
       setFeedback(null);
@@ -214,6 +217,7 @@ export function ManageMoneyModal({
       const errMsg = err instanceof Error ? err.message : String(err);
       setFeedback({ type: "error", message: errMsg || "Failed to record deposit." });
     } finally {
+      submitRef.current = false;
       setLoading(false);
     }
   };
@@ -221,12 +225,32 @@ export function ManageMoneyModal({
   // 2. Submit Contra Transfer
   const handleTransferSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitRef.current) return;
     const amountNum = parseFloat(transferAmount);
-    if (!amountNum || amountNum <= 0) {
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
       setFeedback({ type: "error", message: "Enter a valid transfer amount greater than zero." });
       return;
     }
+    if (transferDirection === "CASH_TO_BANK" && amountNum > cashInHand + 0.005) {
+      setFeedback({
+        type: "error",
+        message: `Insufficient cash drawer balance (${currencySymbol}${formatAmount(cashInHand, dec)} available).`,
+      });
+      return;
+    }
+    if (transferDirection === "BANK_TO_CASH") {
+      const targetBank = bankAccounts.find((b) => b.id === transferBankAccountId);
+      const availBank = targetBank ? targetBank.current_balance : cashInBank;
+      if (amountNum > availBank + 0.005) {
+        setFeedback({
+          type: "error",
+          message: `Insufficient bank balance (${currencySymbol}${formatAmount(availBank, dec)} available).`,
+        });
+        return;
+      }
+    }
 
+    submitRef.current = true;
     try {
       setLoading(true);
       setFeedback(null);
@@ -254,6 +278,7 @@ export function ManageMoneyModal({
       const errMsg = err instanceof Error ? err.message : String(err);
       setFeedback({ type: "error", message: errMsg || "Failed to execute transfer." });
     } finally {
+      submitRef.current = false;
       setLoading(false);
     }
   };
@@ -393,7 +418,7 @@ export function ManageMoneyModal({
       aria-label="Treasury and Manage Money"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/15 backdrop-blur-[2px]"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !loading) onClose();
       }}
     >
       {/* Compact Fixed Non-Scrollable Window */}
@@ -415,9 +440,10 @@ export function ManageMoneyModal({
           </div>
           <button
             type="button"
+            disabled={loading}
             onClick={onClose}
             aria-label="Close Treasury Window"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-neutral-400 hover:text-black hover:bg-black/5 transition cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-neutral-400 hover:text-black hover:bg-black/5 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X className="w-4 h-4" />
           </button>

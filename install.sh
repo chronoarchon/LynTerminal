@@ -162,12 +162,14 @@ verify_release_sha256() {
     local asset_name="$3"
     local sums_file="$TEMP_DIR/SHA256SUMS.txt"
     if ! curl -fsSL --max-time 8 "$sums_url" -o "$sums_file" 2>/dev/null; then
-        return 0
+        echo -e "      ${RED}✖${RESET} Failed to download required SHA256SUMS.txt"
+        return 1
     fi
     local expected_hash=""
     expected_hash=$(awk -v name="$asset_name" '{ f=$2; sub(/^\.\//, "", f); if (f == name) { print tolower($1); exit } }' "$sums_file")
     if [ -z "$expected_hash" ]; then
-        return 0
+        echo -e "      ${RED}✖${RESET} Checksum entry missing for ${asset_name} in SHA256SUMS.txt"
+        return 1
     fi
     local actual_hash=""
     if command -v sha256sum >/dev/null 2>&1; then
@@ -175,7 +177,8 @@ verify_release_sha256() {
     elif command -v shasum >/dev/null 2>&1; then
         actual_hash=$(shasum -a 256 "$archive_path" | awk '{print tolower($1)}')
     else
-        return 0
+        echo -e "      ${RED}✖${RESET} Neither sha256sum nor shasum found to verify release checksum."
+        return 1
     fi
     if [ "$expected_hash" != "$actual_hash" ]; then
         echo -e "      ${RED}✖${RESET} SHA256 verification failed for ${asset_name} (expected ${expected_hash}, got ${actual_hash})"

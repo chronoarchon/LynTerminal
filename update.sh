@@ -80,7 +80,8 @@ echo -e "${BLUE}==>${RESET} ${BOLD}Step 2: Checking latest release from GitHub (
 LATEST_TAG=$( (curl -fsSL --max-time 10 -H "User-Agent: LynTerminal-Updater" "https://api.github.com/repos/${REPO}/releases/latest" || true) | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' | head -n1 || true)
 
 if [ -z "$LATEST_TAG" ]; then
-    LATEST_TAG="v1.9.2"
+    echo -e "${RED}Error: Could not resolve latest release tag from GitHub API. Aborting to prevent downgrade.${RESET}"
+    exit 1
 fi
 echo -e "${GREEN}==>${RESET} Target release: ${BOLD}${LATEST_TAG}${RESET}"
 
@@ -106,22 +107,29 @@ else
     echo -e "${BLUE}==>${RESET} Downloading latest release binary from GitHub Releases (${LATEST_TAG})..."
     curl -fSL "https://github.com/${REPO}/releases/download/${LATEST_TAG}/lynterminal.gz" -o "$TEMP_DIR/lynterminal.gz"
     gzip -t "$TEMP_DIR/lynterminal.gz"
-    if curl -fsSL --max-time 8 "https://github.com/${REPO}/releases/download/${LATEST_TAG}/SHA256SUMS.txt" -o "$TEMP_DIR/SHA256SUMS.txt" 2>/dev/null; then
-        EXPECTED_SHA=$(awk -v name="lynterminal.gz" '{ f=$2; sub(/^\.\//, "", f); if (f == name) { print tolower($1); exit } }' "$TEMP_DIR/SHA256SUMS.txt")
-        if [ -n "$EXPECTED_SHA" ]; then
-            ACTUAL_SHA=""
-            if command -v sha256sum >/dev/null 2>&1; then
-                ACTUAL_SHA=$(sha256sum "$TEMP_DIR/lynterminal.gz" | awk '{print tolower($1)}')
-            elif command -v shasum >/dev/null 2>&1; then
-                ACTUAL_SHA=$(shasum -a 256 "$TEMP_DIR/lynterminal.gz" | awk '{print tolower($1)}')
-            fi
-            if [ -n "$ACTUAL_SHA" ] && [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
-                echo -e "${RED}Error: SHA256 mismatch for lynterminal.gz (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA}).${RESET}"
-                exit 1
-            fi
-            [ -n "$ACTUAL_SHA" ] && echo -e "${GREEN}==>${RESET} SHA256 checksum verified."
-        fi
+    if ! curl -fsSL --max-time 8 "https://github.com/${REPO}/releases/download/${LATEST_TAG}/SHA256SUMS.txt" -o "$TEMP_DIR/SHA256SUMS.txt" 2>/dev/null; then
+        echo -e "${RED}Error: Failed to download required SHA256SUMS.txt for ${LATEST_TAG}.${RESET}"
+        exit 1
     fi
+    EXPECTED_SHA=$(awk -v name="lynterminal.gz" '{ f=$2; sub(/^\.\//, "", f); if (f == name) { print tolower($1); exit } }' "$TEMP_DIR/SHA256SUMS.txt")
+    if [ -z "$EXPECTED_SHA" ]; then
+        echo -e "${RED}Error: Missing SHA256 checksum entry for lynterminal.gz.${RESET}"
+        exit 1
+    fi
+    ACTUAL_SHA=""
+    if command -v sha256sum >/dev/null 2>&1; then
+        ACTUAL_SHA=$(sha256sum "$TEMP_DIR/lynterminal.gz" | awk '{print tolower($1)}')
+    elif command -v shasum >/dev/null 2>&1; then
+        ACTUAL_SHA=$(shasum -a 256 "$TEMP_DIR/lynterminal.gz" | awk '{print tolower($1)}')
+    else
+        echo -e "${RED}Error: Neither sha256sum nor shasum available to verify checksum.${RESET}"
+        exit 1
+    fi
+    if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+        echo -e "${RED}Error: SHA256 mismatch for lynterminal.gz (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA}).${RESET}"
+        exit 1
+    fi
+    echo -e "${GREEN}==>${RESET} SHA256 checksum verified."
     gzip -dc "$TEMP_DIR/lynterminal.gz" > "$TARGET_BIN"
 fi
 

@@ -448,12 +448,24 @@ impl DatabaseManager {
             }
         }
 
-        if target_path.exists() {
-            let _ = fs::remove_file(target_path);
+        let prev_backup = target_path.with_extension("bak.tmp");
+        let had_existing = target_path.exists();
+        if had_existing {
+            let _ = fs::remove_file(&prev_backup);
+            if let Err(e) = fs::rename(target_path, &prev_backup) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("Failed preserving previous snapshot before replace: {}", e));
+            }
         }
         if let Err(e) = fs::rename(&tmp_path, target_path) {
+            if had_existing {
+                let _ = fs::rename(&prev_backup, target_path);
+            }
             let _ = fs::remove_file(&tmp_path);
             return Err(format!("Failed finalizing snapshot file: {}", e));
+        }
+        if had_existing {
+            let _ = fs::remove_file(&prev_backup);
         }
         Ok(())
     }
@@ -895,6 +907,13 @@ impl DatabaseManager {
                         if let Err(e) = std::fs::copy(&old_db, &target_db) {
                             eprintln!("[LynTerminal Migration] Notice: Failed to migrate macOS database: {}", e);
                         } else {
+                            for suffix in ["-wal", "-shm"] {
+                                let sidecar_src = PathBuf::from(format!("{}{}", old_db.display(), suffix));
+                                if sidecar_src.exists() {
+                                    let sidecar_dst = PathBuf::from(format!("{}{}", target_db.display(), suffix));
+                                    let _ = std::fs::copy(&sidecar_src, &sidecar_dst);
+                                }
+                            }
                             eprintln!("[LynTerminal Migration] Migrated database to {:?}", target_db);
                         }
                     }

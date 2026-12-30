@@ -2671,10 +2671,12 @@ pub fn get_gstr1_report_internal(
         let taxable = (subtotal - discount).max(0.0);
         total_turnover += sign * total_amt;
         total_taxable += sign * taxable;
-        total_igst += sign * igst;
-        total_cgst += sign * cgst;
-        total_sgst += sign * sgst;
-        total_cess += sign * cess;
+        if !is_reverse_charge {
+            total_igst += sign * igst;
+            total_cgst += sign * cgst;
+            total_sgst += sign * sgst;
+            total_cess += sign * cess;
+        }
 
         let has_valid_gstin = cust_gstin.trim().len() == 15;
         let supply_type = if has_valid_gstin { "B2B".to_string() } else { "B2C".to_string() };

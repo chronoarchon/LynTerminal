@@ -5,8 +5,8 @@
 #   irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 # =============================================================================
 
-$fallbackTag = "v2.1.0"
-$defaultAssetName = "lynterminal_2.1.0_x64-setup.exe"
+$fallbackTag = "v2.2.0"
+$defaultAssetName = "lynterminal_2.2.0_x64-setup.exe"
 
 function Invoke-LynTerminalInstall {
 [CmdletBinding()]
@@ -121,7 +121,8 @@ $checksumsUrl = "https://github.com/chronoarchon/LynTerminal/releases/download/$
 $assetName = $defaultAssetName
 
 Write-Host "[*] Checking latest release metadata from GitHub..." -ForegroundColor Gray
-$requireChecksums = $false
+# Always fail closed: require SHA256 verification before executing downloaded installers.
+$requireChecksums = $true
 try {
     $releasesList = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=5" -Headers @{ "User-Agent" = "LynTerminal-Installer" } -TimeoutSec 10
     $releaseInfo = $releasesList | Where-Object { -not $_.draft -and ($_.assets | Where-Object { $_.name -like "*x64-setup.exe" -or $_.name -like "*setup.exe" }) } | Select-Object -First 1

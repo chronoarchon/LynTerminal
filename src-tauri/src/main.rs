@@ -47,8 +47,8 @@ fn configure_windows_webview2_fallback() {
         use std::os::windows::ffi::OsStrExt;
 
         type Hkey = isize;
-        const HKEY_LOCAL_MACHINE: Hkey = 0x80000002u32 as isize;
-        const HKEY_CURRENT_USER: Hkey = 0x80000001u32 as isize;
+        const HKEY_LOCAL_MACHINE: Hkey = 0x80000002u32 as i32 as isize;
+        const HKEY_CURRENT_USER: Hkey = 0x80000001u32 as i32 as isize;
         const KEY_READ: u32 = 0x20019;
         const RRF_RT_REG_SZ: u32 = 1;
 

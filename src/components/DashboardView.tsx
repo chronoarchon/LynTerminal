@@ -110,24 +110,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           is_enabled: enable,
         });
       } else {
-        await gstApi.saveGstSettings({
-          is_enabled: enable,
-          gstin: "",
-          legal_name: settings.business_name || "Business Enterprise",
-          trade_name: settings.business_name || "Business Enterprise",
-          state_code: "27",
-          state_name: "Maharashtra",
-          pan: "",
-          gst_composition: false,
-          einvoice_enabled: false,
-          eway_bill_threshold: 50000,
-          lut_number: "",
-          bank_name: "",
-          bank_account_no: "",
-          bank_ifsc: "",
-          bank_branch: "",
-          upi_id: "",
+        alert({
+          title: "GST Settings Unavailable",
+          message:
+            "Could not load existing GST settings. Please retry or open Settings -> GST before toggling to avoid overwriting your GSTIN/bank details.",
+          type: "error",
         });
+        return;
       }
       toast({
         message: `Indian GST & Statutory Accounting Engine ${enable ? "Enabled" : "Disabled"}.`,

@@ -764,7 +764,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             unit: ci.unit,
             quantity: ci.quantity,
             unit_price: ci.rate,
-            discount_percent: 0,
+            discount_percent:
+              ci.rate * ci.quantity > 0
+                ? Math.min(100, Math.max(0, ((ci.discount_amount || 0) / (ci.rate * ci.quantity)) * 100))
+                : 0,
             tax_rate: ci.tax_rate,
             cess_rate: ci.cess_rate || 0,
             hsn_code: ci.hsn_code,
@@ -814,7 +817,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             unit: ci.unit,
             quantity: ci.quantity,
             unit_price: ci.rate,
-            discount_percent: 0,
+            discount_percent:
+              ci.rate * ci.quantity > 0
+                ? Math.min(100, Math.max(0, ((ci.discount_amount || 0) / (ci.rate * ci.quantity)) * 100))
+                : 0,
             tax_rate: ci.tax_rate,
             cess_rate: ci.cess_rate || 0,
             hsn_code: ci.hsn_code,
