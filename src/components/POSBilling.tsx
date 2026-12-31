@@ -585,7 +585,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         purchase_price: quickProduct.purchase_price ? parseFloat(quickProduct.purchase_price) : null,
         category: quickProduct.category.trim() || "General",
         tax_rate: quickProduct.tax_rate !== "" ? parseFloat(quickProduct.tax_rate) : null,
-        stock_quantity: Number.isNaN(parsedStock) ? (billMode === "PURCHASE" ? 0 : 50) : Math.max(0, parsedStock),
+        stock_quantity: Number.isNaN(parsedStock) ? 0 : Math.max(0, parsedStock),
         unit: quickProduct.unit.trim() || "pcs",
       });
 
@@ -601,7 +601,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         sale_price: "",
         purchase_price: "",
         tax_rate: "",
-        stock_quantity: billMode === "PURCHASE" ? "0" : "50",
+        stock_quantity: "0",
         unit: "pcs",
       });
       setSearchTerm("");
@@ -1149,7 +1149,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 ...prev,
                 name: "",
                 barcode: searchTerm,
-                stock_quantity: billMode === "PURCHASE" ? "0" : "50",
+                stock_quantity: "0",
               }));
               setShowQuickAddModal(true);
             }}
