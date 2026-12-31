@@ -1,6 +1,6 @@
 ===============================================================================
 LYNTERMINAL END USER LICENSE AGREEMENT (EULA), PRIVACY POLICY & LEGAL TERMS
-Windows Edition (India INR — GST & Non-GST) — Version 2.2.5
+Windows Edition (India INR — GST & Non-GST) — Version 3.0.0
 Business Name: WinterShogun Tech
 Maintainer: chronoarchon
 Support Email: support@wintershogun.tech
