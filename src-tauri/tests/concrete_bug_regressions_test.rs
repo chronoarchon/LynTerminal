@@ -321,6 +321,10 @@ fn purchase_return_tax_snapshot_survives_catalog_and_settings_edits() {
             return_date: "2026-12-02".into(),
             reason: "Damaged".into(),
             notes: "".into(),
+            return_of_invoice_id: None,
+            source_gstin: None,
+            cess_amount: 0.0,
+            is_reverse_charge: false,
             items: vec![line],
         },
     )

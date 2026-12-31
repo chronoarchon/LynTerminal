@@ -191,6 +191,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const checkoutOpKeyRef = useRef<string | null>(null);
   const checkoutFingerprintRef = useRef<string>("");
+  const submitLockRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!isActive) return;
@@ -612,7 +613,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
   };
 
   const handleCheckout = async () => {
-    if (cart.length === 0) return;
+    if (submitLockRef.current || cart.length === 0) return;
     const invalidLine = cart.find((line) => !line.item_id || !items.some((item) => item.id === line.item_id) || !Number.isFinite(line.quantity) || line.quantity <= 0 || !Number.isFinite(line.unit_price) || line.unit_price < 0);
     if (invalidLine) {
       appleAlert({ title: "Invalid Cart Item", message: `Check ${invalidLine.item_name}: it is missing from inventory or has an invalid quantity or price.`, type: "warning" });
@@ -634,6 +635,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       return;
     }
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -1008,6 +1010,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     } catch (err) {
       appleAlert({ title: "Checkout Error", message: String(err), type: "error" });
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -2642,6 +2645,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             setPendingInwardPayload(null);
           }}
           onConfirm={async () => {
+            if (submitLockRef.current) return;
+            submitLockRef.current = true;
             setIsSubmitting(true);
             try {
               const saved = await api.commitInvoiceMutation({
@@ -2671,6 +2676,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             } catch (err) {
               appleAlert({ title: "Purchase Inward Failed", message: String(err), type: "error" });
             } finally {
+              submitLockRef.current = false;
               setIsSubmitting(false);
             }
           }}

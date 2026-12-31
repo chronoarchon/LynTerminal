@@ -249,10 +249,10 @@ fn test_liquidity_routing_cash_bank_credit_and_partial() {
     assert_eq!(parse_payment_liquidity("CASH", 500.0), (500.0, 0.0));
     assert_eq!(parse_payment_liquidity("cash drawer", 250.0), (250.0, 0.0));
 
-    // 2. Pure Bank / Electronic tenders go strictly to bank
+    // 2. Pure Bank / Electronic tenders go strictly to bank ("Credit Card" is isolated as card liability!)
     assert_eq!(parse_payment_liquidity("UPI", 1000.0), (0.0, 1000.0));
     assert_eq!(parse_payment_liquidity("Card", 2000.0), (0.0, 2000.0));
-    assert_eq!(parse_payment_liquidity("Credit Card", 3000.0), (0.0, 3000.0));
+    assert_eq!(parse_payment_liquidity("Credit Card", 3000.0), (0.0, 0.0));
     assert_eq!(parse_payment_liquidity("Debit Card", 1200.0), (0.0, 1200.0));
     assert_eq!(parse_payment_liquidity("Bank Transfer", 4500.0), (0.0, 4500.0));
     assert_eq!(parse_payment_liquidity("NEFT", 8000.0), (0.0, 8000.0));

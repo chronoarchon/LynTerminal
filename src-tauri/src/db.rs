@@ -1788,7 +1788,9 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "purchase_returns", "return_of_invoice_id", "TEXT DEFAULT NULL")?;
         Self::add_column_if_missing(conn, "purchase_returns", "source_gstin", "TEXT DEFAULT ''")?;
         Self::add_column_if_missing(conn, "purchase_returns", "cess_amount", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "purchase_returns", "is_reverse_charge", "INTEGER NOT NULL DEFAULT 0")?;
         Self::add_column_if_missing(conn, "gst_invoices", "vendor_gst_type", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "gst_invoices", "rcm_tax_paid", "INTEGER NOT NULL DEFAULT 0")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS recurring_bill_payments (
                 bill_id TEXT NOT NULL,

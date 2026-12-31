@@ -108,6 +108,31 @@ pub(super) fn plan(
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
+        } else {
+            // Replay any later SALE/PURCHASE cost events chronologically when a newly entered bill is backdated.
+            // Skip RETURN events so independent future returns on earlier invoices never create phantom negative stock.
+            let mut stmt = c.prepare("SELECT e.id,e.invoice_id,e.revision,e.event_type,e.quantity_delta,e.stock_before,e.cost_before_paise,
+                e.sale_before_paise,e.cost_after_paise,e.sale_after_paise,e.received_value_paise
+                FROM inventory_cost_events e JOIN invoices i ON i.id=e.invoice_id
+                WHERE e.item_id=?1 AND i.invoice_date > ?2 AND e.event_type IN ('PURCHASE','SALE')
+                ORDER BY i.invoice_date,i.created_at,i.rowid")?;
+            events = stmt
+                .query_map(params![item_id, p.invoice_date], |r| {
+                    Ok(Event {
+                        id: r.get(0)?,
+                        invoice: r.get(1)?,
+                        revision: r.get(2)?,
+                        kind: r.get(3)?,
+                        qty: r.get(4)?,
+                        stock: r.get(5)?,
+                        cost: r.get(6)?,
+                        sale: r.get(7)?,
+                        after_cost: r.get(8)?,
+                        after_sale: r.get(9)?,
+                        value: r.get(10)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
         }
         let revision = old.map_or(1, |o| o.revision + 1);
         if events

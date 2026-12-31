@@ -500,36 +500,44 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const reportableRcmTax = gstBillMode === "PURCHASE" && isReverseCharge ? Math.round(totalTax * 100) / 100 : 0;
   const payableGrandTotal = Math.max(0, Math.round((roundedGrandTotal - reportableRcmTax) * 100) / 100);
 
+  const partyAccountBal = useMemo(
+    () => accountBalance(selectedParty || undefined, invoices),
+    [selectedParty, invoices]
+  );
+  const prevAddedForSummary = gstBillMode === "SALE" && includePreviousBalance ? partyAccountBal.previous : 0;
+  const advAppliedForSummary = gstBillMode === "SALE" && applyAdvanceCredit ? Math.min(payableGrandTotal, partyAccountBal.advance) : 0;
+  const combinedPayableTotal = Math.round(Math.max(0, payableGrandTotal + prevAddedForSummary - advAppliedForSummary) * 100) / 100;
+
   // Default paid amount based on payment type (for RCM purchases, vendor payable excludes RCM tax)
   const effectivePaidAmount =
     paymentType === "CREDIT"
       ? parseFloat(paidAmountStr) || 0
-      : payableGrandTotal;
+      : combinedPayableTotal;
 
-  const dueBalance = Math.max(0, Math.round((payableGrandTotal - effectivePaidAmount) * 100) / 100);
+  const dueBalance = Math.max(0, Math.round((combinedPayableTotal - effectivePaidAmount) * 100) / 100);
 
   const splitValidation = useMemo(
     () =>
       validateSplitTender(
         splitCash,
         splitCard,
-        payableGrandTotal,
+        combinedPayableTotal,
         (n) => `₹${formatAmount(n)}`
       ),
-    [splitCash, splitCard, payableGrandTotal]
+    [splitCash, splitCard, combinedPayableTotal]
   );
 
   useEffect(() => {
     if (paymentType !== "SPLIT") return;
-    if (payableGrandTotal <= 0) {
+    if (combinedPayableTotal <= 0) {
       setSplitCash("0.00");
       setSplitCard("0.00");
       return;
     }
     const existingCash = Number(splitCash);
     if (splitCash.trim() !== "" && Number.isFinite(existingCash) && existingCash >= 0) {
-      const clampedCash = Math.min(payableGrandTotal, roundCurrency(existingCash));
-      const remCard = roundCurrency(payableGrandTotal - clampedCash);
+      const clampedCash = Math.min(combinedPayableTotal, roundCurrency(existingCash));
+      const remCard = roundCurrency(combinedPayableTotal - clampedCash);
       const nextCash = clampedCash.toFixed(2);
       const nextCard = remCard.toFixed(2);
       if (nextCash !== splitCash || nextCard !== splitCard) {
@@ -537,11 +545,11 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         setSplitCard(nextCard);
       }
     } else {
-      const init = createInitialSplit(payableGrandTotal);
+      const init = createInitialSplit(combinedPayableTotal);
       setSplitCash(init.cash);
       setSplitCard(init.card);
     }
-  }, [paymentType, payableGrandTotal]);
+  }, [paymentType, combinedPayableTotal]);
 
   const switchBillMode = (mode: "SALE" | "PURCHASE") => {
     setGstBillMode(mode);
@@ -612,7 +620,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         title: "Invalid Split Tender",
         message:
           splitValidation.error ||
-          `Cash + Card/UPI must equal ₹${formatAmount(payableGrandTotal)}.`,
+          `Cash + Card/UPI must equal ₹${formatAmount(combinedPayableTotal)}.`,
         type: "warning",
       });
       return;
@@ -632,10 +640,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
 
     if (paymentType === "CREDIT" && paidAmountStr.trim() !== "") {
       const parsedAdv = parseFloat(paidAmountStr);
-      if (Number.isNaN(parsedAdv) || parsedAdv < 0 || parsedAdv > payableGrandTotal) {
+      if (Number.isNaN(parsedAdv) || parsedAdv < 0 || parsedAdv > combinedPayableTotal) {
         alert({
           title: "Invalid Advance Amount",
-          message: `Advance paid must be between ₹0 and ₹${formatAmount(payableGrandTotal)}.`,
+          message: `Advance paid must be between ₹0 and ₹${formatAmount(combinedPayableTotal)}.`,
           type: "warning",
         });
         return;
@@ -729,6 +737,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         resolvedPaid,
         combinedPayable,
         paymentType,
+        splitCash,
+        splitCard,
+        paidAmountStr,
+        creditPaidMethod,
         includePreviousBalance,
         applyAdvanceCredit,
         supplierBillNo,
@@ -794,7 +806,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               ? resolvedPaid > 0
                 ? `Partial Credit (₹${resolvedPaid.toFixed(2)} ${creditPaidMethod} + ₹${resolvedDue.toFixed(2)} Credit)`
                 : `Credit (${creditDays} Days)`
-              : paymentType,
+              : paymentType === "SPLIT"
+                ? `Split (₹${splitValidation.cashAmount.toFixed(2)} Cash + ₹${splitValidation.cardAmount.toFixed(2)} Card/UPI)`
+                : paymentType,
           bank_account_id: selectedBankId || null,
           idempotency_key: checkoutOpKeyRef.current,
         };
@@ -843,7 +857,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               ? resolvedPaid > 0
                 ? `Partial Credit (₹${resolvedPaid.toFixed(2)} ${creditPaidMethod} + ₹${resolvedDue.toFixed(2)} Credit)`
                 : `Credit (${creditDays} Days)`
-              : paymentType,
+              : paymentType === "SPLIT"
+                ? `Split (₹${splitValidation.cashAmount.toFixed(2)} Cash + ₹${splitValidation.cardAmount.toFixed(2)} Card/UPI)`
+                : paymentType,
           bank_account_id: selectedBankId || null,
           previous_invoice_ids: includePreviousBalance ? partyBal.ids : [],
           opening_due_paise: includePreviousBalance ? partyBal.opening : 0,
@@ -1696,13 +1712,13 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 <input
                   type="number"
                   min="0"
-                  max={payableGrandTotal}
+                  max={combinedPayableTotal}
                   step="0.01"
                   inputMode="decimal"
                   aria-label="GST Split Cash Amount"
                   value={splitCash}
                   onChange={(e) => {
-                    const next = calculateCounterSplit("cash", e.target.value, payableGrandTotal);
+                    const next = calculateCounterSplit("cash", e.target.value, combinedPayableTotal);
                     setSplitCash(next.cash);
                     setSplitCard(next.card);
                   }}
@@ -1718,13 +1734,13 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 <input
                   type="number"
                   min="0"
-                  max={payableGrandTotal}
+                  max={combinedPayableTotal}
                   step="0.01"
                   inputMode="decimal"
                   aria-label="GST Split Card Amount"
                   value={splitCard}
                   onChange={(e) => {
-                    const next = calculateCounterSplit("card", e.target.value, payableGrandTotal);
+                    const next = calculateCounterSplit("card", e.target.value, combinedPayableTotal);
                     setSplitCash(next.cash);
                     setSplitCard(next.card);
                   }}
@@ -1738,7 +1754,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               <div className="flex items-center justify-between pt-1 border-t border-black/[0.06] text-[10px] font-mono">
                 <span className="text-neutral-500 font-sans">Combined Split:</span>
                 <span className={`font-bold ${splitValidation.isValid ? "text-emerald-700" : "text-rose-600"}`}>
-                  ₹{formatAmount(splitValidation.combinedTotal)} / ₹{formatAmount(payableGrandTotal)}
+                  ₹{formatAmount(splitValidation.combinedTotal)} / ₹{formatAmount(combinedPayableTotal)}
                 </span>
               </div>
               {!splitValidation.isValid && splitValidation.error && (
@@ -2011,7 +2027,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   <span>
                     {isSubmitting
                       ? "Generating GST Tax Invoice..."
-                      : `Generate GST Bill (₹${formatAmount(payableGrandTotal)})`}
+                      : `Generate GST Bill (₹${formatAmount(combinedPayableTotal)})`}
                   </span>
                 </>
               )}

@@ -3205,6 +3205,7 @@ pub fn get_gstr3b_report_internal(
                 "SELECT COALESCE(NULLIF(TRIM(g.customer_gstin), ''), NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), ''),
                         COALESCE(NULLIF(TRIM(g.vendor_gst_type), ''), gp.gst_type, ''),
                         COALESCE(g.is_reverse_charge, 0),
+                        COALESCE(g.rcm_tax_paid, 0),
                         g.invoice_id IS NOT NULL,
                         COALESCE(NULLIF(TRIM(gp.state_code), ''), ''),
                         i.tax_amount,
@@ -3233,13 +3234,14 @@ pub fn get_gstr3b_report_internal(
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, i32>(2)? == 1,
-                    r.get::<_, bool>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, f64>(5)?,
+                    r.get::<_, i32>(3)? == 1,
+                    r.get::<_, bool>(4)?,
+                    r.get::<_, String>(5)?,
                     r.get::<_, f64>(6)?,
                     r.get::<_, f64>(7)?,
                     r.get::<_, f64>(8)?,
                     r.get::<_, f64>(9)?,
+                    r.get::<_, f64>(10)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
@@ -3259,7 +3261,7 @@ pub fn get_gstr3b_report_internal(
         let mut inelig_cs = 0.0;
 
         for r in pur_rows.filter_map(Result::ok) {
-            let (gstin, vendor_gst_type, is_rcm_pur, has_gst_row, vendor_state, core_tax, g_igst, g_cgst, g_sgst, i_cess) = r;
+            let (gstin, vendor_gst_type, is_rcm_pur, rcm_tax_paid, has_gst_row, vendor_state, core_tax, g_igst, g_cgst, g_sgst, i_cess) = r;
             let (i_cgst, i_sgst, i_igst) = if has_gst_row {
                 (g_cgst, g_sgst, g_igst)
             } else {
@@ -3273,7 +3275,8 @@ pub fn get_gstr3b_report_internal(
             let valid_vendor = gstin.trim().len() == 15;
             let is_comp_vendor = vendor_gst_type.eq_ignore_ascii_case("COMPOSITION");
             if is_rcm_pur {
-                if !gst_composition {
+                // Section 9(3)/9(4): Inward RCM ITC is eligible ONLY after RCM tax is paid in cash.
+                if !gst_composition && rcm_tax_paid {
                     elig_i += i_igst;
                     elig_c += i_cgst;
                     elig_s += i_sgst;
@@ -3315,7 +3318,8 @@ pub fn get_gstr3b_report_internal(
                             COALESCE(pri.tax_rate, it.tax_rate, 0.0),
                             pri.tax_amount,
                             COALESCE(pr.cess_amount, 0.0),
-                            COALESCE(src_g.is_reverse_charge, 0),
+                            (COALESCE(src_g.is_reverse_charge, 0) = 1 OR COALESCE(pr.is_reverse_charge, 0) = 1),
+                            COALESCE(src_g.rcm_tax_paid, 0),
                             COALESCE(src_g.igst_amount, 0.0),
                             COALESCE(src_g.cgst_amount, 0.0),
                             COALESCE(src_g.sgst_amount, 0.0),
@@ -3323,7 +3327,8 @@ pub fn get_gstr3b_report_internal(
                             (SELECT COUNT(*) FROM purchase_return_items pri2 WHERE pri2.return_id = pr.id),
                             pr.id,
                             pr.total_amount,
-                            COALESCE(src_i.total_amount, 0.0)
+                            COALESCE(src_i.total_amount, 0.0),
+                            COALESCE(src_g.is_interstate, 0)
                      FROM purchase_returns pr
                      JOIN purchase_return_items pri ON pri.return_id = pr.id
                      LEFT JOIN invoices src_i ON src_i.id = pr.return_of_invoice_id
@@ -3347,14 +3352,16 @@ pub fn get_gstr3b_report_internal(
                         r.get::<_, Option<f64>>(6)?,
                         r.get::<_, f64>(7)?,
                         r.get::<_, i32>(8)? == 1,
-                        r.get::<_, f64>(9)?,
+                        r.get::<_, i32>(9)? == 1,
                         r.get::<_, f64>(10)?,
                         r.get::<_, f64>(11)?,
                         r.get::<_, f64>(12)?,
-                        r.get::<_, i64>(13)?,
-                        r.get::<_, String>(14)?,
-                        r.get::<_, f64>(15)?,
+                        r.get::<_, f64>(13)?,
+                        r.get::<_, i64>(14)?,
+                        r.get::<_, String>(15)?,
                         r.get::<_, f64>(16)?,
+                        r.get::<_, f64>(17)?,
+                        r.get::<_, i32>(18)? == 1,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
@@ -3363,12 +3370,15 @@ pub fn get_gstr3b_report_internal(
             for r in dn_rows.filter_map(Result::ok) {
                 let (
                     gstin, vendor_gst_type, vendor_state, base_amt, line_total,
-                    item_tax_rate, saved_tax, pr_cess, src_rcm, src_igst, src_cgst, src_sgst, src_cess,
-                    item_count, pr_id, pr_total, src_total
+                    item_tax_rate, saved_tax, pr_cess, src_rcm, src_rcm_paid, src_igst, src_cgst, src_sgst, src_cess,
+                    item_count, pr_id, pr_total, src_total, src_interstate
                 ) = r;
                 let valid_vendor = gstin.trim().len() == 15;
                 let is_comp_vendor = vendor_gst_type.eq_ignore_ascii_case("COMPOSITION");
                 if !src_rcm && (!valid_vendor || is_comp_vendor) {
+                    continue;
+                }
+                if src_rcm && !src_rcm_paid {
                     continue;
                 }
                 let ratio = if src_total > 0.001 && pr_total + 0.05 < src_total {
@@ -3377,15 +3387,23 @@ pub fn get_gstr3b_report_internal(
                     1.0
                 };
                 if seen_pr_header_cess.insert(pr_id) {
-                    let effective_cess = if src_cess > 0.001 { src_cess * ratio } else { pr_cess };
+                    // Only prorate source header cess on a full return (or when line-level tax is absent);
+                    // partial returns on mixed invoices use explicit `pr_cess` so cess-free lines never reverse cess.
+                    let effective_cess = if pr_cess > 0.001 {
+                        pr_cess
+                    } else if src_cess > 0.001 && (ratio >= 0.999 || (saved_tax.is_none() && item_tax_rate <= 0.001)) {
+                        src_cess * ratio
+                    } else {
+                        0.0
+                    };
                     if effective_cess > 0.001 {
                         elig_cs -= effective_cess;
                         if src_rcm {
                             rcm_cs = (rcm_cs - effective_cess).max(0.0);
                         }
                     }
-                    if item_count > 0 && (src_igst + src_cgst + src_sgst) > 0.001 {
-                        // Reverse the source GST invoice's exact recorded tax heads proportionally regardless of later vendor edits
+                    // Fall back to source-header ratio ONLY when line-level tax is absent (legacy rows).
+                    if saved_tax.is_none() && item_tax_rate <= 0.001 && item_count > 0 && (src_igst + src_cgst + src_sgst) > 0.001 {
                         let rev_i = src_igst * ratio;
                         let rev_c = src_cgst * ratio;
                         let rev_s = src_sgst * ratio;
@@ -3399,7 +3417,7 @@ pub fn get_gstr3b_report_internal(
                         }
                         continue;
                     }
-                } else if (src_igst + src_cgst + src_sgst) > 0.001 {
+                } else if saved_tax.is_none() && item_tax_rate <= 0.001 && (src_igst + src_cgst + src_sgst) > 0.001 {
                     continue;
                 }
 
@@ -3413,15 +3431,25 @@ pub fn get_gstr3b_report_internal(
                 if tax_amt <= 0.001 {
                     continue;
                 }
-                let v_sc = if !vendor_state.is_empty() {
-                    vendor_state
+                let use_interstate = if (src_igst + src_cgst + src_sgst) > 0.001 {
+                    src_interstate || src_igst > 0.001
                 } else {
-                    gstin_state_code(&gstin).unwrap_or(&my_state_code).to_string()
+                    let v_sc = if !vendor_state.is_empty() {
+                        vendor_state
+                    } else {
+                        gstin_state_code(&gstin).unwrap_or(&my_state_code).to_string()
+                    };
+                    v_sc != my_state_code
                 };
-                let (dn_cgst, dn_sgst, dn_igst) = split_core_gst_tax(tax_amt, v_sc != my_state_code);
+                let (dn_cgst, dn_sgst, dn_igst) = split_core_gst_tax(tax_amt, use_interstate);
                 elig_i -= dn_igst;
                 elig_c -= dn_cgst;
                 elig_s -= dn_sgst;
+                if src_rcm {
+                    rcm_i = (rcm_i - dn_igst).max(0.0);
+                    rcm_c = (rcm_c - dn_cgst).max(0.0);
+                    rcm_s = (rcm_s - dn_sgst).max(0.0);
+                }
             }
             cess_reversal = (-elig_cs).max(0.0);
         }

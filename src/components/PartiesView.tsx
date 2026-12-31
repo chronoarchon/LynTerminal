@@ -49,6 +49,16 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
   const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
 
   const [activeParty, setActiveParty] = useState<Party | null>(null);
+  const [balanceOverrides, setBalanceOverrides] = useState<Record<string, number>>({});
+  const liveActiveParty = useMemo(() => {
+    if (!activeParty) return null;
+    const fresh = parties.find((p) => p.id === activeParty.id) || activeParty;
+    const override = balanceOverrides[fresh.id];
+    return override !== undefined ? { ...fresh, current_balance: override } : fresh;
+  }, [activeParty, parties, balanceOverrides]);
+  useEffect(() => {
+    setBalanceOverrides({});
+  }, [parties]);
   const [partyPayments, setPartyPayments] = useState<Payment[]>([]);
   const [partyInvoices, setPartyInvoices] = useState<Invoice[]>([]);
 
@@ -121,17 +131,22 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
 
   const filteredParties = useMemo(() => {
     const term = searchTerm.toLowerCase().trim();
-    return parties.filter((p) => {
-      const matchesTab = activeTab === "ALL" || p.party_type === activeTab;
-      if (!matchesTab) return false;
-      if (!term) return true;
-      return (
-        p.name.toLowerCase().includes(term) ||
-        p.phone.toLowerCase().includes(term) ||
-        p.email.toLowerCase().includes(term)
-      );
-    });
-  }, [parties, activeTab, searchTerm]);
+    return parties
+      .map((p) => {
+        const override = balanceOverrides[p.id];
+        return override !== undefined ? { ...p, current_balance: override } : p;
+      })
+      .filter((p) => {
+        const matchesTab = activeTab === "ALL" || p.party_type === activeTab;
+        if (!matchesTab) return false;
+        if (!term) return true;
+        return (
+          p.name.toLowerCase().includes(term) ||
+          p.phone.toLowerCase().includes(term) ||
+          p.email.toLowerCase().includes(term)
+        );
+      });
+  }, [parties, activeTab, searchTerm, balanceOverrides]);
 
   const openCreateParty = () => {
     setActiveParty(null);
@@ -223,11 +238,11 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeParty) return;
+    if (!liveActiveParty) return;
     const amount = parseFloat(paymentAmount);
     if (isNaN(amount) || amount <= 0) return;
 
-    const isCustomer = activeParty.party_type === "CUSTOMER";
+    const isCustomer = liveActiveParty.party_type === "CUSTOMER";
     const paymentType = isCustomer ? "IN" : "OUT";
 
     try {
@@ -235,8 +250,8 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
       await api.recordPayment({
         id: "",
         invoice_id: null,
-        party_id: activeParty.id,
-        party_name: activeParty.name,
+        party_id: liveActiveParty.id,
+        party_name: liveActiveParty.name,
         amount,
         payment_type: paymentType,
         payment_method: paymentMethod,
@@ -246,6 +261,10 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
         bank_account_id: paymentMethod !== "CASH" ? (paymentBankId || null) : null,
       });
 
+      const nextBal = isCustomer
+        ? liveActiveParty.current_balance - amount
+        : liveActiveParty.current_balance + amount;
+      setBalanceOverrides((prev) => ({ ...prev, [liveActiveParty.id]: Math.round(nextBal * 100) / 100 }));
       setIsPaymentModalOpen(false);
       onRefresh();
     } catch (err) {
@@ -917,7 +936,7 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
       )}
 
       {/* ACCOUNT STATEMENT LEDGER MODAL */}
-      {isLedgerModalOpen && activeParty && (
+      {isLedgerModalOpen && liveActiveParty && (
         <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div data-printable="true" className="bg-white rounded-3xl shadow-2xl w-full max-w-lg border border-black/[0.08] overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB]">
@@ -926,7 +945,18 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
                   Account Statement · {settings.business_name}
                 </h3>
                 <p className="text-[11px] text-neutral-500">
-                  {activeParty.name} · Current Balance: {formatCurrency(Math.abs(activeParty.current_balance))}
+                  {liveActiveParty.name} ·{" "}
+                  {liveActiveParty.party_type === "CUSTOMER"
+                    ? liveActiveParty.current_balance > 0
+                      ? `Due (Receivable): ${formatCurrency(liveActiveParty.current_balance)}`
+                      : liveActiveParty.current_balance < 0
+                        ? `Advance / Credit: ${formatCurrency(Math.abs(liveActiveParty.current_balance))}`
+                        : "Settled (0.00)"
+                    : liveActiveParty.current_balance < 0
+                      ? `Payable (Due): ${formatCurrency(Math.abs(liveActiveParty.current_balance))}`
+                      : liveActiveParty.current_balance > 0
+                        ? `Vendor Advance: ${formatCurrency(liveActiveParty.current_balance)}`
+                        : "Settled (0.00)"}
                 </p>
               </div>
               <div className="flex items-center gap-2 no-print">
@@ -946,6 +976,25 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-2.5 select-text">
+              {Math.abs(liveActiveParty.opening_balance || 0) > 0.001 && (
+                <div className="p-3 rounded-xl border border-black/[0.08] bg-blue-50/50 flex items-center justify-between text-xs">
+                  <div>
+                    <div className="font-semibold text-black">Opening Balance</div>
+                    <div className="text-[10px] text-neutral-500 mt-0.5">
+                      {liveActiveParty.party_type === "VENDOR"
+                        ? liveActiveParty.opening_balance > 0
+                          ? "Brought-forward payable"
+                          : "Brought-forward vendor advance"
+                        : liveActiveParty.opening_balance > 0
+                          ? "Brought-forward receivable"
+                          : "Brought-forward credit / advance"}
+                    </div>
+                  </div>
+                  <span className="font-mono font-bold text-xs text-black">
+                    {formatCurrency(Math.abs(liveActiveParty.opening_balance))}
+                  </span>
+                </div>
+              )}
               {partyInvoices.map((inv) => (
                 <div
                   key={inv.id}

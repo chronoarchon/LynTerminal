@@ -343,10 +343,12 @@ fn v187_helium_audit_regressions_fixed() {
         }],
         idempotency_key: None,
     }).unwrap();
-    // Linked 50% partial return in same month -> must leave 50% RCM liability & ITC intact
+    // Mark RCM tax paid in cash (Section 9(3)/9(4) requires cash payment before claiming Table 4 ITC)
+    conn.execute("UPDATE gst_invoices SET rcm_tax_paid = 1 WHERE invoice_id = ?1", rusqlite::params![rcm_pur.invoice.id]).unwrap();
+    // Linked 50% partial return in same month with explicit ₹120 cess reversal -> must leave 50% RCM liability & ITC intact
     conn.execute(
         "INSERT INTO purchase_returns (id, return_number, party_id, party_name, return_date, total_amount, reason, notes, created_at, return_of_invoice_id, source_gstin, cess_amount)
-         VALUES ('pr-50','DN-00001','v_mh','MH Vendor','2026-11-10',1000,'Partial','Partial','2026-11-10T00:00:00Z',?1,'27AABCU9603R1ZW',0)",
+         VALUES ('pr-50','DN-00001','v_mh','MH Vendor','2026-11-10',1000,'Partial','Partial','2026-11-10T00:00:00Z',?1,'27AABCU9603R1ZW',120)",
         rusqlite::params![rcm_pur.invoice.id],
     ).unwrap();
     conn.execute(

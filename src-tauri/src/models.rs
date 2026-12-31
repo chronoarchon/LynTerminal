@@ -594,6 +594,14 @@ pub struct PurchaseReturnPayload {
     pub items: Vec<InvoiceItemPayload>,
     pub reason: String,
     pub notes: String,
+    #[serde(default)]
+    pub return_of_invoice_id: Option<String>,
+    #[serde(default)]
+    pub source_gstin: Option<String>,
+    #[serde(default)]
+    pub cess_amount: f64,
+    #[serde(default)]
+    pub is_reverse_charge: bool,
 }
 
 // ----------------------------------------------------------------------------

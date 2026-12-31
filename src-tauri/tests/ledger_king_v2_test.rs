@@ -646,6 +646,10 @@ fn token_payment_does_not_advance_monthly_schedule_and_cash_refund_moves_drawer(
             return_date: "2026-01-31".into(),
             reason: "Damaged".into(),
             notes: "".into(),
+            return_of_invoice_id: None,
+            source_gstin: None,
+            cess_amount: 0.0,
+            is_reverse_charge: false,
             items: vec![InvoiceItemPayload {
                 item_id: Some("a".into()),
                 item_name: "Cable".into(),

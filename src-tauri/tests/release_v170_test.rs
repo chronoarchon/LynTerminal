@@ -453,6 +453,10 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
         return_date: "2026-11-12".into(),
         reason: "Defective".into(),
         notes: String::new(),
+        return_of_invoice_id: None,
+        source_gstin: None,
+        cess_amount: 0.0,
+        is_reverse_charge: false,
         items: Vec::new(),
     };
     assert!(create_purchase_return_internal(&mut conn, empty_return).is_err());
@@ -471,6 +475,10 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
             return_date: "2026-11-12".into(),
             reason: "Defective".into(),
             notes: "".into(),
+            return_of_invoice_id: None,
+            source_gstin: None,
+            cess_amount: 0.0,
+            is_reverse_charge: false,
             items: vec![InvoiceItemPayload {
                 item_id: None,
                 item_name: "Sensor".into(),

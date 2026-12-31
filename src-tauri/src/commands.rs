@@ -3250,13 +3250,21 @@ fn is_credit_tender_token(upper: &str) -> bool {
         || upper.contains("UDHAR")
 }
 
+fn is_credit_card_token(upper: &str) -> bool {
+    upper.contains("CREDIT CARD")
+}
+
 fn is_bank_tender(tender_str: &str) -> bool {
     let upper = tender_str.trim().to_uppercase();
-    if upper.is_empty() || is_cash_tender_token(&upper) || is_credit_tender_token(&upper) {
+    if upper.is_empty()
+        || is_cash_tender_token(&upper)
+        || is_credit_tender_token(&upper)
+        || is_credit_card_token(&upper)
+    {
         return false;
     }
-    // Any explicit non-cash, non-credit tender label (Card, UPI, Bank, Wise, SEPA, Revolut, PayPay, Custom 1/2, etc.)
-    // routes through digital/bank liquidity rather than physical cash drawer.
+    // Non-cash, non-credit, non-credit-card tenders (Debit Card, Card, UPI, Bank, Wise, SEPA, etc.)
+    // route through bank liquidity; "Credit Card" is accepted by validators and isolated as card liability.
     true
 }
 
@@ -3381,8 +3389,8 @@ pub fn parse_payment_liquidity(method: &str, amount: f64) -> (f64, f64) {
         }
     }
 
-    // Pure Credit sales provide strictly 0 cash and 0 bank liquidity
-    if is_credit_tender_token(&upper) {
+    // Pure Credit sales & Credit Card tenders provide strictly 0 cash and 0 bank liquidity
+    if is_credit_tender_token(&upper) || is_credit_card_token(&upper) {
         return (0.0, 0.0);
     }
 
@@ -7641,7 +7649,7 @@ pub fn create_purchase_return_internal(
         _ => None,
     };
 
-    let ret = PurchaseReturn {
+    let mut ret = PurchaseReturn {
         id: return_id.clone(),
         return_number: return_number.clone(),
         party_id: valid_party_id.clone(),
@@ -7653,10 +7661,68 @@ pub fn create_purchase_return_internal(
         created_at: now.clone(),
     };
 
+    let source_invoice_id = payload
+        .return_of_invoice_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut resolved_source_gstin = payload
+        .source_gstin
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_default();
+    let mut resolved_rcm = payload.is_reverse_charge;
+    if let Some(ref src_id) = source_invoice_id
+        && let Ok((g_gstin, g_rcm)) = tx.query_row(
+            "SELECT COALESCE(TRIM(customer_gstin), ''), COALESCE(is_reverse_charge, 0) FROM gst_invoices WHERE invoice_id = ?1",
+            params![src_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? == 1)),
+        )
+    {
+        if resolved_source_gstin.is_empty() && !g_gstin.is_empty() {
+            resolved_source_gstin = g_gstin;
+        }
+        if g_rcm {
+            resolved_rcm = true;
+        }
+    }
+    // Under RCM, GST is payable directly to the government, NOT owed to the supplier.
+    if resolved_rcm {
+        total_amount = 0.0;
+        for (idx, it) in payload.items.iter().enumerate() {
+            let taxable = (it.unit_price * it.quantity * (1.0 - it.discount_percent / 100.0)).max(0.0);
+            let line_taxable = if is_inclusive {
+                taxable / (1.0 + it.tax_rate.max(0.0) / 100.0)
+            } else {
+                taxable
+            };
+            let rounded = (line_taxable * 100.0).round() / 100.0;
+            line_totals[idx] = rounded;
+            total_amount += rounded;
+        }
+        total_amount = (total_amount * 100.0).round() / 100.0;
+        ret.total_amount = total_amount;
+    }
+    if resolved_source_gstin.is_empty()
+        && let Some(ref pid) = valid_party_id
+        && let Ok(p_gstin) = tx.query_row(
+            "SELECT COALESCE(NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), '')
+             FROM parties p LEFT JOIN gst_parties gp ON gp.party_id = p.id WHERE p.id = ?1",
+            params![pid],
+            |r| r.get::<_, String>(0),
+        )
+        && !p_gstin.is_empty()
+    {
+        resolved_source_gstin = p_gstin;
+    }
+
     // Insert parent purchase return record FIRST before child line items
     tx.execute(
-        "INSERT INTO purchase_returns (id, return_number, party_id, party_name, return_date, total_amount, reason, notes, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO purchase_returns (id, return_number, party_id, party_name, return_date, total_amount, reason, notes, created_at, return_of_invoice_id, source_gstin, cess_amount, is_reverse_charge)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             ret.id,
             ret.return_number,
@@ -7667,6 +7733,10 @@ pub fn create_purchase_return_internal(
             ret.reason,
             ret.notes,
             ret.created_at,
+            source_invoice_id,
+            resolved_source_gstin,
+            payload.cess_amount.max(0.0),
+            if resolved_rcm { 1 } else { 0 },
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -7725,9 +7795,30 @@ pub fn create_purchase_return_internal(
                 [it_id], |r| r.get(0),
             ).map_err(|e| e.to_string())?;
             if is_service { continue; }
+            let (prev_stock, prev_cost): (f64, f64) = tx
+                .query_row(
+                    "SELECT stock_quantity, purchase_price FROM items WHERE id = ?1",
+                    params![it_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(|e| e.to_string())?;
+            let returned_taxable = if resolved_rcm {
+                line_totals[idx]
+            } else if is_inclusive && (it.unit_price - prev_cost).abs() > 0.01 {
+                line_tot / (1.0 + it.tax_rate.max(0.0) / 100.0)
+            } else {
+                (it.unit_price * it.quantity * (1.0 - it.discount_percent / 100.0)).max(0.0)
+            };
+            let rem_stock = (prev_stock - it.quantity).max(0.0);
+            let next_cost = if rem_stock > 0.0001 {
+                let rem_val = (prev_stock * prev_cost - returned_taxable).max(0.0);
+                ((rem_val / rem_stock) * 100.0).round() / 100.0
+            } else {
+                prev_cost
+            };
             let updated = tx.execute(
-                "UPDATE items SET stock_quantity = stock_quantity - ?1 WHERE id = ?2 AND stock_quantity + 0.0001 >= ?1",
-                params![it.quantity, it_id],
+                "UPDATE items SET stock_quantity = stock_quantity - ?1, purchase_price = ?3 WHERE id = ?2 AND stock_quantity + 0.0001 >= ?1",
+                params![it.quantity, it_id, next_cost],
             ).map_err(|e| e.to_string())?;
             if updated != 1 { return Err(format!("Insufficient stock for purchase return: {}", it.item_name)); }
 

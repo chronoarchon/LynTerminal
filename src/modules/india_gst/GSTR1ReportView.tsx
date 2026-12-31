@@ -285,7 +285,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
       )}
 
       {/* Segmented Table Selector */}
-      <div className="flex items-center gap-1 p-1 bg-white border border-black/[0.06] rounded-2xl shadow-xs overflow-x-auto text-xs">
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-black/[0.06] rounded-2xl shadow-xs text-xs">
         <button
           onClick={() => setActiveSubTab("b2b")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${

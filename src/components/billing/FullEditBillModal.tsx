@@ -101,13 +101,19 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
   const isInclusive = !isPurchase && (detail?.invoice.tax_mode || settings.tax_mode) === "INCLUSIVE";
 
   const computed = useMemo(() => {
-    const perLine = calculateLines(rows, discountAmount, isInclusive, Boolean(detail?.gst_info?.is_reverse_charge));
-    const total = perLine.reduce((s, r) => s + r.total, 0) + roundOff;
-    return { perLine, total };
+    const subtotal = rows.reduce((s, r) => {
+      const gross = r.unit_price * r.quantity * (1 - (r.discount_percent || 0) / 100);
+      return s + (isInclusive ? gross / (1 + (r.tax_rate || 0) / 100) : gross);
+    }, 0);
+    const clampedDiscount = Math.min(Math.max(0, discountAmount), Math.max(0, subtotal));
+    const perLine = calculateLines(rows, clampedDiscount, isInclusive, Boolean(detail?.gst_info?.is_reverse_charge));
+    const total = Math.max(0, perLine.reduce((s, r) => s + r.total, 0) + roundOff);
+    return { perLine, total, subtotal, clampedDiscount };
   }, [rows, discountAmount, isInclusive, detail, roundOff]);
 
   const buildPayload = (): InvoiceMutation | null => {
     if (!detail || rows.length === 0) return null;
+    const clampedPaid = Math.min(Math.max(0, detail.invoice.paid_amount || 0), computed.total);
     return {
       invoice_type: isPurchase ? "PURCHASE" : "SALE",
       invoice_id: detail.invoice.id,
@@ -117,7 +123,7 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
       invoice_date: detail.invoice.invoice_date.slice(0, 10),
       due_date: dueDate || detail.invoice.invoice_date.slice(0, 10),
       items: rows.map(({ localKey: _local, ...rest }) => rest),
-      discount_amount: discountAmount,
+      discount_amount: computed.clampedDiscount,
       discount_percent: discountPercent,
       round_off: roundOff,
       tax_mode: isPurchase ? "EXCLUSIVE" : (detail.invoice.tax_mode || settings.tax_mode),
@@ -128,7 +134,7 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
       pos_state_name: posStateName,
       notes,
       supplier_bill_no: isPurchase ? (supplierBillNo.trim() || null) : undefined,
-      paid_amount: detail.invoice.paid_amount || 0,
+      paid_amount: clampedPaid,
       payment_method: detail.invoice.payment_method,
       idempotency_key: idemKey,
     };
@@ -141,11 +147,12 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
       await api.fullEditInvoice(payload);
       setPreview(null);
       setPendingPayload(null);
+      setIdemKey(`edit-${invoiceId}-${crypto.randomUUID()}`);
       onSaved();
       onClose();
     } catch (err) {
       setError(String(err));
-      setIdemKey(`edit-${invoiceId}-${crypto.randomUUID()}`);
+      // Keep the same idempotency key so retries after transient failures cannot double-apply the edit.
     } finally {
       setSaving(false);
     }
@@ -267,12 +274,13 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
                 <input
                   type="number"
                   min="0"
+                  max={computed.subtotal}
                   step="0.01"
                   className={field}
                   value={discountAmount}
                   onChange={(e) => {
                     setDiscountPercent(0);
-                    setDiscountAmount(Math.max(0, Number(e.target.value) || 0));
+                    setDiscountAmount(Math.min(Math.max(0, Number(e.target.value) || 0), computed.subtotal));
                   }}
                 />
               </label>

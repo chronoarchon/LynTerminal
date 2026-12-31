@@ -414,6 +414,7 @@ mod v170_unit_tests {
         let payload = models::PurchaseReturnPayload {
             party_id: None, party_name: "Supplier".into(), return_date: "2026-12-01".into(),
             reason: "Damaged".into(), notes: "".into(),
+            return_of_invoice_id: None, source_gstin: None, cess_amount: 0.0, is_reverse_charge: false,
             items: vec![models::InvoiceItemPayload {
                 item_id: Some("ret-item".into()), item_name: "Return item".into(),
                 quantity: 1.0, unit: "kg".into(), unit_price: 118.0,
@@ -824,6 +825,10 @@ mod v170_unit_tests {
                 return_date: "2026-11-18".into(),
                 reason: "Damaged".into(),
                 notes: "DN".into(),
+                return_of_invoice_id: None,
+                source_gstin: None,
+                cess_amount: 0.0,
+                is_reverse_charge: false,
                 items: vec![models::InvoiceItemPayload {
                     item_id: Some(item_id.clone()),
                     item_name: "Coffee Beans".into(),
@@ -839,6 +844,8 @@ mod v170_unit_tests {
         )
         .unwrap();
 
+        // Mark RCM tax paid in cash (Section 9(3)/9(4) requires cash payment before claiming Table 4 ITC)
+        conn.execute("UPDATE gst_invoices SET rcm_tax_paid = 1 WHERE is_reverse_charge = 1", []).unwrap();
         let r3b = gst::get_gstr3b_report_internal(&conn, "2026-11-01", "2026-11-30").unwrap();
         // RCM 3.1(d): 500 taxable, 45 CGST, 45 SGST
         assert!((r3b.table31.reverse_charge_taxable - 500.0).abs() < 0.01);
