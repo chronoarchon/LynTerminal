@@ -232,6 +232,11 @@ export function AppContent() {
       // Unblock UI skeleton immediately!
       setInitialLoading(false);
 
+      // Privacy & battery: skip loading shop data while workstation is locked.
+      if (!fetchedAuth || fetchedAuth.is_locked) {
+        return;
+      }
+
       const refreshDashboard = isDashboardActive.current;
       dashboardRequested.current = refreshDashboard;
       const [itemsResult, partiesResult, invoicesResult, summaryResult] = await Promise.allSettled([
@@ -377,6 +382,9 @@ export function AppContent() {
       } else if (e.key === "F1") {
         e.preventDefault();
         setActiveTab(isGstActive ? "gst_hub" : "dashboard");
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "l" || e.key === "L")) {
+        e.preventDefault();
+        setActiveTab("loans");
       } else if (e.ctrlKey || e.metaKey) {
         if (e.key === "1") {
           e.preventDefault();

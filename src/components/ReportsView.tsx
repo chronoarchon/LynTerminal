@@ -38,6 +38,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
   const [closingDate, setClosingDate] = useState(getLocalDateString());
   const [closingShift, setClosingShift] = useState<CashShift | null>(null);
   const [closingError, setClosingError] = useState("");
+  const [daybookError, setDaybookError] = useState("");
   const [actualCash, setActualCash] = useState("");
   const [closingNotes, setClosingNotes] = useState("Standard evening register reconciliation");
   const [isSubmittingClosing, setIsSubmittingClosing] = useState(false);
@@ -74,28 +75,34 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
     }
   }, [activeTab]);
 
+  const fetchDaybook = (date: string, isActive: () => boolean = () => true) => {
+    setDaybookError("");
+    setDaybookEntries([]);
+    setLoadingDaybook(true);
+    api.getDaybook(date).then((entries) => {
+      if (isActive()) setDaybookEntries(entries);
+    }).catch((error: unknown) => {
+      if (isActive()) setDaybookError(String(error));
+    }).finally(() => {
+      if (isActive()) setLoadingDaybook(false);
+    });
+  };
+
   useEffect(() => {
     if (activeTab !== "daybook" || !selectedDate) return;
     let active = true;
-    setDaybookEntries([]);
-    setLoadingDaybook(true);
-    api.getDaybook(selectedDate).then((entries) => {
-      if (active) setDaybookEntries(entries);
-    }).catch((error: unknown) => {
-      if (active) console.error("Failed to load daybook:", error);
-    }).finally(() => {
-      if (active) setLoadingDaybook(false);
-    });
+    fetchDaybook(selectedDate, () => active);
     return () => { active = false; };
   }, [activeTab, selectedDate]);
 
   useEffect(() => {
     if (!isClosingModalOpen || !closingDate) return;
     let active = true;
+    setClosingError("");
+    setActualCash("");
     api.getCashShift(closingDate).then((shift) => {
       if (!active) return;
       setClosingShift(shift);
-      setActualCash(Math.max(0, shift.expected_cash).toFixed(dec));
     }).catch((error: unknown) => {
       if (active) setClosingError(String(error));
     });
@@ -259,6 +266,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
                   ])
                 );
               } else {
+                if (loadingDaybook || daybookError) {
+                  alert({ title: "Daybook Unavailable", message: daybookError || "Wait for the daybook to finish loading before exporting.", type: "warning" });
+                  return;
+                }
                 downloadCsv(
                   `daybook-${selectedDate}`,
                   ["Date", "Reference", "Particulars", "Type", "Channel", "Cash In", "Cash Out", "Bank In", "Bank Out", "Cash Balance"],
@@ -355,6 +366,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
       {/* TAB 1: Daybook */}
       {activeTab === "daybook" && (
         <div className="space-y-4">
+          {daybookError && (
+            <div role="alert" className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-3">
+              <span>Could not load daybook for {selectedDate}: {daybookError}</span>
+              <button
+                type="button"
+                onClick={() => fetchDaybook(selectedDate)}
+                className="px-3 py-1 rounded-lg bg-red-600 text-white font-semibold cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="apple-card p-4 rounded-2xl">
               <div className="text-[11px] font-medium text-[#86868B]">Cash In / Out</div>

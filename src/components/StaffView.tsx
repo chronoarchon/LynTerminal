@@ -169,13 +169,14 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
   };
 
   const handleMarkAllPresent = async () => {
-    const activeStaff = employees.filter((e) => e.status === "ACTIVE");
-    if (activeStaff.length === 0) return;
+    const markedIds = new Set(attendanceList.map((a) => a.employee_id));
+    const unmarkedActive = employees.filter((e) => e.status === "ACTIVE" && !markedIds.has(e.id));
+    if (unmarkedActive.length === 0) return;
 
     let completed = 0;
     try {
       setLoading(true);
-      for (const emp of activeStaff) {
+      for (const emp of unmarkedActive) {
         await api.recordAttendance({
           employee_id: emp.id,
           attendance_date: selectedDate,
@@ -187,7 +188,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       setAttendanceList(await api.listAttendance(selectedDate));
       if (onRefreshAll) onRefreshAll();
     } catch (err) {
-      appleAlert({ title: "Bulk Attendance Partially Saved", message: `${completed} of ${formatQuantity(activeStaff.length)} staff marked present. ${String(err)}`, type: "error" });
+      appleAlert({ title: "Bulk Attendance Partially Saved", message: `${completed} of ${formatQuantity(unmarkedActive.length)} unmarked staff marked present. ${String(err)}`, type: "error" });
     } finally {
       try {
         setAttendanceList(await api.listAttendance(selectedDate));

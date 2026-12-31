@@ -669,9 +669,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleRestoreBackup = async (backupPath: string) => {
+    const info = backups.find((b) => b.filepath === backupPath);
+    const label = info
+      ? `${info.filename} (${displayDate(info.created_at)}, ${(info.size_bytes / 1024).toFixed(0)} KB)`
+      : backupPath.split(/[/\\]/).pop() || backupPath;
     const ok = await confirm({
       title: "Restore Database Snapshot",
-      message: "Restore this database backup snapshot? Current records will be replaced.",
+      message: `Replace "${settings?.business_name || "Current Store"}" data with snapshot ${label}? Current records will be backed up first and replaced.`,
       isDestructive: true,
       confirmText: "Restore Database",
     });

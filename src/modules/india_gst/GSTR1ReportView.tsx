@@ -182,6 +182,38 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
 
         {/* Date Selector & Export Actions */}
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              const now = new Date();
+              const y = now.getFullYear();
+              const m = now.getMonth() + 1;
+              const last = new Date(y, m, 0).getDate();
+              const mm = String(m).padStart(2, "0");
+              setStartDate(`${y}-${mm}-01`);
+              setEndDate(`${y}-${mm}-${String(last).padStart(2, "0")}`);
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-white border border-black/[0.08] hover:bg-neutral-50 text-xs font-semibold cursor-pointer"
+          >
+            This Month
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const d = new Date();
+              d.setDate(1);
+              d.setMonth(d.getMonth() - 1);
+              const y = d.getFullYear();
+              const m = d.getMonth() + 1;
+              const last = new Date(y, m, 0).getDate();
+              const mm = String(m).padStart(2, "0");
+              setStartDate(`${y}-${mm}-01`);
+              setEndDate(`${y}-${mm}-${String(last).padStart(2, "0")}`);
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-white border border-black/[0.08] hover:bg-neutral-50 text-xs font-semibold cursor-pointer"
+          >
+            Last Month
+          </button>
           <div className="flex items-center gap-1.5 bg-white border border-black/[0.08] rounded-xl px-2.5 py-1 text-xs">
             <Calendar className="w-3.5 h-3.5 text-neutral-400" />
             <input

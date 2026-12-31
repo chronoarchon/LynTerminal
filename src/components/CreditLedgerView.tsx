@@ -145,7 +145,7 @@ export function CreditLedgerView({ parties, settings, onDataRefresh, isActive = 
       : null;
 
   return <div className="max-w-7xl mx-auto space-y-5 text-[#1D1D1F]">
-    <div className="flex items-center justify-between gap-3"><div><h1 className="text-2xl font-bold tracking-tight">Creditors & Receipts</h1><p className="text-xs text-neutral-500 mt-1">Buyer credit ledger, collections, and payment receipts</p></div><button aria-label="Refresh credit ledger" className="p-2 border border-black/10 rounded-xl bg-white" onClick={refresh}><RefreshCw size={16} /></button></div>
+    <div className="flex items-center justify-between gap-3"><div><h1 className="text-2xl font-bold tracking-tight">Customer dues &amp; receipts</h1><p className="text-xs text-neutral-500 mt-1">Buyer credit ledger, collections, and payment receipts</p></div><button aria-label="Refresh credit ledger" className="p-2 border border-black/10 rounded-xl bg-white" onClick={refresh}><RefreshCw size={16} /></button></div>
     <div className="grid grid-cols-2 gap-3">{[{ label: "Buyers with Pending Credit", value: buyers.filter((party) => party.current_balance > 0).length }, { label: "Total Receivable", value: formatCurrency(buyers.reduce((sum, party) => sum + Math.max(0, party.current_balance), 0)) }].map((kpi) => <div className="apple-card rounded-2xl p-4" key={kpi.label}><p className="text-xs text-neutral-500">{kpi.label}</p><p className="text-xl font-semibold mt-1">{kpi.value}</p></div>)}</div>
     {loadError && <p role="alert" className="text-sm text-red-600">{loadError}</p>}
     <div className="grid lg:grid-cols-[300px_minmax(0,1fr)] gap-4">

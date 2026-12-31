@@ -167,7 +167,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     sale_price: "",
     purchase_price: "",
     tax_rate: "",
-    stock_quantity: "50",
+    stock_quantity: "0",
     unit: "pcs",
   });
   const [isQuickAdding, setIsQuickAdding] = useState(false);
@@ -619,7 +619,12 @@ export const POSBilling: React.FC<POSBillingProps> = ({
       appleAlert({ title: "Invalid Cart Item", message: `Check ${invalidLine.item_name}: it is missing from inventory or has an invalid quantity or price.`, type: "warning" });
       return;
     }
-    const insufficient = cart.find((line) => billMode === "SALE" && (items.find((item) => item.id === line.item_id)?.stock_quantity ?? 0) < line.quantity);
+    const insufficient = cart.find((line) => {
+      if (billMode !== "SALE") return false;
+      const item = items.find((it) => it.id === line.item_id);
+      if (!item || (item as { track_stock?: boolean }).track_stock === false) return false;
+      return item.stock_quantity < line.quantity;
+    });
     if (insufficient) {
       appleAlert({ title: "Insufficient Stock", message: `${insufficient.item_name} does not have enough stock for this bill. Refresh inventory or reduce its quantity.`, type: "warning" });
       return;
@@ -994,7 +999,12 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 type: "info",
               });
             } else {
-              appleAlert({ title: "Auto-print Failed", message: `${msg}. Open the completed invoice and retry printing.`, type: "error" });
+              setCompletedInvoice(invoiceDetail);
+              appleAlert({
+                title: `Bill Saved (#${invoiceDetail.invoice.invoice_number}) — Print Failed`,
+                message: `${msg}. The bill preview opened so you can retry printing without opening the cash drawer again.`,
+                type: "error",
+              });
             }
           });
         } else if (!previewAfterSale) {
@@ -1004,7 +1014,6 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
       clearCart();
       onInvoiceCreated();
-      onRefreshData();
       setMobileView("catalog");
       barcodeInputRef.current?.focus();
     } catch (err) {

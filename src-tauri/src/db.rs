@@ -805,7 +805,7 @@ impl DatabaseManager {
         // Optimizations & safety pragmas
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
+             PRAGMA synchronous = FULL;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;
              PRAGMA trusted_schema = OFF;",
@@ -1242,6 +1242,7 @@ impl DatabaseManager {
             );
 
             CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(invoice_date);
+            CREATE INDEX IF NOT EXISTS idx_invoices_date_created_id ON invoices(invoice_date, created_at, id);
             CREATE INDEX IF NOT EXISTS idx_invoices_type ON invoices(invoice_type);
             CREATE INDEX IF NOT EXISTS idx_invoices_party ON invoices(party_id);
             CREATE INDEX IF NOT EXISTS idx_invoices_created_at ON invoices(created_at);

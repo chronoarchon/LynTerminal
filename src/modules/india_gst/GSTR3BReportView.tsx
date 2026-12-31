@@ -63,7 +63,7 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `GSTR3B_Return_${reportData.gstin}_${reportData.fp}.csv`;
+      a.download = `GSTR3B_Return_${reportData.gstin}_${startDate}_to_${endDate}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -86,7 +86,7 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
     if (!reportData) return;
     try {
       const pdf = buildGstr3bPdf(reportData);
-      pdf.save(`GSTR3B_Return_${reportData.gstin || "REPORT"}_${reportData.fp}.pdf`);
+      pdf.save(`GSTR3B_Return_${reportData.gstin || "REPORT"}_${startDate}_to_${endDate}.pdf`);
       toast({
         message: "GSTR-3B Statutory Return PDF saved",
         type: "success",

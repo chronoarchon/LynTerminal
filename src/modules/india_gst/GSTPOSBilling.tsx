@@ -164,7 +164,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const [applyAdvanceCredit, setApplyAdvanceCredit] = useState(false);
   const [showQuickAddModal, setShowQuickAddModal] = useState(false);
   const [quickProduct, setQuickProduct] = useState({
-    name: "", brand: "", size: "", category: "General", hsn_code: "8536",
+    name: "", brand: "", size: "", category: "General", hsn_code: "",
     purchase_price: "", sale_price: "", tax_rate: "18", stock_quantity: "0", unit: "pcs",
   });
   const [isQuickAdding, setIsQuickAdding] = useState(false);
@@ -262,7 +262,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         .map((it) => ({
           item_id: it.item_id || undefined,
           item_name: it.item_name,
-          hsn_code: duplicateDraft.invoice.gst_items?.find((g: { id: string; hsn_code: string }) => g.id === it.id)?.hsn_code || "8536",
+          hsn_code: duplicateDraft.invoice.gst_items?.find((g: { id: string; hsn_code: string }) => g.id === it.id)?.hsn_code || "",
           quantity: it.quantity,
           unit: it.unit,
           rate: it.unit_price,
@@ -2070,7 +2070,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   }
                   onRefreshData();
                   setShowQuickAddModal(false);
-                  setQuickProduct({ name: "", brand: "", size: "", category: "General", hsn_code: "8536", purchase_price: "", sale_price: "", tax_rate: "18", stock_quantity: "0", unit: "pcs" });
+                  setQuickProduct({ name: "", brand: "", size: "", category: "General", hsn_code: "", purchase_price: "", sale_price: "", tax_rate: "18", stock_quantity: "0", unit: "pcs" });
                 } catch (err) {
                   alert({ title: "Product Creation Failed", message: String(err), type: "error" });
                 } finally {

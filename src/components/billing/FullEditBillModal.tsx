@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Item, Party, Settings } from "../../types";
 import type { InvoiceMutation, LedgerInvoice, MutationLine, MutationPreview } from "../../types/ledger";
+import { gstApi } from "../../modules/india_gst/gstApi";
 import { api } from "../../services/api";
 import { FeatureModal } from "../common/FeatureModal";
 import { DateField, RateField, field, primary } from "./Fields";
@@ -194,10 +195,11 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
   const handleAddItem = () => {
     const item = itemsCatalog.find((x) => x.id === addItemId);
     if (!item) return;
+    const localKey = `new-${crypto.randomUUID()}`;
     setRows((prev) => [
       ...prev,
       {
-        localKey: `new-${crypto.randomUUID()}`,
+        localKey,
         item_id: item.id,
         item_name: item.name,
         unit: item.unit || "pcs",
@@ -208,6 +210,13 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
         hsn_code: "",
       },
     ]);
+    gstApi.getItemGstProfile(item.id)
+      .then((profile) => {
+        if (profile?.hsn_code) {
+          setRows((prev) => prev.map((r) => (r.localKey === localKey && !r.hsn_code ? { ...r, hsn_code: profile.hsn_code } : r)));
+        }
+      })
+      .catch(() => undefined);
     setAddItemId("");
   };
 

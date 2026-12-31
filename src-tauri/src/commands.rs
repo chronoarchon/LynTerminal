@@ -10830,7 +10830,7 @@ pub fn set_app_locked_internal(conn: &Connection, locked: bool) -> Result<bool, 
     if !locked {
         let stored_hash: String = conn
             .query_row("SELECT COALESCE(password_hash, '') FROM app_auth WHERE id = 1", [], |r| r.get(0))
-            .unwrap_or_default();
+            .map_err(|e| format!("Could not verify workstation lock state: {e}"))?;
         if !stored_hash.trim().is_empty() {
             return Err("A 4-digit PIN is active. Unlock via verified PIN.".into());
         }
