@@ -1314,6 +1314,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             </button>
             <button
               type="button"
+              data-tour="pos-inward-tab"
               onClick={() => switchBillMode("PURCHASE")}
               className={`flex-1 py-1.5 rounded-lg text-xs font-semibold transition apple-press ${
                 billMode === "PURCHASE"
@@ -2354,6 +2355,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               )}
 
               <button
+                data-tour="pos-charge-btn"
                 onClick={handleCheckout}
                 disabled={
                   cart.length === 0 ||

@@ -89,6 +89,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           return (
             <button
               key={item.id}
+              data-tour={`nav-${item.id}`}
               onClick={() => onSelectTab(item.id)}
               className={`w-full flex items-center justify-between px-3 ${
                 showGst ? "py-1.5" : "py-2"

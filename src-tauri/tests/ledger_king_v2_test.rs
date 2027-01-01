@@ -510,7 +510,8 @@ fn inclusive_discount_carry_forward_and_no_tax_gst_isolation() {
     assert_eq!(res.invoice.total_amount, 50.);
     assert_eq!(res.balance_due, 0.);
 
-    // F-05: NO_TAX bill committed via ledger must stay excluded from GSTR-1 and GSTR-3B
+    // F-05: NO_TAX bill committed via ledger stays excluded from GSTR-1 and Table 3.1(a)/(c),
+    // and reports strictly under GSTR-3B Table 3.1(e) Non-GST outward supplies.
     let db2 = setup();
     let mut c2 = db2.conn.lock().unwrap();
     let mut nt = draft("SALE", 1., 500., 500.);
@@ -521,6 +522,7 @@ fn inclusive_discount_carry_forward_and_no_tax_gst_isolation() {
     let g3 = lynterminal_lib::gst::get_gstr3b_report_internal(&c2, "2026-01-01", "2026-12-31").unwrap();
     assert_eq!(g1.total_turnover, 0.);
     assert_eq!(g3.table31.nil_exempt_taxable, 0.);
+    assert_eq!(g3.table31.non_gst_taxable, 500.);
 }
 
 #[test]

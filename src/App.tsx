@@ -46,6 +46,7 @@ const BusinessLoansView = lazy(() =>
   import("./components/BusinessLoansView").then((m) => ({ default: m.BusinessLoansView }))
 );
 import { TrialActivationModal } from "./components/TrialActivationModal";
+import { GuidedTour } from "./components/common/GuidedTour";
 import { ImagePasteModal } from "./components/common/ImagePasteModal";
 
 const SetupWizardModal = lazy(() =>
@@ -129,6 +130,39 @@ export function AppContent() {
   const [creditorsRequest, setCreditorsRequest] = useState(0);
   const [duplicateDraft, setDuplicateDraft] = useState<{ seq: number; invoice: LedgerInvoice } | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [showTourButton, setShowTourButton] = useState(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return localStorage.getItem("lynterminal_show_tour_btn") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    const syncTourPref = () => {
+      try {
+        setShowTourButton(localStorage.getItem("lynterminal_show_tour_btn") !== "0");
+      } catch {
+        setShowTourButton(true);
+      }
+    };
+    const openTour = () => setIsTourOpen(true);
+    window.addEventListener("lynterminal_tour_btn_updated", syncTourPref);
+    window.addEventListener("lynterminal_start_tour", openTour);
+    return () => {
+      window.removeEventListener("lynterminal_tour_btn_updated", syncTourPref);
+      window.removeEventListener("lynterminal_start_tour", openTour);
+    };
+  }, []);
+  const [isTourOpen, setIsTourOpen] = useState(() => {
+    if (typeof window === "undefined") return false;
+    if (new URLSearchParams(window.location.search).get("tour") === "1") return true;
+    try {
+      return !localStorage.getItem("lynterminal_tour_done");
+    } catch {
+      return false;
+    }
+  });
   const notifications = useNotifications(!initialLoading && !isLocked && !isSetupOpen, items, parties, invoices);
   useEffect(() => { startAppUpdater(); }, []);
   const [gstSettings, setGstSettings] = useState<GstSettings | null>(null);
@@ -679,6 +713,7 @@ export function AppContent() {
             settings={settings}
             onOpenNotifications={() => { setNotificationsOpen(true); }}
             unreadNotifications={notifications.unreadCount}
+            onStartTour={showTourButton ? () => setIsTourOpen(true) : undefined}
             licenseStatus={licenseStatus}
             onOpenQuickSale={() => {
               if (licenseStatus?.is_expired && !licenseStatus?.is_licensed && licenseStatus?.platform !== "linux") {
@@ -756,6 +791,21 @@ export function AppContent() {
         )}
         {/* Universal Clipboard Image Paste Modal */}
         {!isLocked && !isSetupOpen && <ImagePasteModal onNavigateTab={setActiveTab} />}
+        {/* First-Time & Replayable Interactive Guided Tour */}
+        {!isLocked && !isSetupOpen && (
+          <GuidedTour
+            isOpen={isTourOpen}
+            onNavigate={setActiveTab}
+            onClose={() => {
+              setIsTourOpen(false);
+              try {
+                localStorage.setItem("lynterminal_tour_done", "1");
+              } catch {
+                // ignore storage errors
+              }
+            }}
+          />
+        )}
       </div>
 
     </CurrencyProvider>

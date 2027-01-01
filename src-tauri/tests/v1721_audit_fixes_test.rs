@@ -409,9 +409,10 @@ fn historical_tax_mode_and_no_tax_isolation_in_gst_reports() {
 
     let gstr1 = get_gstr1_report_internal(&conn, "2026-12-01", "2026-12-10").unwrap();
     let gstr3b = get_gstr3b_report_internal(&conn, "2026-12-01", "2026-12-10").unwrap();
-    // Only the INR GST ₹100 + ₹18 invoice should be in GST filings; the NO_TAX ₹500 simple bill stays isolated!
+    // Only the INR GST ₹100 + ₹18 invoice should be in GST Table 3.1(a); the NO_TAX ₹500 simple bill flows exclusively to Table 3.1(e)!
     assert_eq!(paisa(gstr1.total_taxable), 10000);
     assert_eq!(paisa(gstr1.total_cgst + gstr1.total_sgst + gstr1.total_igst), 1800);
     assert_eq!(paisa(gstr3b.table31.outward_taxable_value), 10000);
     assert_eq!(paisa(gstr3b.table31.nil_exempt_taxable), 0);
+    assert_eq!(paisa(gstr3b.table31.non_gst_taxable), 50000);
 }

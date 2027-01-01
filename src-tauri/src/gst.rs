@@ -3155,6 +3155,7 @@ pub fn get_gstr3b_report_internal(
     let mut zero_rated_igst = 0.0_f64;
     let mut zero_rated_cess = 0.0_f64;
     let mut nil_exempt_taxable = 0.0_f64;
+    let mut non_gst_taxable = 0.0_f64;
 
     {
         let mut out_stmt = conn
@@ -3171,7 +3172,8 @@ pub fn get_gstr3b_report_internal(
                         COALESCE(gp.state_code, ''),
                         COALESCE(NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), ''),
                         i.tax_amount,
-                        COALESCE(i.tax_mode, '')
+                        COALESCE(i.tax_mode, ''),
+                        UPPER(COALESCE(i.tax_preset, ''))
                  FROM invoices i
                  LEFT JOIN gst_invoices g ON i.id = g.invoice_id
                  LEFT JOIN gst_parties gp ON i.party_id = gp.party_id
@@ -3179,7 +3181,6 @@ pub fn get_gstr3b_report_internal(
                  WHERE i.invoice_type IN ('SALE', 'RETURN')
                    AND i.status != 'CANCELLED'
                    AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
-                   AND NOT (UPPER(COALESCE(i.tax_preset, '')) = 'NO_TAX' AND ABS(i.tax_amount) <= 0.001)
                    AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
             )
             .map_err(|e| e.to_string())?;
@@ -3189,6 +3190,7 @@ pub fn get_gstr3b_report_internal(
         let rows = out_stmt
             .query_map(params![start_date, end_date], |r| {
                 let mut pos_code: String = r.get(6)?;
+                let raw_tax_amount: f64 = r.get(14)?;
                 let (igst, cgst, sgst) = if r.get::<_, Option<i32>>(4)?.is_some() {
                     (r.get(8)?, r.get(9)?, r.get(10)?)
                 } else {
@@ -3196,7 +3198,7 @@ pub fn get_gstr3b_report_internal(
                     let gstin: String = r.get(13)?;
                     pos_code = party_supply_state(&profile_state, &gstin, &my_state_code).to_string();
                     let interstate = !my_state_code.trim().is_empty() && pos_code != my_state_code.trim();
-                    let (cgst, sgst, igst) = split_core_gst_tax(r.get(14)?, interstate);
+                    let (cgst, sgst, igst) = split_core_gst_tax(raw_tax_amount, interstate);
                     (igst, cgst, sgst)
                 };
                 Ok((
@@ -3212,6 +3214,8 @@ pub fn get_gstr3b_report_internal(
                     sgst,
                     r.get::<_, f64>(11)?,
                     r.get::<_, String>(15)?,
+                    r.get::<_, String>(16)?,
+                    raw_tax_amount,
                 ))
             })
             .map_err(|e| e.to_string())?;
@@ -3230,6 +3234,8 @@ pub fn get_gstr3b_report_internal(
                 inv_sgst,
                 inv_cess,
                 inv_tax_mode,
+                inv_tax_preset,
+                raw_tax_amount,
             ) = row.map_err(|e| e.to_string())?;
             let row_inclusive = if inv_tax_mode.trim().is_empty() {
                 is_tax_inclusive
@@ -3244,6 +3250,11 @@ pub fn get_gstr3b_report_internal(
 
             let sign = if inv_type == "RETURN" { -1.0 } else { 1.0 };
             let taxable = (subtotal - discount).max(0.0);
+            if inv_tax_preset == "NO_TAX" && raw_tax_amount.abs() <= 0.001 {
+                // Non-GST outward supplies belong exclusively in GSTR-3B Table 3.1(e)
+                non_gst_taxable += sign * taxable;
+                continue;
+            }
             let is_zero_rated = party_gst_type.eq_ignore_ascii_case("OVERSEAS")
                 || party_gst_type.eq_ignore_ascii_case("SEZ")
                 || pos_code.trim() == "96";
@@ -3708,7 +3719,7 @@ pub fn get_gstr3b_report_internal(
         reverse_charge_cgst: rcm_cgst,
         reverse_charge_sgst: rcm_sgst,
         reverse_charge_cess: rcm_cess,
-        non_gst_taxable: 0.0,
+        non_gst_taxable: non_gst_taxable.max(0.0),
     };
 
     // Table 6.1: Section 49(5) / Rule 88A Cross-Utilization Set-Off

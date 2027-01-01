@@ -146,6 +146,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
   const [refNumber, setRefNumber] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [billRefType, setBillRefType] = useState<string>("New Ref");
+  const [ewayBillNo, setEwayBillNo] = useState<string>("");
+  const [vehicleNo, setVehicleNo] = useState<string>("");
+  const [showEwayInputs, setShowEwayInputs] = useState<boolean>(false);
 
   // Credit Period in Days & Credit Limit
   const [creditDays, setCreditDays] = useState<number>(30);
@@ -413,6 +416,9 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
     setShowCustomChargeInput(false);
     setPaidAmountStr("");
     setRefNumber("");
+    setEwayBillNo("");
+    setVehicleNo("");
+    setShowEwayInputs(false);
     setSupplierBillNo("");
     setIncludePreviousBalance(false);
     setApplyAdvanceCredit(false);
@@ -947,8 +953,8 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         customer_gstin: customerGstin.trim().toUpperCase(),
         is_interstate: isInterstate,
         is_reverse_charge: false,
-        eway_bill_no: null,
-        vehicle_no: null,
+        eway_bill_no: ewayBillNo.trim().toUpperCase() || null,
+        vehicle_no: vehicleNo.trim().toUpperCase() || null,
         transporter_name: null,
         bill_reference_type: billRefType,
         items: itemsPayload,
@@ -1964,6 +1970,40 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   </option>
                 ))}
               </select>
+            )}
+          {gstBillMode === "SALE" &&
+            isInterstate &&
+            payableGrandTotal >= (gstSettings.eway_bill_threshold > 0 ? gstSettings.eway_bill_threshold : 50000) && (
+              <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-2 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowEwayInputs((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-[11px] font-semibold text-amber-900 cursor-pointer"
+                >
+                  <span>E-Way Bill Required (Inter-State ≥ ₹{formatAmount(gstSettings.eway_bill_threshold > 0 ? gstSettings.eway_bill_threshold : 50000)})</span>
+                  <span className="text-[10px] underline">{showEwayInputs ? "Hide" : ewayBillNo || vehicleNo ? "Edit" : "Add Details"}</span>
+                </button>
+                {showEwayInputs && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={ewayBillNo}
+                      onChange={(e) => setEwayBillNo(e.target.value.toUpperCase())}
+                      placeholder="E-Way Bill No. (optional)"
+                      className="w-full px-2 py-1 rounded-lg bg-white border border-amber-200 text-[11px] font-mono focus:outline-hidden focus:border-amber-500"
+                    />
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={vehicleNo}
+                      onChange={(e) => setVehicleNo(e.target.value.toUpperCase())}
+                      placeholder="Vehicle No. (optional)"
+                      className="w-full px-2 py-1 rounded-lg bg-white border border-amber-200 text-[11px] font-mono focus:outline-hidden focus:border-amber-500"
+                    />
+                  </div>
+                )}
+              </div>
             )}
           <div className="space-y-1 font-mono text-xs pt-1 border-t border-black/[0.06]">
             <div className="flex justify-between text-neutral-500 text-[11px]">

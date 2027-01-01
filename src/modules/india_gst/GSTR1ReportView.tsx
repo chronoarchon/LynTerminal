@@ -30,7 +30,20 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
   const [reportData, setReportData] = useState<Gstr1ReportData | null>(null);
   const [loading, setLoading] = useState(false);
   const reqIdRef = useRef(0);
-  const [activeSubTab, setActiveSubTab] = useState<"b2b" | "b2cs" | "b2cl" | "exp" | "nil" | "hsn" | "docs">("b2b");
+  const [activeSubTab, setActiveSubTab] = useState<"b2b" | "b2cs" | "b2cl" | "cdnr" | "exp" | "nil" | "hsn" | "docs">("b2b");
+
+  const isCreditNoteRow = (inv: { invoice_type?: string; invoice_value: number; taxable_value: number }) =>
+    (inv.invoice_type || "").toLowerCase().includes("credit note") ||
+    inv.invoice_value < 0 ||
+    inv.taxable_value < 0;
+
+  const creditNoteRows = reportData
+    ? [
+        ...reportData.b2b.filter(isCreditNoteRow).map((inv) => ({ ...inv, section: "CDNR (B2B)" })),
+        ...reportData.b2cl.filter(isCreditNoteRow).map((inv) => ({ ...inv, section: "CDNUR (B2CL)" })),
+        ...(reportData.exports || []).filter(isCreditNoteRow).map((inv) => ({ ...inv, section: "CDNUR (Export)" })),
+      ]
+    : [];
 
   const { alert, toast } = useAppleDialog();
 
@@ -359,6 +372,17 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
         </button>
 
         <button
+          onClick={() => setActiveSubTab("cdnr")}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
+            activeSubTab === "cdnr"
+              ? "bg-[#132340] text-white shadow-xs"
+              : "text-neutral-500 hover:text-black hover:bg-neutral-100"
+          }`}
+        >
+          <span>Table 9B: CDNR / CDNUR ({creditNoteRows.length})</span>
+        </button>
+
+        <button
           onClick={() => setActiveSubTab("exp")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
             activeSubTab === "exp"
@@ -529,6 +553,50 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                         <td className="py-2 px-3 font-sans text-neutral-600">{inv.place_of_supply}</td>
                         <td className="py-2 px-3 text-right font-semibold">₹{formatAmount(inv.taxable_value)}</td>
                         <td className="py-2 px-4 text-right text-[#FF9500]">₹{formatAmount(inv.igst_amount)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            )}
+
+            {/* SUBTAB: TABLE 9B CDNR / CDNUR CREDIT NOTES */}
+            {activeSubTab === "cdnr" && (
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-neutral-50 border-b border-black/[0.08] text-neutral-600 font-semibold text-[11px]">
+                    <th className="py-2.5 px-3 text-left">Section</th>
+                    <th className="py-2.5 px-3 text-left">Recipient GSTIN</th>
+                    <th className="py-2.5 px-3 text-left">Receiver Name</th>
+                    <th className="py-2.5 px-2 text-left font-mono">Note #</th>
+                    <th className="py-2.5 px-2 text-left">Date</th>
+                    <th className="py-2.5 px-2 text-right">Note Value</th>
+                    <th className="py-2.5 px-2 text-right">Taxable</th>
+                    <th className="py-2.5 px-2 text-right">IGST</th>
+                    <th className="py-2.5 px-2 text-right">CGST</th>
+                    <th className="py-2.5 px-3 text-right">SGST</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/[0.04]">
+                  {creditNoteRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-10 text-center text-neutral-400">
+                        No credit notes (CDNR / CDNUR) in this period.
+                      </td>
+                    </tr>
+                  ) : (
+                    creditNoteRows.map((inv, idx) => (
+                      <tr key={idx} className="hover:bg-neutral-50/60 font-mono">
+                        <td className="py-2 px-3 font-sans font-semibold text-[#132340]">{inv.section}</td>
+                        <td className="py-2 px-3 font-bold text-black">{inv.customer_gstin || "UNREGISTERED"}</td>
+                        <td className="py-2 px-3 font-sans font-medium text-black">{inv.customer_name}</td>
+                        <td className="py-2 px-2 font-bold">{inv.invoice_number}</td>
+                        <td className="py-2 px-2 text-neutral-600 font-sans">{displayDate(inv.invoice_date)}</td>
+                        <td className="py-2 px-2 text-right font-bold text-rose-600">₹{formatAmount(Math.abs(inv.invoice_value))}</td>
+                        <td className="py-2 px-2 text-right font-semibold">₹{formatAmount(Math.abs(inv.taxable_value))}</td>
+                        <td className="py-2 px-2 text-right text-[#FF9500]">₹{formatAmount(Math.abs(inv.igst_amount))}</td>
+                        <td className="py-2 px-2 text-right text-[#34C759]">₹{formatAmount(Math.abs(inv.cgst_amount))}</td>
+                        <td className="py-2 px-3 text-right text-[#34C759]">₹{formatAmount(Math.abs(inv.sgst_amount))}</td>
                       </tr>
                     ))
                   )}

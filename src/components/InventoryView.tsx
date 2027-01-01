@@ -401,6 +401,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </button>
 
           <button
+            data-tour="inventory-add-btn"
             onClick={openCreateModal}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold shadow-xs transition apple-press cursor-pointer"
           >

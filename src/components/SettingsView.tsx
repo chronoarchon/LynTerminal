@@ -23,6 +23,7 @@ import {
   Printer,
   RefreshCw,
   ArrowUpCircle,
+  Compass,
 } from "lucide-react";
 import type { Settings, BackupInfo, AuthState, PrinterDeviceInfo } from "../types";
 import { api } from "../services/api";
@@ -199,9 +200,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const { currencySymbol } = useCurrency();
   const [authState, setAuthState] = useState<AuthState | null>(null);
   const [saving, setSaving] = useState(false);
+  const [autoSaving, setAutoSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveSuccessText, setSaveSuccessText] = useState("Changes saved to local SQLite database");
   const [legalNameDirty, setLegalNameDirty] = useState(false);
   const [tradeNameDirty, setTradeNameDirty] = useState(false);
+  const [showTourButton, setShowTourButton] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    return localStorage.getItem("lynterminal_show_tour_btn") !== "0";
+  });
+
+  // Refs for strict business-profile-only debounced auto-save
+  const lastSavedSettingsRef = useRef<Settings | null>(settings);
+  const lastSavedGstRef = useRef<GstSettings | null>(gstSettings || null);
+  const formDataRef = useRef<Settings>(formData);
+  const gstFormRef = useRef<GstSettings>({
+    is_enabled: true,
+    gstin: "",
+    legal_name: settings?.business_name || "",
+    trade_name: "",
+    state_code: "27",
+    state_name: "Maharashtra",
+    pan: "",
+    gst_composition: false,
+    einvoice_enabled: false,
+    eway_bill_threshold: 50000,
+    lut_number: "",
+    bank_name: "",
+    bank_account_no: "",
+    bank_ifsc: "",
+    bank_branch: "",
+    upi_id: "",
+  });
+  const businessAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipNextSettingsSyncRef = useRef(false);
+  const legalNameDirtyRef = useRef(false);
+  const tradeNameDirtyRef = useRef(false);
+  legalNameDirtyRef.current = legalNameDirty;
+  tradeNameDirtyRef.current = tradeNameDirty;
+  formDataRef.current = formData;
 
   // Indian GST Profile Form
   const [gstForm, setGstForm] = useState<GstSettings>({
@@ -222,6 +259,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     bank_branch: "",
     upi_id: "",
   });
+  gstFormRef.current = gstForm;
 
   useEffect(() => {
     api.getAuthState().then(setAuthState).catch(() => {});
@@ -231,10 +269,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       .getGstSettings()
       .then((res) => {
         if (res) {
-          setGstForm(sanitizeGstSettings(res, settings || undefined));
+          const clean = sanitizeGstSettings(res, settings || undefined);
+          setGstForm(clean);
+          lastSavedGstRef.current = clean;
         }
       })
       .catch(console.error);
+    return () => {
+      if (businessAutoSaveTimerRef.current) clearTimeout(businessAutoSaveTimerRef.current);
+    };
   }, []);
 
   // Manage Money Modal State
@@ -484,11 +527,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     if (gstSettings) {
       setGstForm(gstSettings);
+      lastSavedGstRef.current = gstSettings;
     }
   }, [gstSettings]);
 
   useEffect(() => {
     if (settings) {
+      lastSavedSettingsRef.current = settings;
+      if (skipNextSettingsSyncRef.current) {
+        skipNextSettingsSyncRef.current = false;
+        return;
+      }
       setFormData({
         ...settings,
         opening_cash: settings.opening_cash ?? 0,
@@ -534,8 +583,95 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     loadBackups();
   }, []);
 
+  // Auto-save ONLY business profile input fields (debounced 900ms).
+  // Merges strictly those fields onto lastSavedSettingsRef so unsubmitted edits
+  // in other Settings sections are never silently saved.
+  const scheduleBusinessAutoSave = () => {
+    if (businessAutoSaveTimerRef.current) {
+      clearTimeout(businessAutoSaveTimerRef.current);
+    }
+    businessAutoSaveTimerRef.current = setTimeout(async () => {
+      const base = lastSavedSettingsRef.current;
+      const latest = formDataRef.current;
+      if (!base) return;
+      if (!latest.business_name.trim()) return;
+      try {
+        setAutoSaving(true);
+        const merged: Settings = {
+          ...base,
+          business_name: latest.business_name,
+          tagline: latest.tagline,
+          address: latest.address,
+          phone: latest.phone,
+          email: latest.email,
+          tax_id: latest.tax_id,
+        };
+        const updated = await api.saveSettings(merged);
+        lastSavedSettingsRef.current = updated;
+        if (merged.currency_code === "INR" && lastSavedGstRef.current) {
+          const baseGst = lastSavedGstRef.current;
+          const upperTaxId = (merged.tax_id || "").trim().toUpperCase();
+          const stateCode = upperTaxId.slice(0, 2);
+          const foundState = INDIAN_STATES.find((s) => s.code === stateCode);
+          const syncedGst = sanitizeGstSettings(
+            {
+              ...baseGst,
+              gstin: upperTaxId || baseGst.gstin,
+              state_code: foundState ? stateCode : baseGst.state_code,
+              state_name: foundState ? foundState.name : baseGst.state_name,
+              pan: upperTaxId.length >= 12 ? upperTaxId.slice(2, 12) : baseGst.pan,
+              legal_name: !legalNameDirtyRef.current ? merged.business_name : baseGst.legal_name,
+              trade_name: !tradeNameDirtyRef.current ? merged.business_name : baseGst.trade_name,
+            },
+            updated
+          );
+          await gstApi.saveGstSettings(syncedGst);
+          lastSavedGstRef.current = syncedGst;
+        }
+        skipNextSettingsSyncRef.current = true;
+        onSettingsUpdated(updated);
+        setSaveSuccessText("Business details auto-saved to local database");
+        setSaveSuccess(true);
+        toast({ message: "Changes saved automatically", type: "success" });
+        setTimeout(() => setSaveSuccess(false), 2600);
+      } catch (err) {
+        console.error("Business auto-save failed:", err);
+      } finally {
+        setAutoSaving(false);
+      }
+    }, 900);
+  };
+
+  const handleToggleTourButton = (next: boolean) => {
+    setShowTourButton(next);
+    try {
+      localStorage.setItem("lynterminal_show_tour_btn", next ? "1" : "0");
+    } catch {}
+    window.dispatchEvent(new CustomEvent("lynterminal_tour_btn_updated", { detail: next }));
+    toast({
+      message: next ? "Changes saved — Tour button enabled on top bar" : "Changes saved — Tour button hidden from top bar",
+      type: "success",
+    });
+  };
+
+  const renderSectionSaveButton = (label = "Save") => (
+    <button
+      type="button"
+      onClick={() => handleSubmit()}
+      disabled={saving}
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-[11px] font-bold shadow-2xs transition apple-press cursor-pointer disabled:opacity-50 shrink-0"
+    >
+      <Save className="w-3 h-3 stroke-[2.5]" />
+      <span>{saving ? "Saving..." : label}</span>
+    </button>
+  );
+
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (businessAutoSaveTimerRef.current) {
+      clearTimeout(businessAutoSaveTimerRef.current);
+      businessAutoSaveTimerRef.current = null;
+    }
     const cleanCustom1 = (formData.custom_payment_1_name || "").trim() || "UPI";
     const cleanCustom2 = (formData.custom_payment_2_name || "").trim() || "Bank Transfer";
     const reservedTender = /^(cash|credit|credit card|udhaar|udhar|split)$/i;
@@ -601,9 +737,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setTradeNameDirty(false);
       }
       setFormData(updated);
+      lastSavedSettingsRef.current = updated;
+      if (formData.currency_code === "INR") {
+        lastSavedGstRef.current = sanitizeGstSettings(
+          {
+            ...gstForm,
+            gstin: gstForm.gstin.trim() || (payload.tax_id || "").trim().toUpperCase(),
+            legal_name: !legalNameDirty ? payload.business_name : gstForm.legal_name,
+            trade_name: !tradeNameDirty ? payload.business_name : gstForm.trade_name,
+          },
+          updated
+        );
+      }
       onSettingsUpdated(updated);
+      setSaveSuccessText("Changes saved successfully to local SQLite database");
       setSaveSuccess(true);
-      toast({ message: "Store settings saved successfully", type: "success" });
+      toast({ message: "Changes saved successfully", type: "success" });
       setTimeout(() => setSaveSuccess(false), 3000);
     } catch (err) {
       alert({ title: "Settings Error", message: String(err), type: "error" });
@@ -734,7 +883,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {saveSuccess && (
         <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200/60 flex items-center gap-2 text-xs text-emerald-700 font-semibold">
           <CheckCircle className="w-4 h-4" />
-          <span>Preferences successfully saved to local SQLite database</span>
+          <span>{saveSuccessText}</span>
         </div>
       )}
 
@@ -768,12 +917,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {showSection("store") && (
         <>
       {/* SECTION 1: Store Branding & Identification */}
-      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
-        <div className="flex items-center gap-2 border-b border-black/[0.06] pb-3">
-          <Building className="w-4 h-4 text-black" />
-          <h2 className="text-sm font-semibold text-[#1D1D1F]">
-            Store Profile & Branding
-          </h2>
+      <div data-tour="settings-profile" className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] pb-3">
+          <div className="flex items-center gap-2">
+            <Building className="w-4 h-4 text-black" />
+            <h2 className="text-sm font-semibold text-[#1D1D1F]">
+              Store Profile & Branding
+            </h2>
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+              {autoSaving ? "Saving..." : "Auto-saves"}
+            </span>
+          </div>
+          {renderSectionSaveButton("Save")}
         </div>
 
         {/* Store Logo & Header Branding */}
@@ -869,6 +1024,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ? nextName
                       : prevGst.trade_name,
                 }));
+                scheduleBusinessAutoSave();
               }}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
@@ -881,7 +1037,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               type="text"
               value={formData.tagline}
-              onChange={(e) => setFormData({ ...formData, tagline: e.target.value })}
+              onChange={(e) => {
+                setFormData({ ...formData, tagline: e.target.value });
+                scheduleBusinessAutoSave();
+              }}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
           </div>
@@ -895,7 +1054,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               type="text"
               value={formData.address}
-              onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+              onChange={(e) => {
+                setFormData({ ...formData, address: e.target.value });
+                scheduleBusinessAutoSave();
+              }}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
           </div>
@@ -907,7 +1069,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               type="text"
               value={formData.phone}
-              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+              onChange={(e) => {
+                setFormData({ ...formData, phone: e.target.value });
+                scheduleBusinessAutoSave();
+              }}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
           </div>
@@ -934,6 +1099,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     pan: upper.length >= 12 ? upper.slice(2, 12) : prev.pan,
                   }));
                 }
+                scheduleBusinessAutoSave();
               }}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-mono font-medium focus:outline-none focus:border-black"
             />
@@ -949,7 +1115,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="email"
               placeholder="billing@store.com"
               value={formData.email || ""}
-              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+              onChange={(e) => {
+                setFormData({ ...formData, email: e.target.value });
+                scheduleBusinessAutoSave();
+              }}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
           </div>
@@ -968,14 +1137,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
+      {/* SECTION 1.2: Guided Tour & First-Run Walkthrough */}
+      <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[#FFB547]/15 text-[#9A5B00] flex items-center justify-center shrink-0">
+            <Compass className="w-4 h-4 stroke-[2.2]" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-[#1D1D1F]">
+              Interactive Walkthrough &amp; Tour Button
+            </h2>
+            <p className="text-[11px] text-[#86868B] mt-0.5">
+              Keep the quick Tour button visible on the top bar until you choose to hide it.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <span className="text-xs font-semibold text-[#1D1D1F]">
+              {showTourButton ? "Shown" : "Hidden"}
+            </span>
+            <input
+              type="checkbox"
+              checked={showTourButton}
+              onChange={(e) => handleToggleTourButton(e.target.checked)}
+              className="sr-only peer"
+            />
+            <div className="relative w-11 h-6 bg-black/[0.15] rounded-full peer peer-checked:bg-[#132340] after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:after:translate-x-full"></div>
+          </label>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("lynterminal_start_tour"))}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F5F7] hover:bg-black/[0.08] border border-black/[0.08] text-xs font-semibold text-[#1D1D1F] transition cursor-pointer"
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span>Replay Tour</span>
+          </button>
+        </div>
+      </div>
+
       {/* SECTION 1.5: POS Additional Charges */}
       <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
-        <div className="flex items-center gap-2 border-b border-black/[0.06] pb-3">
-          <Receipt className="w-4 h-4 text-black" />
-          <div>
-            <h2 className="text-sm font-semibold text-[#1D1D1F]">POS Additional Charges</h2>
-            <p className="text-[10px] text-[#86868B]">Optional delivery and service lines appear in Standard POS and GST POS.</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] pb-3">
+          <div className="flex items-center gap-2">
+            <Receipt className="w-4 h-4 text-black" />
+            <div>
+              <h2 className="text-sm font-semibold text-[#1D1D1F]">POS Additional Charges</h2>
+              <p className="text-[10px] text-[#86868B]">Optional delivery and service lines appear in Standard POS and GST POS.</p>
+            </div>
           </div>
+          {renderSectionSaveButton("Save")}
         </div>
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3">
@@ -1022,11 +1233,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <>
       {/* SECTION 2: Currency & International Tax Presets */}
       <div className="apple-card settings-scroll-card p-5 sm:p-6 rounded-3xl space-y-4">
-        <div className="flex items-center gap-2 border-b border-black/[0.06] pb-3">
-          <Globe className="w-4 h-4 text-black" />
-          <h2 className="text-sm font-semibold text-[#1D1D1F]">
-            Operating Currency & Tax Engine
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] pb-3">
+          <div className="flex items-center gap-2">
+            <Globe className="w-4 h-4 text-black" />
+            <h2 className="text-sm font-semibold text-[#1D1D1F]">
+              Operating Currency & Tax Engine
+            </h2>
+          </div>
+          {renderSectionSaveButton("Save")}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1144,7 +1358,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Apple Styled Toggle Switch */}
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 shrink-0">
+            <div data-tour="settings-gst-toggle" className="flex items-center gap-2.5 rounded-full px-2.5 py-1.5 bg-white">
               <span className="text-xs font-semibold text-[#1D1D1F]">
                 {gstForm.is_enabled ? "Enabled" : "Disabled"}
               </span>
@@ -1174,11 +1389,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         throw new Error(`Tax settings saved, but GST settings failed: ${String(error)}`);
                       }
                       setFormData(savedSettings);
+                      lastSavedSettingsRef.current = savedSettings;
                       setGstForm(updatedGst);
+                      lastSavedGstRef.current = sanitizeGstSettings(updatedGst, savedSettings);
+                      setSaveSuccessText(val ? "Changes saved — India GST mode enabled" : "Changes saved — India GST mode disabled");
+                      setSaveSuccess(true);
+                      setTimeout(() => setSaveSuccess(false), 2600);
                       toast({
-                        message: val ? "Indian GST & Statutory Accounting activated" : "Indian GST & Statutory Accounting turned off",
-                        type: "info",
+                        message: val ? "Changes saved — India GST mode enabled" : "Changes saved — India GST mode disabled",
+                        type: "success",
                       });
+                      skipNextSettingsSyncRef.current = true;
                       onSettingsUpdated(savedSettings);
                     } catch (err) {
                       alert({ title: "GST Update Failed", message: String(err), type: "error" });
@@ -1186,8 +1407,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }}
                   className="sr-only peer"
                 />
-                <div className="w-11 h-6 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:bg-[#FF9500]"></div>
+                  <div className="w-11 h-6 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:bg-[#FF9500]"></div>
               </label>
+            </div>
+            {renderSectionSaveButton("Save")}
             </div>
           </div>
 
@@ -1393,9 +1616,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </p>
             </div>
           </div>
-          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/5 text-black border border-black/10">
-            POS Gateways
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black/5 text-black border border-black/10">
+              POS Gateways
+            </span>
+            {renderSectionSaveButton("Save")}
+          </div>
         </div>
 
         {/* Default Methods */}
@@ -1612,6 +1838,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <span>{isOpeningDrawer ? "Opening..." : "Open Drawer"}</span>
             </button>
+            {renderSectionSaveButton("Save")}
           </div>
         </div>
 
@@ -1811,14 +2038,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => setIsManageMoneyOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold shadow-2xs transition apple-press cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F5F7] hover:bg-black/[0.08] border border-black/[0.08] text-[#1D1D1F] text-xs font-bold shadow-2xs transition apple-press cursor-pointer"
             >
               <Coins className="w-3.5 h-3.5 stroke-[2.2]" />
               <span>Manage Money</span>
             </button>
-            <span className="text-[11px] font-medium text-[#86868B] hidden sm:inline">
-              Separated Cash & Bank Accounting
-            </span>
+            {renderSectionSaveButton("Save")}
           </div>
         </div>
 

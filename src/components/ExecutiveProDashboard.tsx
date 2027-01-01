@@ -480,6 +480,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
 
             {/* Manage Treasury / Cash Float */}
             <button
+              data-tour="treasury-btn"
               onClick={() => onOpenManageMoney("deposit")}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-neutral-50 hover:bg-neutral-100 text-neutral-800 border border-neutral-200/70 text-xs font-semibold transition apple-press cursor-pointer whitespace-nowrap shrink-0"
             >
