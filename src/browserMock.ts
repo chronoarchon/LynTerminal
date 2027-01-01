@@ -1150,7 +1150,16 @@ export function initBrowserMock() {
               itc_sgst: 2.0,
               itc_cess: 0,
               itc_ineligible: 0,
+              gross_itc_igst: 0,
+              gross_itc_cgst: 2.0,
+              gross_itc_sgst: 2.0,
+              gross_itc_cess: 0,
+              dn_reversal_igst: 0,
+              dn_reversal_cgst: 0,
+              dn_reversal_sgst: 0,
+              dn_reversal_cess: 0,
             },
+            table32: [],
             net_igst_payable: 0,
             net_cgst_payable: 4.73,
             net_sgst_payable: 4.73,
@@ -1164,6 +1173,10 @@ export function initBrowserMock() {
             total_itc_available: 4.0,
             net_cash_payable: 9.46,
           };
+        case "list_rcm_purchases":
+          return [];
+        case "mark_rcm_tax_paid":
+          return true;
         case "get_sundry_debtors_aging":
           return [
             {

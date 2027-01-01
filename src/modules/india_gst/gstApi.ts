@@ -10,6 +10,7 @@ import type {
   BillSettlementPayload,
   Gstr1ReportData,
   Gstr3bReportData,
+  RcmPurchaseRow,
 } from "./gstTypes";
 
 export const gstApi = {
@@ -62,5 +63,15 @@ export const gstApi = {
     invoke<Gstr3bReportData>("get_gstr3b_report", {
       startDate,
       endDate,
+    }),
+  listRcmPurchases: (startDate: string, endDate: string) =>
+    invoke<RcmPurchaseRow[]>("list_rcm_purchases", {
+      startDate,
+      endDate,
+    }),
+  markRcmTaxPaid: (invoiceId: string, paid: boolean) =>
+    invoke<boolean>("mark_rcm_tax_paid", {
+      invoiceId,
+      paid,
     }),
 };

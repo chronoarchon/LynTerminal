@@ -213,6 +213,8 @@ pub fn run() {
             gst::settle_bill_by_bill,
             gst::get_gstr1_report,
             gst::get_gstr3b_report,
+            gst::list_rcm_purchases,
+            gst::mark_rcm_tax_paid,
             // Hardware Thermal Printer & Cash Drawer Engine
             printer::list_printers,
             printer::print_raw_escpos,

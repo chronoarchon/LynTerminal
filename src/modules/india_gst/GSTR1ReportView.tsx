@@ -30,7 +30,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
   const [reportData, setReportData] = useState<Gstr1ReportData | null>(null);
   const [loading, setLoading] = useState(false);
   const reqIdRef = useRef(0);
-  const [activeSubTab, setActiveSubTab] = useState<"b2b" | "b2cs" | "b2cl" | "hsn" | "docs">("b2b");
+  const [activeSubTab, setActiveSubTab] = useState<"b2b" | "b2cs" | "b2cl" | "exp" | "nil" | "hsn" | "docs">("b2b");
 
   const { alert, toast } = useAppleDialog();
 
@@ -359,6 +359,28 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
         </button>
 
         <button
+          onClick={() => setActiveSubTab("exp")}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
+            activeSubTab === "exp"
+              ? "bg-[#132340] text-white shadow-xs"
+              : "text-neutral-500 hover:text-black hover:bg-neutral-100"
+          }`}
+        >
+          <span>Table 6: Exports ({reportData?.exports?.length || 0})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveSubTab("nil")}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
+            activeSubTab === "nil"
+              ? "bg-[#132340] text-white shadow-xs"
+              : "text-neutral-500 hover:text-black hover:bg-neutral-100"
+          }`}
+        >
+          <span>Table 8: Nil / Exempt</span>
+        </button>
+
+        <button
           onClick={() => setActiveSubTab("hsn")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
             activeSubTab === "hsn"
@@ -510,6 +532,60 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                       </tr>
                     ))
                   )}
+                </tbody>
+              </table>
+            )}
+
+            {/* SUBTAB: TABLE 6 EXPORTS */}
+            {activeSubTab === "exp" && (
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-neutral-50 border-b border-black/[0.08] text-neutral-600 font-semibold text-[11px]">
+                    <th className="py-2.5 px-4 text-left">Receiver / Buyer</th>
+                    <th className="py-2.5 px-3 text-left font-mono">Invoice #</th>
+                    <th className="py-2.5 px-3 text-left">Date</th>
+                    <th className="py-2.5 px-3 text-left">Type</th>
+                    <th className="py-2.5 px-3 text-right">Taxable</th>
+                    <th className="py-2.5 px-4 text-right">IGST</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/[0.04]">
+                  {(reportData.exports || []).length === 0 ? (
+                    <tr><td colSpan={6} className="py-10 text-center text-neutral-400">No export / zero-rated invoices in this period.</td></tr>
+                  ) : (
+                    (reportData.exports || []).map((inv, idx) => (
+                      <tr key={idx} className="hover:bg-neutral-50/60 font-mono">
+                        <td className="py-2.5 px-4 font-sans font-medium text-black">{inv.customer_name}</td>
+                        <td className="py-2.5 px-3 font-bold">{inv.invoice_number}</td>
+                        <td className="py-2.5 px-3 text-neutral-500">{displayDate(inv.invoice_date)}</td>
+                        <td className="py-2.5 px-3">{inv.invoice_type}</td>
+                        <td className="py-2.5 px-3 text-right">₹{formatAmount(inv.taxable_value)}</td>
+                        <td className="py-2.5 px-4 text-right text-[#FF9500]">₹{formatAmount(inv.igst_amount)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            )}
+
+            {/* SUBTAB: TABLE 8 NIL / EXEMPT */}
+            {activeSubTab === "nil" && (
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-neutral-50 border-b border-black/[0.08] text-neutral-600 font-semibold text-[11px]">
+                    <th className="py-2.5 px-4 text-left">Description</th>
+                    <th className="py-2.5 px-4 text-right">Nil / Exempt Value</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black/[0.04] font-mono">
+                  <tr className="hover:bg-neutral-50/60">
+                    <td className="py-3 px-4 font-sans font-medium text-black">Intra-State supplies to unregistered persons</td>
+                    <td className="py-3 px-4 text-right font-bold">₹{formatAmount(reportData.nil_exempt_intra || 0)}</td>
+                  </tr>
+                  <tr className="hover:bg-neutral-50/60">
+                    <td className="py-3 px-4 font-sans font-medium text-black">Inter-State supplies to unregistered persons</td>
+                    <td className="py-3 px-4 text-right font-bold">₹{formatAmount(reportData.nil_exempt_inter || 0)}</td>
+                  </tr>
                 </tbody>
               </table>
             )}

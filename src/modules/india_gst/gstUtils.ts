@@ -757,8 +757,10 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
   const portalPayload: Record<string, any> = {
     gstin: report.gstin,
     fp: report.fp,
-    cur_gt: report.total_turnover,
-    gt: report.total_turnover,
+    version: "GST3.2.1",
+    hash: "hash",
+    gt: Math.round((report.prev_fy_turnover ?? report.total_turnover) * 100) / 100,
+    cur_gt: Math.round((report.cur_fy_turnover ?? report.total_turnover) * 100) / 100,
     b2b: b2bFormatted,
     b2cl: b2clFormatted,
     b2cs: b2csFormatted,
@@ -926,4 +928,77 @@ export function generateGstr3bCsv(report: Gstr3bReportData): string {
   lines.push(`"Net Cash Tax Payable",${report.net_igst_payable.toFixed(2)},${report.net_cgst_payable.toFixed(2)},${report.net_sgst_payable.toFixed(2)},${report.net_cess_payable.toFixed(2)},${report.net_cash_payable.toFixed(2)}`);
 
   return lines.join("\n");
+}
+
+/** Generate GSTR-3B JSON summary compatible with GST Portal review. */
+export function generateGstr3bPortalJson(report: Gstr3bReportData): string {
+  const t31 = report.table31;
+  const t4 = report.table4_itc;
+  const rcmI = t4.rcm_itc_igst ?? 0;
+  const rcmC = t4.rcm_itc_cgst ?? 0;
+  const rcmS = t4.rcm_itc_sgst ?? 0;
+  const rcmCs = t4.rcm_itc_cess ?? 0;
+  const grossI = t4.gross_itc_igst ?? t4.itc_igst;
+  const grossC = t4.gross_itc_cgst ?? t4.itc_cgst;
+  const grossS = t4.gross_itc_sgst ?? t4.itc_sgst;
+  const grossCs = t4.gross_itc_cess ?? t4.itc_cess;
+  const revI = t4.dn_reversal_igst ?? t4.itc_reversal_igst ?? 0;
+  const revC = t4.dn_reversal_cgst ?? t4.itc_reversal_cgst ?? 0;
+  const revS = t4.dn_reversal_sgst ?? t4.itc_reversal_sgst ?? 0;
+  const revCs = t4.dn_reversal_cess ?? t4.itc_reversal_cess ?? 0;
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+
+  return JSON.stringify(
+    {
+      gstin: report.gstin,
+      ret_period: report.fp,
+      sup_details: {
+        osup_det: {
+          txval: r2(t31.outward_taxable_value),
+          iamt: r2(t31.outward_igst),
+          camt: r2(t31.outward_cgst),
+          samt: r2(t31.outward_sgst),
+          csamt: r2(t31.outward_cess),
+        },
+        osup_zero: {
+          txval: r2(t31.zero_rated_taxable),
+          iamt: r2(t31.zero_rated_igst ?? 0),
+          csamt: r2(t31.zero_rated_cess ?? 0),
+        },
+        osup_nil_exmp: { txval: r2(t31.nil_exempt_taxable) },
+        isup_rev: {
+          txval: r2(t31.reverse_charge_taxable),
+          iamt: r2(t31.reverse_charge_igst ?? 0),
+          camt: r2(t31.reverse_charge_cgst ?? 0),
+          samt: r2(t31.reverse_charge_sgst ?? 0),
+          csamt: r2(t31.reverse_charge_cess ?? 0),
+        },
+        osup_nongst: { txval: r2(t31.non_gst_taxable ?? 0) },
+      },
+      inter_sup: {
+        unreg_details: (report.table32 ?? []).map((r) => ({
+          pos: r.place_of_supply.slice(0, 2),
+          txval: r2(r.taxable_value),
+          iamt: r2(r.igst_amount),
+        })),
+      },
+      itc_elg: {
+        itc_avl: [
+          { ty: "ISRC", iamt: r2(rcmI), camt: r2(rcmC), samt: r2(rcmS), csamt: r2(rcmCs) },
+          { ty: "OTH", iamt: r2(Math.max(0, grossI - rcmI)), camt: r2(Math.max(0, grossC - rcmC)), samt: r2(Math.max(0, grossS - rcmS)), csamt: r2(Math.max(0, grossCs - rcmCs)) },
+        ],
+        itc_rev: [
+          { ty: "OTH", iamt: r2(revI), camt: r2(revC), samt: r2(revS), csamt: r2(revCs) },
+        ],
+        itc_net: {
+          iamt: r2(t4.itc_igst),
+          camt: r2(t4.itc_cgst),
+          samt: r2(t4.itc_sgst),
+          csamt: r2(t4.itc_cess),
+        },
+      },
+    },
+    null,
+    2
+  );
 }

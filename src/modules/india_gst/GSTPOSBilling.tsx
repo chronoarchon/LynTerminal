@@ -259,18 +259,23 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
     setCart(
       duplicateDraft.invoice.items
         .filter((it) => !it.is_additional_charge)
-        .map((it) => ({
-          item_id: it.item_id || undefined,
-          item_name: it.item_name,
-          hsn_code: duplicateDraft.invoice.gst_items?.find((g: { id: string; hsn_code: string }) => g.id === it.id)?.hsn_code || "",
-          quantity: it.quantity,
-          unit: it.unit,
-          rate: it.unit_price,
-          discount_amount: 0,
-          tax_rate: it.tax_rate || 0,
-          cess_rate: 0,
-          is_service: false,
-        }))
+        .map((it) => {
+          const srcGst = duplicateDraft.invoice.gst_items?.find(
+            (g: { id: string; hsn_code: string; cess_rate?: number }) => g.id === it.id
+          );
+          return {
+            item_id: it.item_id || undefined,
+            item_name: it.item_name,
+            hsn_code: srcGst?.hsn_code || "",
+            quantity: it.quantity,
+            unit: it.unit,
+            rate: it.unit_price,
+            discount_amount: 0,
+            tax_rate: it.tax_rate || 0,
+            cess_rate: srcGst?.cess_rate || 0,
+            is_service: false,
+          };
+        })
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [duplicateDraft?.seq]);
@@ -688,6 +693,25 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
     if (!selectedStateObj) {
       alert({ title: "Invalid Place of Supply", message: `Unknown state code “${posCode}”. Select a valid Indian state before issuing the invoice.`, type: "warning" });
       return;
+    }
+
+    if (
+      gstBillMode === "SALE" &&
+      paymentType === "CREDIT" &&
+      partyCreditLimit > 0 &&
+      payableGrandTotal > partyCreditLimit
+    ) {
+      toast({
+        message: `Notice: Bill exceeds party credit limit (₹${formatAmount(partyCreditLimit)}). Review before dispatch.`,
+        type: "info",
+      });
+    }
+    const ewayThreshold = gstSettings.eway_bill_threshold > 0 ? gstSettings.eway_bill_threshold : 50000;
+    if (gstBillMode === "SALE" && isInterstate && payableGrandTotal >= ewayThreshold) {
+      toast({
+        message: `E-Way Bill Reminder: Inter-state value ₹${formatAmount(payableGrandTotal)} meets/exceeds ₹${formatAmount(ewayThreshold)} threshold.`,
+        type: "info",
+      });
     }
 
     try {

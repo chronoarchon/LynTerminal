@@ -4,9 +4,10 @@ import {
   calculateGstBreakdown,
   calculateGstPosLine,
   generateGstr1PortalJson,
+  generateGstr3bPortalJson,
   validateGSTIN,
 } from "./gstUtils";
-import type { Gstr1ReportData } from "./gstTypes";
+import type { Gstr1ReportData, Gstr3bReportData } from "./gstTypes";
 import { formatAmount, formatCurrency, getDefaultCurrencyDecimals } from "../../context/CurrencyContext";
 import { formatLocalDate } from "../../utils/dateUtils";
 
@@ -167,6 +168,133 @@ describe("Indian GST Frontend Math & Portal JSON", () => {
   test("validateGSTIN checks 15-char checksum format", () => {
     expect(validateGSTIN("27AABCU9603R1ZN").isValid).toBe(true);
     expect(validateGSTIN("INVALID").isValid).toBe(false);
+  });
+
+  test("v3.2.0 GSTR-1 JSON enforces version, FY turnover, UQC normalization, and clean B2CL items", () => {
+    const report: Gstr1ReportData = {
+      gstin: "27AABCU9603R1ZN",
+      legal_name: "Leo Shop",
+      fp: "112026",
+      start_date: "2026-11-01",
+      end_date: "2026-11-30",
+      total_turnover: 150000,
+      prev_fy_turnover: 1200000,
+      cur_fy_turnover: 450000,
+      total_taxable: 127118.64,
+      total_igst: 22881.36,
+      total_cgst: 0,
+      total_sgst: 0,
+      total_cess: 0,
+      b2b: [],
+      b2cl: [
+        {
+          customer_gstin: "",
+          customer_name: "Outstate Buyer",
+          invoice_number: "GST-001",
+          invoice_date: "2026-11-10",
+          invoice_value: 150000,
+          place_of_supply: "29-Karnataka",
+          reverse_charge: "N",
+          invoice_type: "Regular",
+          taxable_value: 127118.64,
+          igst_amount: 22881.36,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          cess_amount: 0,
+        },
+      ],
+      b2cs: [],
+      hsn_summary: [
+        {
+          hsn_code: "1006",
+          description: "Rice",
+          uqc: "kg",
+          tax_rate: 5,
+          total_quantity: 100,
+          total_value: 5250,
+          taxable_value: 5000,
+          igst_amount: 250,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          cess_amount: 0,
+          supply_type: "B2C",
+        },
+        {
+          hsn_code: "9968",
+          description: "Delivery Charge",
+          uqc: "Job",
+          tax_rate: 18,
+          total_quantity: 1,
+          total_value: 118,
+          taxable_value: 100,
+          igst_amount: 18,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          cess_amount: 0,
+          supply_type: "B2C",
+        },
+      ],
+      doc_summary: [],
+    };
+    const parsed = JSON.parse(generateGstr1PortalJson(report));
+    expect(parsed.version).toBe("GST3.2.1");
+    expect(parsed.hash).toBe("hash");
+    expect(parsed.gt).toBe(1200000);
+    expect(parsed.cur_gt).toBe(450000);
+    expect(parsed.b2cl[0].inv[0].itms[0].itm_det.camt).toBeUndefined();
+    expect(parsed.b2cl[0].inv[0].itms[0].itm_det.samt).toBeUndefined();
+    const hsn = parsed.hsn.hsn_b2c;
+    expect(hsn[0].uqc).toBe("KGS");
+    expect(hsn[1].uqc).toBe("NA");
+  });
+
+  test("v3.2.0 GSTR-3B JSON emits Table 3.1(e), Table 3.2, gross 4(A), actual 4(B), and net 4(C)", () => {
+    const r3b: Gstr3bReportData = {
+      gstin: "27AABCU9603R1ZN",
+      legal_name: "Leo Shop",
+      fp: "112026",
+      start_date: "2026-11-01",
+      end_date: "2026-11-30",
+      table31: {
+        outward_taxable_value: 1000,
+        outward_igst: 180,
+        outward_cgst: 0,
+        outward_sgst: 0,
+        outward_cess: 0,
+        zero_rated_taxable: 0,
+        nil_exempt_taxable: 0,
+        reverse_charge_taxable: 0,
+        non_gst_taxable: 500,
+      },
+      table4_itc: {
+        itc_igst: 90,
+        itc_cgst: 0,
+        itc_sgst: 0,
+        itc_cess: 0,
+        itc_ineligible: 0,
+        gross_itc_igst: 180,
+        dn_reversal_igst: 90,
+      },
+      table32: [{ place_of_supply: "29-Karnataka", taxable_value: 1000, igst_amount: 180 }],
+      net_igst_payable: 90,
+      net_cgst_payable: 0,
+      net_sgst_payable: 0,
+      net_cess_payable: 0,
+      itc_utilized_igst: 90,
+      itc_utilized_cgst: 0,
+      itc_utilized_sgst: 0,
+      itc_utilized_cess: 0,
+      total_itc_utilized: 90,
+      total_tax_payable: 180,
+      total_itc_available: 90,
+      net_cash_payable: 90,
+    };
+    const parsed = JSON.parse(generateGstr3bPortalJson(r3b));
+    expect(parsed.sup_details.osup_nongst.txval).toBe(500);
+    expect(parsed.inter_sup.unreg_details[0].pos).toBe("29");
+    expect(parsed.itc_elg.itc_avl[1].iamt).toBe(180);
+    expect(parsed.itc_elg.itc_rev[0].iamt).toBe(90);
+    expect(parsed.itc_elg.itc_net.iamt).toBe(90);
   });
 });
 

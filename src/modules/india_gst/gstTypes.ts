@@ -289,6 +289,8 @@ export interface Gstr1ReportData {
   nil_exempt_intra?: number;
   nil_exempt_inter?: number;
   exports?: Gstr1B2bInvoice[];
+  prev_fy_turnover?: number;
+  cur_fy_turnover?: number;
 }
 
 export interface Gstr3bTable31 {
@@ -306,6 +308,23 @@ export interface Gstr3bTable31 {
   reverse_charge_cgst?: number;
   reverse_charge_sgst?: number;
   reverse_charge_cess?: number;
+  non_gst_taxable?: number;
+}
+
+export interface Gstr3bTable32Row {
+  place_of_supply: string;
+  taxable_value: number;
+  igst_amount: number;
+}
+
+export interface RcmPurchaseRow {
+  invoice_id: string;
+  invoice_number: string;
+  invoice_date: string;
+  party_name: string;
+  taxable_value: number;
+  tax_amount: number;
+  rcm_tax_paid: boolean;
 }
 
 export interface Gstr3bTable4Itc {
@@ -326,6 +345,14 @@ export interface Gstr3bTable4Itc {
   itc_reversal_cgst?: number;
   itc_reversal_sgst?: number;
   itc_reversal_cess?: number;
+  gross_itc_igst?: number;
+  gross_itc_cgst?: number;
+  gross_itc_sgst?: number;
+  gross_itc_cess?: number;
+  dn_reversal_igst?: number;
+  dn_reversal_cgst?: number;
+  dn_reversal_sgst?: number;
+  dn_reversal_cess?: number;
 }
 
 export interface Gstr3bReportData {
@@ -348,4 +375,5 @@ export interface Gstr3bReportData {
   total_tax_payable: number;
   total_itc_available: number;
   net_cash_payable: number;
+  table32?: Gstr3bTable32Row[];
 }

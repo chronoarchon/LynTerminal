@@ -163,8 +163,12 @@ export const AccountingHub: React.FC<AccountingHubProps> = ({
                   <span>₹{formatAmount(gstr3b.table31.outward_sgst)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Output Cess / RCM:</span>
-                  <span>₹{formatAmount(gstr3b.table31.outward_cess + (gstr3b.table31.reverse_charge_igst || 0) + (gstr3b.table31.reverse_charge_cgst || 0) + (gstr3b.table31.reverse_charge_sgst || 0) + (gstr3b.table31.reverse_charge_cess || 0))}</span>
+                  <span>Output Cess:</span>
+                  <span>₹{formatAmount(gstr3b.table31.outward_cess + (gstr3b.table31.zero_rated_cess || 0))}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>RCM Payable (Cash):</span>
+                  <span>₹{formatAmount((gstr3b.table31.reverse_charge_igst || 0) + (gstr3b.table31.reverse_charge_cgst || 0) + (gstr3b.table31.reverse_charge_sgst || 0) + (gstr3b.table31.reverse_charge_cess || 0))}</span>
                 </div>
               </div>
             </div>

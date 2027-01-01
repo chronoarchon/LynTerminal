@@ -40,6 +40,20 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
   onClose,
 }) => {
   const { invoice, gst_info, gst_items } = completeInvoice;
+  const [party, setParty] = useState<{ address?: string } | null>(null);
+  useEffect(() => {
+    if (!invoice.party_id) {
+      setParty(null);
+      return;
+    }
+    let cancelled = false;
+    api.listParties().then((list) => {
+      if (cancelled) return;
+      const found = list.find((p) => p.id === invoice.party_id);
+      setParty(found ? { address: found.address } : null);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [invoice.party_id]);
   const hasGrossDiscount = (invoice.gross_discount_amount || 0) > 0;
   const displayedDiscount = hasGrossDiscount ? invoice.gross_discount_amount! : invoice.discount_amount;
   const totalBeforeDiscount = invoice.total_amount + (invoice.gross_discount_amount || 0) - (gst_info.round_off || 0);
@@ -166,12 +180,12 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
 
   const isInterstate = gst_info.is_interstate;
   const supplierState = getStateByCode(effectiveGst.state_code) || {
-    name: effectiveGst.state_name || "Maharashtra",
-    code: effectiveGst.state_code || "27",
+    name: effectiveGst.state_name || "Unknown",
+    code: effectiveGst.state_code || "—",
   };
   const posState = getStateByCode(gst_info.pos_state_code) || {
-    name: gst_info.pos_state_name || "Maharashtra",
-    code: gst_info.pos_state_code || "27",
+    name: gst_info.pos_state_name || "Unknown",
+    code: gst_info.pos_state_code || "—",
   };
 
   // Group HSN summary
@@ -543,6 +557,11 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                   <div className="font-bold text-sm text-black">
                     {invoice.party_name || "Cash Walk-in Consumer"}
                   </div>
+                  {party?.address && (
+                    <div className="text-[11px] text-neutral-600 whitespace-pre-line">
+                      {party.address}
+                    </div>
+                  )}
                   <div className="text-neutral-600">
                     GSTIN / UIN:{" "}
                     <span className="font-mono font-bold text-black">
@@ -957,7 +976,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                         {itemName}
                       </div>
                       <div className="flex justify-between text-[10px] text-neutral-600">
-                        <span>HSN:{item.hsn_code} · {formatQuantity(item.quantity)} {item.unit} @ ₹{formatAmount(item.rate)}</span>
+                        <span>HSN:{item.hsn_code?.trim() || "—"} · {formatQuantity(item.quantity)} {item.unit} @ ₹{formatAmount(item.rate)} · GST {item.tax_rate}%</span>
                         <span className="font-bold text-black">₹{formatAmount(item.line_total)}</span>
                       </div>
                     </div>

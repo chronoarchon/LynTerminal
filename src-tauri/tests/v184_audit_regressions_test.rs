@@ -135,7 +135,8 @@ fn v186_returned_rcm_purchase_nets_to_zero_tax_and_vendor_state_edit_preserves_i
     let rcm_created = create_gst_invoice_internal(&mut conn, rcm_pur).unwrap();
     void_or_delete_invoice_internal(&mut conn, rcm_created.invoice.id, "RETURN".into(), "Full Return".into()).unwrap();
 
-    let r1 = get_gstr3b_report_internal(&conn, "2026-12-01", "2026-12-31").unwrap();
+    let report_end = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let r1 = get_gstr3b_report_internal(&conn, "2026-12-01", &report_end).unwrap();
     assert!((r1.table31.reverse_charge_cgst - 0.0).abs() < 0.01, "RCM CGST should net to 0, got {}", r1.table31.reverse_charge_cgst);
     assert!((r1.net_cash_payable - 0.0).abs() < 0.01, "Net cash payable should be 0, got {}", r1.net_cash_payable);
 
@@ -153,7 +154,7 @@ fn v186_returned_rcm_purchase_nets_to_zero_tax_and_vendor_state_edit_preserves_i
     conn.execute("UPDATE gst_parties SET state_code='27', state_name='Maharashtra', gstin='27AABCU9603R1ZP' WHERE party_id='v_ka'", []).unwrap();
     void_or_delete_invoice_internal(&mut conn, igst_created.invoice.id, "RETURN".into(), "Return KA".into()).unwrap();
 
-    let r2 = get_gstr3b_report_internal(&conn, "2026-12-01", "2026-12-31").unwrap();
+    let r2 = get_gstr3b_report_internal(&conn, "2026-12-01", &report_end).unwrap();
     assert!((r2.table4_itc.itc_igst - 0.0).abs() < 0.01, "IGST ITC must reverse to 0, got {}", r2.table4_itc.itc_igst);
 }
 

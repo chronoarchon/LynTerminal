@@ -46,8 +46,8 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
     let comp_v = Uuid::new_v4().to_string();
 
     for (id, name, ptype, gstin) in [
-        (&b2b_ka, "KA B2B Buyer", "CUSTOMER", "29AABCU9603R1ZN"),
-        (&b2b_mh, "MH B2B Buyer", "CUSTOMER", "27AABCU9603R1ZM"),
+        (&b2b_ka, "KA B2B Buyer", "CUSTOMER", "29AABCU9603R1ZJ"),
+        (&b2b_mh, "MH B2B Buyer", "CUSTOMER", "27AABCU9603R1ZN"),
         (&reg_v_ka, "KA Reg Supplier", "VENDOR", "29AABCV1111V1Z5"),
         (&reg_v_mh, "MH Reg Supplier", "VENDOR", "27AABCV2222V1Z6"),
         (&unreg_v, "Local Unreg Vendor", "VENDOR", ""),
@@ -104,7 +104,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
             place_of_supply: "29-Karnataka".into(),
             pos_state_code: "29".into(),
             pos_state_name: "Karnataka".into(),
-            customer_gstin: "29AABCU9603R1ZN".into(),
+            customer_gstin: "29AABCU9603R1ZJ".into(),
             is_interstate: false,
             is_reverse_charge: false,
             eway_bill_no: None,
@@ -165,7 +165,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
             place_of_supply: "27-Maharashtra".into(),
             pos_state_code: "27".into(),
             pos_state_name: "Maharashtra".into(),
-            customer_gstin: "27AABCU9603R1ZM".into(),
+            customer_gstin: "27AABCU9603R1ZN".into(),
             is_interstate: true,
             is_reverse_charge: false,
             eway_bill_no: None,
@@ -483,7 +483,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
             place_of_supply: "29-Karnataka".into(),
             pos_state_code: "29".into(),
             pos_state_name: "Karnataka".into(),
-            customer_gstin: "29AABCU9603R1ZN".into(),
+            customer_gstin: "29AABCU9603R1ZJ".into(),
             is_interstate: false,
             is_reverse_charge: false,
             eway_bill_no: None,

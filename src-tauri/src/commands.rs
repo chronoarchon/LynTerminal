@@ -7689,6 +7689,39 @@ pub fn create_purchase_return_internal(
             resolved_rcm = true;
         }
     }
+    // Enforce cumulative returnable quantity when linked to a source purchase invoice.
+    if let Some(ref src_id) = source_invoice_id {
+        for it in &payload.items {
+            if let Some(ref item_id) = it.item_id {
+                let purchased_qty: f64 = tx
+                    .query_row(
+                        "SELECT COALESCE(SUM(quantity), 0.0) FROM invoice_items WHERE invoice_id = ?1 AND item_id = ?2",
+                        params![src_id, item_id],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0.0);
+                if purchased_qty > 0.0 {
+                    let already_returned: f64 = tx
+                        .query_row(
+                            "SELECT COALESCE(SUM(pri.quantity), 0.0)
+                             FROM purchase_return_items pri
+                             JOIN purchase_returns pr ON pr.id = pri.return_id
+                             WHERE pr.return_of_invoice_id = ?1 AND pri.item_id = ?2",
+                            params![src_id, item_id],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(0.0);
+                    let remaining = (purchased_qty - already_returned).max(0.0);
+                    if it.quantity > remaining + 0.0001 {
+                        return Err(format!(
+                            "Cannot return {:.2} of '{}': only {:.2} unit(s) remain returnable on source purchase bill.",
+                            it.quantity, it.item_name, remaining
+                        ));
+                    }
+                }
+            }
+        }
+    }
     // Under RCM, GST is payable directly to the government, NOT owed to the supplier.
     if resolved_rcm {
         total_amount = 0.0;
