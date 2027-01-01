@@ -289,7 +289,13 @@ export const GuidedTour: React.FC<GuidedTourProps> = ({
       return;
     }
     if (shouldScroll) {
-      el.scrollIntoView({ behavior: "auto", block: "center", inline: "nearest" });
+      const container = el.closest(".main-scroll-container") as HTMLElement | null;
+      if (container) {
+        const er = el.getBoundingClientRect();
+        const cr = container.getBoundingClientRect();
+        const targetTop = container.scrollTop + (er.top - cr.top) - (cr.height / 2 - er.height / 2);
+        container.scrollTo({ top: Math.max(0, targetTop), behavior: "auto" });
+      }
     }
     const r = el.getBoundingClientRect();
     const pad = 6;

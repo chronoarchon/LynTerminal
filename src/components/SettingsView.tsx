@@ -200,7 +200,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const { currencySymbol } = useCurrency();
   const [authState, setAuthState] = useState<AuthState | null>(null);
   const [saving, setSaving] = useState(false);
-  const [autoSaving, setAutoSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveSuccessText, setSaveSuccessText] = useState("Changes saved to local SQLite database");
   const [legalNameDirty, setLegalNameDirty] = useState(false);
@@ -209,36 +208,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (typeof window === "undefined") return true;
     return localStorage.getItem("lynterminal_show_tour_btn") !== "0";
   });
-
-  // Refs for strict business-profile-only debounced auto-save
-  const lastSavedSettingsRef = useRef<Settings | null>(settings);
-  const lastSavedGstRef = useRef<GstSettings | null>(gstSettings || null);
-  const formDataRef = useRef<Settings>(formData);
-  const gstFormRef = useRef<GstSettings>({
-    is_enabled: true,
-    gstin: "",
-    legal_name: settings?.business_name || "",
-    trade_name: "",
-    state_code: "27",
-    state_name: "Maharashtra",
-    pan: "",
-    gst_composition: false,
-    einvoice_enabled: false,
-    eway_bill_threshold: 50000,
-    lut_number: "",
-    bank_name: "",
-    bank_account_no: "",
-    bank_ifsc: "",
-    bank_branch: "",
-    upi_id: "",
-  });
-  const businessAutoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const skipNextSettingsSyncRef = useRef(false);
-  const legalNameDirtyRef = useRef(false);
-  const tradeNameDirtyRef = useRef(false);
-  legalNameDirtyRef.current = legalNameDirty;
-  tradeNameDirtyRef.current = tradeNameDirty;
-  formDataRef.current = formData;
 
   // Indian GST Profile Form
   const [gstForm, setGstForm] = useState<GstSettings>({
@@ -259,7 +228,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     bank_branch: "",
     upi_id: "",
   });
-  gstFormRef.current = gstForm;
 
   useEffect(() => {
     api.getAuthState().then(setAuthState).catch(() => {});
@@ -269,15 +237,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       .getGstSettings()
       .then((res) => {
         if (res) {
-          const clean = sanitizeGstSettings(res, settings || undefined);
-          setGstForm(clean);
-          lastSavedGstRef.current = clean;
+          setGstForm(sanitizeGstSettings(res, settings || undefined));
         }
       })
       .catch(console.error);
-    return () => {
-      if (businessAutoSaveTimerRef.current) clearTimeout(businessAutoSaveTimerRef.current);
-    };
   }, []);
 
   // Manage Money Modal State
@@ -527,17 +490,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     if (gstSettings) {
       setGstForm(gstSettings);
-      lastSavedGstRef.current = gstSettings;
     }
   }, [gstSettings]);
 
   useEffect(() => {
     if (settings) {
-      lastSavedSettingsRef.current = settings;
-      if (skipNextSettingsSyncRef.current) {
-        skipNextSettingsSyncRef.current = false;
-        return;
-      }
       setFormData({
         ...settings,
         opening_cash: settings.opening_cash ?? 0,
@@ -583,65 +540,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     loadBackups();
   }, []);
 
-  // Auto-save ONLY business profile input fields (debounced 900ms).
-  // Merges strictly those fields onto lastSavedSettingsRef so unsubmitted edits
-  // in other Settings sections are never silently saved.
-  const scheduleBusinessAutoSave = () => {
-    if (businessAutoSaveTimerRef.current) {
-      clearTimeout(businessAutoSaveTimerRef.current);
-    }
-    businessAutoSaveTimerRef.current = setTimeout(async () => {
-      const base = lastSavedSettingsRef.current;
-      const latest = formDataRef.current;
-      if (!base) return;
-      if (!latest.business_name.trim()) return;
-      try {
-        setAutoSaving(true);
-        const merged: Settings = {
-          ...base,
-          business_name: latest.business_name,
-          tagline: latest.tagline,
-          address: latest.address,
-          phone: latest.phone,
-          email: latest.email,
-          tax_id: latest.tax_id,
-        };
-        const updated = await api.saveSettings(merged);
-        lastSavedSettingsRef.current = updated;
-        if (merged.currency_code === "INR" && lastSavedGstRef.current) {
-          const baseGst = lastSavedGstRef.current;
-          const upperTaxId = (merged.tax_id || "").trim().toUpperCase();
-          const stateCode = upperTaxId.slice(0, 2);
-          const foundState = INDIAN_STATES.find((s) => s.code === stateCode);
-          const syncedGst = sanitizeGstSettings(
-            {
-              ...baseGst,
-              gstin: upperTaxId || baseGst.gstin,
-              state_code: foundState ? stateCode : baseGst.state_code,
-              state_name: foundState ? foundState.name : baseGst.state_name,
-              pan: upperTaxId.length >= 12 ? upperTaxId.slice(2, 12) : baseGst.pan,
-              legal_name: !legalNameDirtyRef.current ? merged.business_name : baseGst.legal_name,
-              trade_name: !tradeNameDirtyRef.current ? merged.business_name : baseGst.trade_name,
-            },
-            updated
-          );
-          await gstApi.saveGstSettings(syncedGst);
-          lastSavedGstRef.current = syncedGst;
-        }
-        skipNextSettingsSyncRef.current = true;
-        onSettingsUpdated(updated);
-        setSaveSuccessText("Business details auto-saved to local database");
-        setSaveSuccess(true);
-        toast({ message: "Changes saved automatically", type: "success" });
-        setTimeout(() => setSaveSuccess(false), 2600);
-      } catch (err) {
-        console.error("Business auto-save failed:", err);
-      } finally {
-        setAutoSaving(false);
-      }
-    }, 900);
-  };
-
   const handleToggleTourButton = (next: boolean) => {
     setShowTourButton(next);
     try {
@@ -649,7 +547,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {}
     window.dispatchEvent(new CustomEvent("lynterminal_tour_btn_updated", { detail: next }));
     toast({
-      message: next ? "Changes saved — Tour button enabled on top bar" : "Changes saved — Tour button hidden from top bar",
+      message: next ? "Tour button shown on top bar" : "Tour button hidden from top bar",
       type: "success",
     });
   };
@@ -668,10 +566,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (businessAutoSaveTimerRef.current) {
-      clearTimeout(businessAutoSaveTimerRef.current);
-      businessAutoSaveTimerRef.current = null;
-    }
     const cleanCustom1 = (formData.custom_payment_1_name || "").trim() || "UPI";
     const cleanCustom2 = (formData.custom_payment_2_name || "").trim() || "Bank Transfer";
     const reservedTender = /^(cash|credit|credit card|udhaar|udhar|split)$/i;
@@ -737,18 +631,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setTradeNameDirty(false);
       }
       setFormData(updated);
-      lastSavedSettingsRef.current = updated;
-      if (formData.currency_code === "INR") {
-        lastSavedGstRef.current = sanitizeGstSettings(
-          {
-            ...gstForm,
-            gstin: gstForm.gstin.trim() || (payload.tax_id || "").trim().toUpperCase(),
-            legal_name: !legalNameDirty ? payload.business_name : gstForm.legal_name,
-            trade_name: !tradeNameDirty ? payload.business_name : gstForm.trade_name,
-          },
-          updated
-        );
-      }
       onSettingsUpdated(updated);
       setSaveSuccessText("Changes saved successfully to local SQLite database");
       setSaveSuccess(true);
@@ -924,9 +806,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <h2 className="text-sm font-semibold text-[#1D1D1F]">
               Store Profile & Branding
             </h2>
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-              {autoSaving ? "Saving..." : "Auto-saves"}
-            </span>
           </div>
           {renderSectionSaveButton("Save")}
         </div>
@@ -1024,7 +903,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ? nextName
                       : prevGst.trade_name,
                 }));
-                scheduleBusinessAutoSave();
               }}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
@@ -1037,10 +915,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               type="text"
               value={formData.tagline}
-              onChange={(e) => {
-                setFormData({ ...formData, tagline: e.target.value });
-                scheduleBusinessAutoSave();
-              }}
+              onChange={(e) => setFormData({ ...formData, tagline: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
           </div>
@@ -1054,10 +929,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               type="text"
               value={formData.address}
-              onChange={(e) => {
-                setFormData({ ...formData, address: e.target.value });
-                scheduleBusinessAutoSave();
-              }}
+              onChange={(e) => setFormData({ ...formData, address: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
           </div>
@@ -1069,10 +941,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               type="text"
               value={formData.phone}
-              onChange={(e) => {
-                setFormData({ ...formData, phone: e.target.value });
-                scheduleBusinessAutoSave();
-              }}
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
           </div>
@@ -1099,7 +968,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     pan: upper.length >= 12 ? upper.slice(2, 12) : prev.pan,
                   }));
                 }
-                scheduleBusinessAutoSave();
               }}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-mono font-medium focus:outline-none focus:border-black"
             />
@@ -1115,10 +983,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="email"
               placeholder="billing@store.com"
               value={formData.email || ""}
-              onChange={(e) => {
-                setFormData({ ...formData, email: e.target.value });
-                scheduleBusinessAutoSave();
-              }}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs font-medium focus:outline-none focus:border-black"
             />
           </div>
@@ -1153,18 +1018,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-3 shrink-0">
-          <label className="inline-flex items-center gap-2 cursor-pointer">
-            <span className="text-xs font-semibold text-[#1D1D1F]">
+          <div className="inline-flex items-center gap-2">
+            <span id="tour-btn-toggle-label" className="text-xs font-semibold text-[#1D1D1F]">
               {showTourButton ? "Shown" : "Hidden"}
             </span>
-            <input
-              type="checkbox"
-              checked={showTourButton}
-              onChange={(e) => handleToggleTourButton(e.target.checked)}
-              className="sr-only peer"
-            />
-            <div className="relative w-11 h-6 bg-black/[0.15] rounded-full peer peer-checked:bg-[#132340] after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:after:translate-x-full"></div>
-          </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showTourButton}
+              aria-labelledby="tour-btn-toggle-label"
+              onClick={() => handleToggleTourButton(!showTourButton)}
+              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#132340] ${
+                showTourButton ? "bg-[#132340]" : "bg-black/[0.15]"
+              }`}
+            >
+              <span
+                className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                  showTourButton ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent("lynterminal_start_tour"))}
@@ -1360,55 +1234,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {/* Apple Styled Toggle Switch */}
             <div className="flex items-center gap-2.5 shrink-0">
             <div data-tour="settings-gst-toggle" className="flex items-center gap-2.5 rounded-full px-2.5 py-1.5 bg-white">
-              <span className="text-xs font-semibold text-[#1D1D1F]">
+              <span id="gst-toggle-label" className="text-xs font-semibold text-[#1D1D1F]">
                 {gstForm.is_enabled ? "Enabled" : "Disabled"}
               </span>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={gstForm.is_enabled}
-                  onChange={async (e) => {
-                    const val = e.target.checked;
-                    const updatedGst = { ...gstForm, is_enabled: val };
+              <button
+                type="button"
+                role="switch"
+                aria-checked={gstForm.is_enabled}
+                aria-labelledby="gst-toggle-label"
+                onClick={async () => {
+                  const val = !gstForm.is_enabled;
+                  const updatedGst = { ...gstForm, is_enabled: val };
+                  try {
+                    const nextSettings: Settings = val
+                      ? {
+                          ...formData,
+                          tax_preset: "INDIA_GST",
+                          tax_name: "GST",
+                          default_tax_rate: formData.default_tax_rate > 0 ? formData.default_tax_rate : 18,
+                          tax_mode: "INCLUSIVE",
+                          show_tax_on_invoice: true,
+                        }
+                      : { ...formData, tax_preset: "NO_TAX", tax_name: "Tax", default_tax_rate: 0, show_tax_on_invoice: false };
+                    const savedSettings = await api.saveSettings(nextSettings);
                     try {
-                      const nextSettings: Settings = val
-                        ? {
-                            ...formData,
-                            tax_preset: "INDIA_GST",
-                            tax_name: "GST",
-                            default_tax_rate: formData.default_tax_rate > 0 ? formData.default_tax_rate : 18,
-                            tax_mode: "INCLUSIVE",
-                            show_tax_on_invoice: true,
-                          }
-                        : { ...formData, tax_preset: "NO_TAX", tax_name: "Tax", default_tax_rate: 0, show_tax_on_invoice: false };
-                      const savedSettings = await api.saveSettings(nextSettings);
-                      try {
-                        await gstApi.saveGstSettings(sanitizeGstSettings(updatedGst, savedSettings));
-                      } catch (error) {
-                        window.location.reload();
-                        throw new Error(`Tax settings saved, but GST settings failed: ${String(error)}`);
-                      }
-                      setFormData(savedSettings);
-                      lastSavedSettingsRef.current = savedSettings;
-                      setGstForm(updatedGst);
-                      lastSavedGstRef.current = sanitizeGstSettings(updatedGst, savedSettings);
-                      setSaveSuccessText(val ? "Changes saved — India GST mode enabled" : "Changes saved — India GST mode disabled");
-                      setSaveSuccess(true);
-                      setTimeout(() => setSaveSuccess(false), 2600);
-                      toast({
-                        message: val ? "Changes saved — India GST mode enabled" : "Changes saved — India GST mode disabled",
-                        type: "success",
-                      });
-                      skipNextSettingsSyncRef.current = true;
-                      onSettingsUpdated(savedSettings);
-                    } catch (err) {
-                      alert({ title: "GST Update Failed", message: String(err), type: "error" });
+                      await gstApi.saveGstSettings(sanitizeGstSettings(updatedGst, savedSettings));
+                    } catch (error) {
+                      window.location.reload();
+                      throw new Error(`Tax settings saved, but GST settings failed: ${String(error)}`);
                     }
-                  }}
-                  className="sr-only peer"
+                    setFormData(savedSettings);
+                    setGstForm(updatedGst);
+                    setSaveSuccessText(val ? "Changes saved — India GST mode enabled" : "Changes saved — India GST mode disabled");
+                    setSaveSuccess(true);
+                    setTimeout(() => setSaveSuccess(false), 2600);
+                    toast({
+                      message: val ? "Changes saved — India GST mode enabled" : "Changes saved — India GST mode disabled",
+                      type: "success",
+                    });
+                    onSettingsUpdated(savedSettings);
+                  } catch (err) {
+                    alert({ title: "GST Update Failed", message: String(err), type: "error" });
+                  }
+                }}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF9500] ${
+                  gstForm.is_enabled ? "bg-[#FF9500]" : "bg-black/[0.15]"
+                }`}
+              >
+                <span
+                  className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                    gstForm.is_enabled ? "translate-x-5" : "translate-x-0"
+                  }`}
                 />
-                  <div className="w-11 h-6 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-transform peer-checked:bg-[#FF9500]"></div>
-              </label>
+              </button>
             </div>
             {renderSectionSaveButton("Save")}
             </div>
