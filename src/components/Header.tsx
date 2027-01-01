@@ -143,7 +143,7 @@ export const Header: React.FC<HeaderProps> = ({
         </button>
 
         {update.available && (
-          <button type="button" onClick={onOpenNotifications} title={`LynTerminal ${update.version} is available`} aria-label={`Update Available: LynTerminal ${update.version}. Open notifications`} className="inline-flex items-center gap-1.5 rounded-full border border-blue-200/70 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#0071E3] hover:bg-blue-100 transition-colors">
+          <button type="button" onClick={onOpenNotifications} title={`LynTerminal ${update.version} is available`} aria-label={`Update Available: LynTerminal ${update.version}. Open notifications`} className="inline-flex items-center gap-1.5 rounded-full border border-blue-200/70 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-[#132340] hover:bg-blue-100 transition-colors">
             <ArrowUpCircle className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Update Available</span>
           </button>
@@ -165,7 +165,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         <button
           onClick={onOpenQuickSale}
-          className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition apple-press cursor-pointer whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition apple-press cursor-pointer whitespace-nowrap shrink-0"
           title="Open Register (F2)"
         >
           <Plus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />

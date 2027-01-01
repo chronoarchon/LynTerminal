@@ -6,7 +6,7 @@ import { paise } from "../../utils/ledger";
 
 export const field = "block mt-1 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-2.5 py-2 text-xs font-normal text-neutral-900 focus:border-blue-500 disabled:bg-neutral-100";
 export const action = "rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50";
-export const primary = "rounded-xl bg-[#0071E3] px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50";
+export const primary = "rounded-xl bg-[#132340] px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50";
 export const card = "rounded-2xl border border-black/[0.07] bg-white p-4 shadow-xs space-y-3";
 
 export function DateField({ label, value, onChange, min }: {

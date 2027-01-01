@@ -1067,7 +1067,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
             type="button"
             onClick={() => switchBillMode("PURCHASE")}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-              gstBillMode === "PURCHASE" ? "bg-white text-[#0071E3] shadow-xs" : "text-[#6E6E73]"
+              gstBillMode === "PURCHASE" ? "bg-white text-[#132340] shadow-xs" : "text-[#6E6E73]"
             }`}
           >
             Purchase Voucher / ITC (F9)
@@ -1125,10 +1125,10 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               }));
               setShowQuickAddModal(true);
             }}
-            className="px-3 py-2 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
+            className="px-3 py-2 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{gstBillMode === "PURCHASE" ? "Add Product" : "+ Product"}</span>
+            <span>{gstBillMode === "PURCHASE" ? "Add Product" : "Product"}</span>
           </button>
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
@@ -1138,7 +1138,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 onClick={() => setSelectedCategory(cat)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                   selectedCategory === cat
-                    ? "bg-[#0071E3] text-white shadow-xs"
+                    ? "bg-[#132340] text-white shadow-xs"
                     : "bg-white border border-black/[0.08] text-neutral-600 hover:bg-neutral-100"
                 }`}
               >
@@ -1331,7 +1331,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                         setShowHeldMenu(false);
                         toast({ message: `Recalled GST bill for ${hb.label}`, type: "success" });
                       }}
-                      className="px-2 py-1 rounded-lg bg-[#0071E3] text-white text-[10px] font-semibold cursor-pointer"
+                      className="px-2 py-1 rounded-lg bg-[#132340] text-white text-[10px] font-semibold cursor-pointer"
                     >
                       Recall
                     </button>
@@ -1359,7 +1359,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAddPartyModal(true)}
-                  className="text-[10px] font-bold text-[#0071E3] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                  className="text-[10px] font-bold text-[#132340] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                 >
                   <UserPlus className="w-3 h-3" />
                   <span>{gstBillMode === "PURCHASE" ? "+ Supplier" : "+ Customer"}</span>
@@ -1559,7 +1559,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                         onClick={() => updateTaxRate(idx, slab)}
                         className={`px-1.5 py-0.5 rounded font-bold cursor-pointer transition ${
                           line.tax_rate === slab
-                            ? "bg-[#0071E3] text-white"
+                            ? "bg-[#132340] text-white"
                             : "text-neutral-500 hover:text-black"
                         }`}
                       >
@@ -1619,7 +1619,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 onClick={() => setPaymentType("CASH")}
                 className={`py-1.5 rounded-lg font-bold flex flex-col items-center gap-0.5 transition cursor-pointer ${
                   paymentType === "CASH"
-                    ? "bg-[#0071E3] text-white shadow-xs"
+                    ? "bg-[#132340] text-white shadow-xs"
                     : "bg-white border border-black/[0.08] text-neutral-600 hover:bg-neutral-100"
                 }`}
               >
@@ -1632,7 +1632,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 onClick={() => setPaymentType("UPI")}
                 className={`py-1.5 rounded-lg font-bold flex flex-col items-center gap-0.5 transition cursor-pointer ${
                   paymentType === "UPI"
-                    ? "bg-[#0071E3] text-white shadow-xs"
+                    ? "bg-[#132340] text-white shadow-xs"
                     : "bg-white border border-black/[0.08] text-neutral-600 hover:bg-neutral-100"
                 }`}
               >
@@ -1696,7 +1696,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                 }}
                 className={`text-[11px] font-semibold py-1 px-2 rounded-lg transition cursor-pointer ${
                   paymentType === "SPLIT"
-                    ? "bg-[#0071E3] text-white shadow-xs"
+                    ? "bg-[#132340] text-white shadow-xs"
                     : "text-neutral-500 hover:text-black bg-white border border-black/[0.08]"
                 }`}
               >
@@ -1724,7 +1724,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   }}
                   className={`w-28 px-2 py-1 rounded-lg border bg-white text-right font-mono font-bold focus:outline-none ${
                     splitValidation.isValid
-                      ? "border-black/[0.12] focus:border-[#0071E3]"
+                      ? "border-black/[0.12] focus:border-[#132340]"
                       : "border-rose-400 focus:border-rose-500 text-rose-700"
                   }`}
                 />
@@ -1746,7 +1746,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                   }}
                   className={`w-28 px-2 py-1 rounded-lg border bg-white text-right font-mono font-bold focus:outline-none ${
                     splitValidation.isValid
-                      ? "border-black/[0.12] focus:border-[#0071E3]"
+                      ? "border-black/[0.12] focus:border-[#132340]"
                       : "border-rose-400 focus:border-rose-500 text-rose-700"
                   }`}
                 />
@@ -1880,7 +1880,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               />
               <div className="absolute right-1 top-1/2 -translate-y-1/2 flex rounded-md border border-black/[0.08] overflow-hidden text-[9px] bg-white">
                 {(["AMOUNT", "PERCENT"] as const).map((mode) => (
-                  <button key={mode} type="button" aria-pressed={billDiscountMode === mode} onClick={() => setBillDiscountMode(mode)} className={`px-1.5 py-0.5 font-semibold ${billDiscountMode === mode ? "bg-[#0071E3] text-white" : "text-neutral-500"}`}>
+                  <button key={mode} type="button" aria-pressed={billDiscountMode === mode} onClick={() => setBillDiscountMode(mode)} className={`px-1.5 py-0.5 font-semibold ${billDiscountMode === mode ? "bg-[#132340] text-white" : "text-neutral-500"}`}>
                     {mode === "AMOUNT" ? "₹" : "%"}
                   </button>
                 ))}
@@ -1904,7 +1904,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                     </label>
                     <button type="button" aria-label="Remove delivery charge" onClick={() => { setDeliveryChargeAmount(0); setShowDeliveryChargeInput(false); }} className="text-neutral-500 text-xs px-1">×</button>
                   </div>
-                ) : <button type="button" onClick={() => setShowDeliveryChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#0071E3]">+ {settings.delivery_charge_label || "Delivery Charge"}</button>
+                ) : <button type="button" onClick={() => setShowDeliveryChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#132340]">+ {settings.delivery_charge_label || "Delivery Charge"}</button>
               )}
               {settings.enable_custom_charge && (
                 showCustomChargeInput ? (
@@ -1914,7 +1914,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
                     </label>
                     <button type="button" aria-label="Remove custom charge" onClick={() => { setCustomChargeAmount(0); setShowCustomChargeInput(false); }} className="text-neutral-500 text-xs px-1">×</button>
                   </div>
-                ) : <button type="button" onClick={() => setShowCustomChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#0071E3]">+ {settings.custom_charge_label || "Service Charge"}</button>
+                ) : <button type="button" onClick={() => setShowCustomChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#132340]">+ {settings.custom_charge_label || "Service Charge"}</button>
               )}
             </div>
           )}
@@ -2013,7 +2013,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               className={`w-full py-3 rounded-xl text-white text-xs font-bold shadow-md transition apple-press cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50 ${
                 licenseStatus?.is_expired
                   ? "bg-rose-600 hover:bg-rose-700"
-                  : "bg-[#0071E3] hover:bg-[#0077ED]"
+                  : "bg-[#132340] hover:bg-[#1B3159]"
               }`}
             >
               {licenseStatus?.is_expired ? (
@@ -2096,7 +2096,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowQuickAddModal(false)} className="px-4 py-2 rounded-xl border border-black/10 font-semibold cursor-pointer">Cancel</button>
-                <button type="submit" disabled={isQuickAdding} className="px-4 py-2 rounded-xl bg-[#0071E3] text-white font-semibold cursor-pointer disabled:opacity-50">
+                <button type="submit" disabled={isQuickAdding} className="px-4 py-2 rounded-xl bg-[#132340] text-white font-semibold cursor-pointer disabled:opacity-50">
                   {isQuickAdding ? "Adding..." : "Create & Add"}
                 </button>
               </div>
@@ -2152,7 +2152,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
               <label className="block">Address<textarea rows={2} className="mt-1 w-full rounded-lg border border-black/15 px-3 py-2" value={newPartyForm.address} onChange={(e) => setNewPartyForm({ ...newPartyForm, address: e.target.value })} /></label>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowAddPartyModal(false)} className="px-4 py-2 rounded-xl border border-black/10 font-semibold cursor-pointer">Cancel</button>
-                <button type="submit" disabled={isSavingParty} className="px-4 py-2 rounded-xl bg-[#0071E3] text-white font-semibold cursor-pointer disabled:opacity-50">
+                <button type="submit" disabled={isSavingParty} className="px-4 py-2 rounded-xl bg-[#132340] text-white font-semibold cursor-pointer disabled:opacity-50">
                   {isSavingParty ? "Saving..." : "Save Party"}
                 </button>
               </div>

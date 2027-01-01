@@ -152,7 +152,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                 key={step}
                 className={`h-1.5 rounded-full transition-all duration-300 ${
                   currentStep === step
-                    ? "w-6 bg-[#0071E3]"
+                    ? "w-6 bg-[#132340]"
                     : currentStep > step
                     ? "w-2.5 bg-emerald-500"
                     : "w-2 bg-black/10"
@@ -168,7 +168,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
           {currentStep === 1 && (
             <div className="space-y-5">
               <div>
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0071E3] mb-1">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#132340] mb-1">
                   <Store className="w-3.5 h-3.5" />
                   <span>Workspace Setup</span>
                 </div>
@@ -202,7 +202,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                     }}
                     onKeyDown={(e) => e.key === "Enter" && handleStep1Next()}
                     placeholder={windowsOnly ? "e.g. Bharat Retail & Mart" : "e.g. Apex Global Trading"}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.1] bg-[#FAFAFC] focus:bg-white text-sm font-medium text-black placeholder-neutral-400 outline-none focus:border-[#0071E3] focus:ring-2 focus:ring-[#0071E3]/15 transition"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.1] bg-[#FAFAFC] focus:bg-white text-sm font-medium text-black placeholder-neutral-400 outline-none focus:border-[#132340] focus:ring-2 focus:ring-[#132340]/15 transition"
                   />
                 </div>
 
@@ -215,7 +215,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                     value={businessTagline}
                     onChange={(e) => setBusinessTagline(e.target.value)}
                     placeholder="e.g. Retail & Wholesale Store"
-                    className="w-full px-3.5 py-2 rounded-xl border border-black/[0.1] bg-[#FAFAFC] focus:bg-white text-xs text-black placeholder-neutral-400 outline-none focus:border-[#0071E3] transition"
+                    className="w-full px-3.5 py-2 rounded-xl border border-black/[0.1] bg-[#FAFAFC] focus:bg-white text-xs text-black placeholder-neutral-400 outline-none focus:border-[#132340] transition"
                   />
                 </div>
 
@@ -226,7 +226,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
 
                   {windowsOnly ? (
                     <>
-                      <div className="flex items-center justify-between p-3 rounded-xl border border-[#0071E3]/30 bg-[#0071E3]/6">
+                      <div className="flex items-center justify-between p-3 rounded-xl border border-[#132340]/30 bg-[#132340]/6">
                         <div className="flex items-center gap-2.5">
                           <span className="w-8 h-8 rounded-lg bg-white border border-black/[0.08] flex items-center justify-center font-mono font-bold text-sm text-black">
                             ₹
@@ -246,11 +246,11 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                       <div className="space-y-2 rounded-xl border border-black/[0.08] bg-[#FAFAFC] p-3">
                         <p className="text-xs font-semibold text-neutral-800">Is your business registered for GST?</p>
                         <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-white p-2.5 text-xs">
-                          <input type="radio" checked={gstRegistered} onChange={() => setGstRegistered(true)} className="mt-0.5 accent-[#0071E3]" />
+                          <input type="radio" checked={gstRegistered} onChange={() => setGstRegistered(true)} className="mt-0.5 accent-[#132340]" />
                           <span><strong>Yes, GST registered</strong><span className="mt-0.5 block text-[10px] text-neutral-500">Enable GST billing and reports, including GST POS. You can still use Standard POS.</span></span>
                         </label>
                         <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-white p-2.5 text-xs">
-                          <input type="radio" checked={!gstRegistered} onChange={() => setGstRegistered(false)} className="mt-0.5 accent-[#0071E3]" />
+                          <input type="radio" checked={!gstRegistered} onChange={() => setGstRegistered(false)} className="mt-0.5 accent-[#132340]" />
                           <span><strong>No, not GST registered</strong><span className="mt-0.5 block text-[10px] text-neutral-500">Use simple Standard POS bills with no GST charged or displayed. GST POS starts disabled; you can enable it later in Settings.</span></span>
                         </label>
                       </div>
@@ -269,7 +269,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                               onClick={() => selectCurrency(item.code)}
                               className={`py-2 px-2.5 rounded-xl border text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
                                 active
-                                  ? "border-[#0071E3] bg-[#0071E3]/8 text-[#0071E3] shadow-2xs"
+                                  ? "border-[#132340] bg-[#132340]/8 text-[#132340] shadow-2xs"
                                   : "border-black/[0.08] bg-[#FAFAFC] text-neutral-700 hover:bg-neutral-100"
                               }`}
                             >
@@ -366,7 +366,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                   <p>
                     Your business data stays on this computer. Keep regular backups. LynTerminal prepares GST invoices and reports but does not file returns or generate IRNs; review filings with your GST adviser.
                   </p>
-                  <div className="flex flex-wrap gap-3 pt-0.5 font-medium text-[#0071E3]">
+                  <div className="flex flex-wrap gap-3 pt-0.5 font-medium text-[#132340]">
                     <button type="button" onClick={() => void openExternalUrl("https://wintershogun.tech/legal/eula")} className="hover:underline cursor-pointer">EULA</button>
                     <button type="button" onClick={() => void openExternalUrl("https://wintershogun.tech/legal/terms")} className="hover:underline cursor-pointer">Terms</button>
                     <button type="button" onClick={() => void openExternalUrl("https://wintershogun.tech/legal/privacy")} className="hover:underline cursor-pointer">Privacy</button>
@@ -383,7 +383,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                 <p>
                   LynTerminal is provided <strong>&ldquo;AS IS&rdquo;</strong> without warranty. WinterShogun Tech and developers are not liable for software bugs, data loss, hardware failures, or tax/GST penalties. You are <strong>100% responsible</strong> for off-device database backups and verifying all GST/statutory filings with a Chartered Accountant.
                 </p>
-                <div className="flex flex-wrap gap-3 pt-0.5 font-semibold text-[#0071E3]">
+                <div className="flex flex-wrap gap-3 pt-0.5 font-semibold text-[#132340]">
                   <button
                     type="button"
                     onClick={() => void openExternalUrl("https://wintershogun.tech/legal/eula")}
@@ -416,7 +416,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                   type="checkbox"
                   checked={privacyAgreed}
                   onChange={(e) => setPrivacyAgreed(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded accent-[#0071E3] cursor-pointer"
+                  className="mt-0.5 h-4 w-4 rounded accent-[#132340] cursor-pointer"
                 />
                 <span>
                   I accept the <strong className="text-black">AS IS EULA &amp; Terms</strong> and confirm that I am solely responsible for local SQLite backups, hardware, and statutory tax/GST filings.
@@ -448,7 +448,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
               <button
                 type="button"
                 onClick={handleStep1Next}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-sm transition active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-sm transition active:scale-95 cursor-pointer"
               >
                 <span>Continue</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -460,7 +460,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = ({
                 type="button"
                 disabled={isSubmitting || (!windowsOnly && !privacyAgreed)}
                 onClick={handleFinalLaunch}
-                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>{isSubmitting ? "Launching..." : "Launch Terminal"}</span>

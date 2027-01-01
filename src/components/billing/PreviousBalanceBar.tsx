@@ -46,7 +46,7 @@ export const PreviousBalanceBar: React.FC<PreviousBalanceBarProps> = ({
             onClick={() => onToggleInclude(!includePrevious)}
             className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
               includePrevious
-                ? "bg-[#0071E3] text-white"
+                ? "bg-[#132340] text-white"
                 : "bg-white border border-amber-300 text-amber-950 hover:bg-amber-100"
             }`}
           >

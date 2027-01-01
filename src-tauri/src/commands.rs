@@ -7795,27 +7795,17 @@ pub fn create_purchase_return_internal(
                 [it_id], |r| r.get(0),
             ).map_err(|e| e.to_string())?;
             if is_service { continue; }
-            let (prev_stock, prev_cost): (f64, f64) = tx
+            let (_prev_stock, prev_cost): (f64, f64) = tx
                 .query_row(
                     "SELECT stock_quantity, purchase_price FROM items WHERE id = ?1",
                     params![it_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(|e| e.to_string())?;
-            let returned_taxable = if resolved_rcm {
-                line_totals[idx]
-            } else if is_inclusive && (it.unit_price - prev_cost).abs() > 0.01 {
-                line_tot / (1.0 + it.tax_rate.max(0.0) / 100.0)
-            } else {
-                (it.unit_price * it.quantity * (1.0 - it.discount_percent / 100.0)).max(0.0)
-            };
-            let rem_stock = (prev_stock - it.quantity).max(0.0);
-            let next_cost = if rem_stock > 0.0001 {
-                let rem_val = (prev_stock * prev_cost - returned_taxable).max(0.0);
-                ((rem_val / rem_stock) * 100.0).round() / 100.0
-            } else {
-                prev_cost
-            };
+            // Preserve current WAC when returning stock (remove units at carrying cost prev_cost,
+            // never at a different return invoice unit price).
+            let _ = (resolved_rcm, is_inclusive, line_tot, line_totals[idx]);
+            let next_cost = prev_cost;
             let updated = tx.execute(
                 "UPDATE items SET stock_quantity = stock_quantity - ?1, purchase_price = ?3 WHERE id = ?2 AND stock_quantity + 0.0001 >= ?1",
                 params![it.quantity, it_id, next_cost],

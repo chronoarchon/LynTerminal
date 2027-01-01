@@ -421,7 +421,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           {activeSubTab === "EXPENSES" ? (
             <button
               onClick={handleOpenAdd}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-xs transition apple-press cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-xs transition apple-press cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Record Expense</span>
@@ -429,7 +429,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           ) : (
             <button
               onClick={() => setIsAddBillModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-xs transition apple-press cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-xs transition apple-press cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Monthly Bill</span>
@@ -702,7 +702,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   <button
                     onClick={() => handleOpenPayBill(bill)}
                     disabled={bill.status === "PAID"}
-                    className="px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"
                   >
                     {bill.status === "PAID" ? "Paid" : "Pay Bill"}
                   </button>
@@ -898,7 +898,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmittingExpense}
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
                   {isSubmittingExpense ? "Saving..." : editingExpense ? "Save Expense" : "Record Expense"}
                 </button>
@@ -1035,7 +1035,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmittingPayment}
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
                   {isSubmittingPayment ? "Paying..." : "Record Payment"}
                 </button>
@@ -1159,7 +1159,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
                   Save Bill
                 </button>

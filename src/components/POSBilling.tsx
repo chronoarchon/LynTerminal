@@ -399,6 +399,10 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     setIsSplitPayment(false);
     setSplitCash("");
     setSplitCard("");
+    setPaymentMethod("CASH");
+    setIsHalfCredit(false);
+    setCreditPaidAmount("");
+    setCreditPaidMethod("CASH");
   };
 
   // Tax calculations (per-item tax_rate aware, purchase-safe, no double-discount)
@@ -494,13 +498,18 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     taxAmount = roundCurrency(totalAmount - (displaySubtotal - effectiveDiscount), decimals);
   }
 
-  const tenderedNum = tenderedAmount.trim() === "" ? totalAmount : Number(tenderedAmount);
-  const changeDue = Math.max(0, (Number.isFinite(tenderedNum) ? tenderedNum : 0) - totalAmount);
+  const partyBalLive = accountBalance(parties.find((p) => p.id === selectedPartyId), invoices);
+  const prevAddedLive = billMode === "SALE" && includePreviousBalance ? partyBalLive.previous : 0;
+  const advAppliedLive = billMode === "SALE" && applyAdvanceCredit ? Math.min(roundCurrency(totalAmount, decimals), partyBalLive.advance) : 0;
+  const collectibleTotal = roundCurrency(Math.max(0, roundCurrency(totalAmount, decimals) + prevAddedLive - advAppliedLive), decimals);
+
+  const tenderedNum = tenderedAmount.trim() === "" ? collectibleTotal : Number(tenderedAmount);
+  const changeDue = Math.max(0, (Number.isFinite(tenderedNum) ? tenderedNum : 0) - collectibleTotal);
   const roundedBillTotal = roundCurrency(totalAmount, decimals);
   const splitValidation = useMemo(
     () =>
-      validateSplitTender(splitCash, splitCard, roundedBillTotal, formatCurrency, decimals),
-    [splitCash, splitCard, roundedBillTotal, formatCurrency, decimals]
+      validateSplitTender(splitCash, splitCard, collectibleTotal, formatCurrency, decimals),
+    [splitCash, splitCard, collectibleTotal, formatCurrency, decimals]
   );
 
   // Rebalance split amounts automatically whenever cart total changes
@@ -719,7 +728,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             title: "Invalid Split Tender",
             message:
               splitValidation.error ||
-              `Cash + Card/Wallet must equal ${formatCurrency(roundedBillTotal)}.`,
+              `Cash + Card/Wallet must equal ${formatCurrency(collectibleTotal)}.`,
             type: "warning",
           });
           setIsSubmitting(false);
@@ -733,11 +742,11 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           decimals
         );
       } else if (paymentMethod === "CARD") {
-        paymentMethodDesc = isPurchase ? "Bank Wire" : "Card";
+        paymentMethodDesc = "Card";
       } else if (paymentMethod === "CUSTOM_1") {
-        paymentMethodDesc = settings.custom_payment_1_name || "Custom 1";
+        paymentMethodDesc = settings.custom_payment_1_name?.trim() || "UPI";
       } else if (paymentMethod === "CUSTOM_2") {
-        paymentMethodDesc = settings.custom_payment_2_name || "Custom 2";
+        paymentMethodDesc = settings.custom_payment_2_name?.trim() || "Bank Transfer";
       } else if (paymentMethod === "CREDIT") {
         if (!selectedPartyId) {
           setShowAddCustomerModal(true);
@@ -1114,7 +1123,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             <ShoppingCart className="w-3.5 h-3.5" />
             <span>Ticket ({formatQuantity(totalCartCount)})</span>
             {totalCartCount > 0 && (
-              <span className="w-1.5 h-1.5 rounded-full bg-[#0071E3]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#132340]" />
             )}
           </button>
         </div>
@@ -1153,11 +1162,11 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               }));
               setShowQuickAddModal(true);
             }}
-            className="px-3 py-2 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs shrink-0 transition apple-press"
+            className="px-3 py-2 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold flex items-center gap-1.5 shadow-2xs shrink-0 transition apple-press"
             title="Add uncataloged product immediately"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>{billMode === "PURCHASE" ? "Add Product" : "+ Product"}</span>
+            <span>{billMode === "PURCHASE" ? "Add Product" : "Product"}</span>
           </button>
         </div>
 
@@ -1169,7 +1178,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               onClick={() => setSelectedCategory(cat)}
               className={`px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition apple-press ${
                 selectedCategory === cat
-                  ? "bg-[#0071E3] text-white shadow-2xs font-semibold"
+                  ? "bg-[#132340] text-white shadow-2xs font-semibold"
                   : "bg-white text-[#6E6E73] hover:text-[#1D1D1F] border border-black/[0.06]"
               }`}
             >
@@ -1205,7 +1214,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       )}
                     </span>
                     {inCart && (
-                      <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#0071E3] text-white text-[10px] font-bold">
+                      <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#132340] text-white text-[10px] font-bold">
                         {formatQuantity(inCart.quantity)}
                       </span>
                     )}
@@ -1255,7 +1264,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           <div className="lg:hidden fixed bottom-16 left-4 right-4 z-30">
             <button
               onClick={() => setMobileView("cart")}
-              className="w-full py-3 px-4 rounded-2xl bg-[#0071E3] hover:bg-[#0077ED] text-white shadow-xl flex items-center justify-between border border-white/10 apple-press"
+              className="w-full py-3 px-4 rounded-2xl bg-[#132340] hover:bg-[#1B3159] text-white shadow-xl flex items-center justify-between border border-white/10 apple-press"
             >
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-full bg-white/20 text-white text-xs font-bold flex items-center justify-center">
@@ -1454,7 +1463,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                           setShowHeldMenu(false);
                           appleToast({ message: `Recalled bill for ${hb.label}`, type: "success" });
                         }}
-                        className="px-2 py-1 rounded-lg bg-[#0071E3] text-white text-[10px] font-semibold cursor-pointer"
+                        className="px-2 py-1 rounded-lg bg-[#132340] text-white text-[10px] font-semibold cursor-pointer"
                       >
                         Recall
                       </button>
@@ -1523,7 +1532,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         }}
                         className={`w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-[#F5F5F7] flex justify-between items-center cursor-pointer ${
                           selectedPartyId === p.id
-                            ? "bg-[#0071E3] text-white font-bold"
+                            ? "bg-[#132340] text-white font-bold"
                             : "text-[#1D1D1F]"
                         }`}
                       >
@@ -1547,7 +1556,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             >
               <UserPlus className="w-3.5 h-3.5 text-black" />
               <span className="text-[11px] font-medium hidden sm:inline">
-                {billMode === "PURCHASE" ? "+ Supplier" : "+ Customer"}
+                {billMode === "PURCHASE" ? "Supplier" : "Customer"}
               </span>
               <span className="text-[11px] font-medium sm:hidden">+</span>
             </button>
@@ -1772,7 +1781,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       type="button"
                       aria-pressed={discountMode === mode}
                       onClick={() => setDiscountMode(mode)}
-                      className={`px-2 font-semibold ${discountMode === mode ? "bg-[#0071E3] text-white" : "bg-white text-[#6E6E73]"}`}
+                      className={`px-2 font-semibold ${discountMode === mode ? "bg-[#132340] text-white" : "bg-white text-[#6E6E73]"}`}
                     >
                       {mode === "AMOUNT" ? currency : "%"}
                     </button>
@@ -1798,7 +1807,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       </label>
                       <button type="button" aria-label="Remove delivery charge" onClick={() => { setDeliveryChargeAmount(0); setShowDeliveryChargeInput(false); }} className="text-[#86868B] text-xs px-1">×</button>
                     </div>
-                  ) : <button type="button" onClick={() => setShowDeliveryChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#0071E3]">+ {settings.delivery_charge_label || "Delivery Charge"}</button>
+                  ) : <button type="button" onClick={() => setShowDeliveryChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#132340]">+ {settings.delivery_charge_label || "Delivery Charge"}</button>
                 )}
                 {settings.enable_custom_charge && (
                   showCustomChargeInput ? (
@@ -1808,7 +1817,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       </label>
                       <button type="button" aria-label="Remove custom charge" onClick={() => { setCustomChargeAmount(0); setShowCustomChargeInput(false); }} className="text-[#86868B] text-xs px-1">×</button>
                     </div>
-                  ) : <button type="button" onClick={() => setShowCustomChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#0071E3]">+ {settings.custom_charge_label || "Service Charge"}</button>
+                  ) : <button type="button" onClick={() => setShowCustomChargeInput(true)} className="px-2 py-1 rounded-lg border border-black/[0.08] text-left text-[10px] font-semibold text-[#132340]">+ {settings.custom_charge_label || "Service Charge"}</button>
                 )}
               </div>
             )}
@@ -1824,7 +1833,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           {/* Payment Methods (enabled for both SALE and PURCHASE modes) */}
           {billMode !== "QUOTATION" && (
             <div className="space-y-2 pt-1">
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {/* Cash */}
                 <button
                   type="button"
@@ -1832,14 +1841,14 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     setPaymentMethod("CASH");
                     setIsSplitPayment(false);
                   }}
-                  className={`flex-1 min-w-[70px] py-2 px-1.5 rounded-xl border text-xs flex flex-col items-center gap-1 transition apple-press cursor-pointer ${
+                  className={`py-1.5 px-1 rounded-xl border text-xs flex flex-col items-center gap-0.5 transition apple-press cursor-pointer ${
                     paymentMethod === "CASH" && !isSplitPayment
-                      ? "bg-[#0071E3] hover:bg-[#0077ED] text-white border-[#0071E3] font-semibold shadow-xs"
+                      ? "bg-[#132340] hover:bg-[#1B3159] text-white border-[#132340] font-semibold shadow-xs"
                       : "bg-white text-[#6E6E73] hover:text-[#1D1D1F] border-black/[0.08] hover:bg-[#F5F5F7]"
                   }`}
                 >
                   <CurrencyIcon className="w-3.5 h-3.5" strokeWidth={2} />
-                  <span className="text-[11px] truncate">Cash</span>
+                  <span className="text-[10.5px] font-semibold truncate max-w-full">Cash</span>
                 </button>
 
                 {/* Card */}
@@ -1849,57 +1858,53 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     setPaymentMethod("CARD");
                     setIsSplitPayment(false);
                   }}
-                  className={`flex-1 min-w-[70px] py-2 px-1.5 rounded-xl border text-xs flex flex-col items-center gap-1 transition apple-press cursor-pointer ${
+                  className={`py-1.5 px-1 rounded-xl border text-xs flex flex-col items-center gap-0.5 transition apple-press cursor-pointer ${
                     paymentMethod === "CARD" && !isSplitPayment
-                      ? "bg-[#0071E3] hover:bg-[#0077ED] text-white border-[#0071E3] font-semibold shadow-xs"
+                      ? "bg-[#132340] hover:bg-[#1B3159] text-white border-[#132340] font-semibold shadow-xs"
                       : "bg-white text-[#6E6E73] hover:text-[#1D1D1F] border-black/[0.08] hover:bg-[#F5F5F7]"
                   }`}
                 >
                   <CreditCard className="w-3.5 h-3.5" />
-                  <span className="text-[11px] truncate">Card</span>
+                  <span className="text-[10.5px] font-semibold truncate max-w-full">Card</span>
                 </button>
 
-                {/* Custom Method 1 */}
-                {settings.custom_payment_1_enabled && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod("CUSTOM_1");
-                      setIsSplitPayment(false);
-                    }}
-                    className={`flex-1 min-w-[70px] py-2 px-1.5 rounded-xl border text-xs flex flex-col items-center gap-1 transition apple-press cursor-pointer ${
-                      paymentMethod === "CUSTOM_1" && !isSplitPayment
-                        ? "bg-[#0071E3] hover:bg-[#0077ED] text-white border-[#0071E3] font-semibold shadow-xs"
-                        : "bg-white text-[#6E6E73] hover:text-[#1D1D1F] border-black/[0.08] hover:bg-[#F5F5F7]"
-                    }`}
-                  >
-                    <Smartphone className="w-3.5 h-3.5" />
-                    <span className="text-[11px] truncate">
-                      {settings.custom_payment_1_name || "Custom 1"}
-                    </span>
-                  </button>
-                )}
+                {/* Custom Method 1 (Always On · Default: UPI) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod("CUSTOM_1");
+                    setIsSplitPayment(false);
+                  }}
+                  className={`py-1.5 px-1 rounded-xl border text-xs flex flex-col items-center gap-0.5 transition apple-press cursor-pointer ${
+                    paymentMethod === "CUSTOM_1" && !isSplitPayment
+                      ? "bg-[#132340] hover:bg-[#1B3159] text-white border-[#132340] font-semibold shadow-xs"
+                      : "bg-white text-[#6E6E73] hover:text-[#1D1D1F] border-black/[0.08] hover:bg-[#F5F5F7]"
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span className="text-[10.5px] font-semibold truncate max-w-full px-0.5" title={settings.custom_payment_1_name || "UPI"}>
+                    {settings.custom_payment_1_name || "UPI"}
+                  </span>
+                </button>
 
-                {/* Custom Method 2 */}
-                {settings.custom_payment_2_enabled && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod("CUSTOM_2");
-                      setIsSplitPayment(false);
-                    }}
-                    className={`flex-1 min-w-[70px] py-2 px-1.5 rounded-xl border text-xs flex flex-col items-center gap-1 transition apple-press cursor-pointer ${
-                      paymentMethod === "CUSTOM_2" && !isSplitPayment
-                        ? "bg-[#0071E3] hover:bg-[#0077ED] text-white border-[#0071E3] font-semibold shadow-xs"
-                        : "bg-white text-[#6E6E73] hover:text-[#1D1D1F] border-black/[0.08] hover:bg-[#F5F5F7]"
-                    }`}
-                  >
-                    <Building className="w-3.5 h-3.5" />
-                    <span className="text-[10.5px] font-semibold truncate max-w-full px-0.5" title={settings.custom_payment_2_name || "Custom 2"}>
-                      {settings.custom_payment_2_name || "Custom 2"}
-                    </span>
-                  </button>
-                )}
+                {/* Custom Method 2 (Always On · Default: Bank Transfer) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod("CUSTOM_2");
+                    setIsSplitPayment(false);
+                  }}
+                  className={`py-1.5 px-1 rounded-xl border text-xs flex flex-col items-center gap-0.5 transition apple-press cursor-pointer ${
+                    paymentMethod === "CUSTOM_2" && !isSplitPayment
+                      ? "bg-[#132340] hover:bg-[#1B3159] text-white border-[#132340] font-semibold shadow-xs"
+                      : "bg-white text-[#6E6E73] hover:text-[#1D1D1F] border-black/[0.08] hover:bg-[#F5F5F7]"
+                  }`}
+                >
+                  <Building className="w-3.5 h-3.5" />
+                  <span className="text-[10.5px] font-semibold truncate max-w-full px-0.5" title={settings.custom_payment_2_name || "Bank Transfer"}>
+                    {settings.custom_payment_2_name || "Bank Transfer"}
+                  </span>
+                </button>
               </div>
 
               {/* Cash Tender: Amount Received with Exact or Custom Option */}
@@ -1918,9 +1923,9 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     <div className="flex gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setTenderedAmount(totalAmount.toFixed(decimals))}
+                        onClick={() => setTenderedAmount(collectibleTotal.toFixed(decimals))}
                         className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition apple-press cursor-pointer border ${
-                          tenderedAmount === totalAmount.toFixed(decimals)
+                          tenderedAmount === collectibleTotal.toFixed(decimals)
                             ? "bg-[#18181B] text-white border-[#18181B] shadow-xs"
                             : "bg-[#F5F5F7] hover:bg-[#EBEBED] text-[#1D1D1F] border-black/[0.08]"
                         }`}
@@ -1931,7 +1936,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (tenderedAmount === totalAmount.toFixed(decimals)) {
+                          if (tenderedAmount === collectibleTotal.toFixed(decimals)) {
                             setTenderedAmount("");
                           }
                           cashInputRef.current?.focus();
@@ -1988,71 +1993,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 </div>
               )}
 
-              {/* Secondary Options: Split Tender, Credit & Receipt Preview */}
-              <div className="flex items-center justify-between pt-1.5 gap-2 border-t border-black/[0.04]">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !isSplitPayment;
-                      setIsSplitPayment(next);
-                      if (next) {
-                        if (paymentMethod === "CREDIT") {
-                          setPaymentMethod("CASH");
-                        }
-                        const init = createInitialSplit(roundedBillTotal, decimals);
-                        setSplitCash(init.cash);
-                        setSplitCard(init.card);
-                      }
-                    }}
-                    className={`text-[11px] font-medium transition cursor-pointer py-1 px-1.5 rounded-lg ${
-                      isSplitPayment ? "text-white font-semibold bg-[#0071E3]" : "text-[#86868B] hover:text-[#1D1D1F]"
-                    }`}
-                  >
-                    {isSplitPayment ? "✓ Split Tender" : "+ Split Tender"}
-                  </button>
-
-                  <span className="text-black/15">|</span>
-
-                  {/* Credit Button beside Split Tender */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (paymentMethod === "CREDIT") {
-                        setPaymentMethod("CASH");
-                      } else {
-                        setPaymentMethod("CREDIT");
-                        setIsSplitPayment(false);
-                        if (!selectedPartyId) {
-                          const targetType = billMode === "PURCHASE" ? "VENDOR" : "CUSTOMER";
-                          const matchingParties = parties.filter((p) => p.party_type === targetType);
-                          if (matchingParties.length === 0) {
-                            setShowAddCustomerModal(true);
-                          }
-                        }
-                      }
-                    }}
-                    className={`py-1 px-2.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition apple-press cursor-pointer border ${
-                      paymentMethod === "CREDIT" && !isSplitPayment
-                        ? "bg-[#0071E3] text-white border-[#0071E3] shadow-xs"
-                        : "bg-neutral-100 text-neutral-800 border-neutral-300 hover:bg-neutral-200"
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    <span>Credit</span>
-                  </button>
-                </div>
-
-                <label className="flex items-center gap-1.5 text-[11px] text-[#86868B] hover:text-[#1D1D1F] cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={previewAfterSale}
-                    onChange={(e) => handleTogglePreview(e.target.checked)}
-                    className="rounded text-[#0071E3] accent-[#0071E3] focus:ring-0 cursor-pointer"
-                  />
-                  <span>Show receipt</span>
-                </label>
-              </div>
+              {/* Secondary Options moved to Pinned Bento Checkout Footer */}
 
               {isSplitPayment && (
                 <div className="p-2.5 rounded-xl bg-[#F5F5F7] border border-black/[0.06] space-y-2 text-xs">
@@ -2079,7 +2020,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       }}
                       className={`w-28 px-2 py-1 rounded-lg border bg-white text-right font-mono focus:outline-none ${
                         splitValidation.isValid
-                          ? "border-black/[0.08] focus:border-[#0071E3]"
+                          ? "border-black/[0.08] focus:border-[#132340]"
                           : "border-rose-400 focus:border-rose-500 text-rose-700"
                       }`}
                     />
@@ -2107,7 +2048,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       }}
                       className={`w-28 px-2 py-1 rounded-lg border bg-white text-right font-mono focus:outline-none ${
                         splitValidation.isValid
-                          ? "border-black/[0.08] focus:border-[#0071E3]"
+                          ? "border-black/[0.08] focus:border-[#132340]"
                           : "border-rose-400 focus:border-rose-500 text-rose-700"
                       }`}
                     />
@@ -2155,7 +2096,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowAddCustomerModal(true)}
-                          className="px-2.5 py-1 rounded-lg bg-[#0071E3] hover:bg-[#0077ED] text-white text-[10px] font-bold transition shrink-0 cursor-pointer shadow-xs"
+                          className="px-2.5 py-1 rounded-lg bg-[#132340] hover:bg-[#1B3159] text-white text-[10px] font-bold transition shrink-0 cursor-pointer shadow-xs"
                         >
                           {billMode === "PURCHASE" ? "+ New Supplier" : "+ New Customer"}
                         </button>
@@ -2240,7 +2181,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                       type="button"
                       onClick={() => {
                         setIsHalfCredit(true);
-                        setCreditPaidAmount((totalAmount / 2).toFixed(decimals));
+                        setCreditPaidAmount((collectibleTotal / 2).toFixed(decimals));
                       }}
                       className={`py-1.5 px-2 rounded-lg transition ${
                         isHalfCredit
@@ -2267,14 +2208,14 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         <div className="flex gap-1">
                           <button
                             type="button"
-                            onClick={() => setCreditPaidAmount((totalAmount / 2).toFixed(decimals))}
+                            onClick={() => setCreditPaidAmount((collectibleTotal / 2).toFixed(decimals))}
                             className="px-2 py-1 rounded-lg bg-[#FF9500]/10 hover:bg-[#FF9500]/20 text-[10px] font-bold text-[#FF9500] transition cursor-pointer"
                           >
                             50% (Half)
                           </button>
                           <button
                             type="button"
-                            onClick={() => setCreditPaidAmount((totalAmount * 0.25).toFixed(decimals))}
+                            onClick={() => setCreditPaidAmount((collectibleTotal * 0.25).toFixed(decimals))}
                             className="px-2 py-1 rounded-lg bg-black/[0.04] hover:bg-black/[0.08] text-[10px] font-semibold text-[#1D1D1F] transition cursor-pointer"
                           >
                             25%
@@ -2289,8 +2230,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                           {[
                             "CASH",
                             "CARD",
-                            ...(settings.custom_payment_1_enabled ? [settings.custom_payment_1_name || "Custom 1"] : []),
-                            ...(settings.custom_payment_2_enabled ? [settings.custom_payment_2_name || "Custom 2"] : []),
+                            settings.custom_payment_1_name?.trim() || "UPI",
+                            settings.custom_payment_2_name?.trim() || "Bank Transfer",
                           ].map((m) => (
                             <button
                               key={m}
@@ -2298,7 +2239,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                               onClick={() => setCreditPaidMethod(m)}
                               className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition ${
                                 creditPaidMethod === m
-                                  ? "bg-[#0071E3] text-white"
+                                  ? "bg-[#132340] text-white"
                                   : "bg-white text-[#6E6E73] border border-black/[0.08]"
                               }`}
                             >
@@ -2342,41 +2283,110 @@ export const POSBilling: React.FC<POSBillingProps> = ({
           </div>
         </div>
 
-          {/* Pinned Checkout Button */}
-          <div className="p-2.5 pt-2 bg-white border-t border-black/[0.05] shrink-0">
-            <button
-              onClick={handleCheckout}
-              disabled={
-                cart.length === 0 ||
-                isSubmitting ||
-                (billMode !== "QUOTATION" && isSplitPayment && !splitValidation.isValid)
-              }
-              className={`w-full py-3.5 rounded-full font-bold text-xs sm:text-sm text-white flex items-center justify-center gap-2 shadow-sm transition apple-press disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
-                licenseStatus?.is_expired && licenseStatus?.platform !== "linux"
-                  ? "bg-red-600 hover:bg-red-700"
-                  : "bg-[#0071E3] hover:bg-[#0077ED] text-white uppercase tracking-wider shadow-xs"
-              }`}
-            >
-              {licenseStatus?.is_expired && licenseStatus?.platform !== "linux" ? (
-                <>
-                  <Lock className="w-4 h-4" />
-                  <span>Trial Expired · Activate ({formatCurrency(totalAmount)})</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>
-                    {isSubmitting
-                      ? "Processing..."
-                      : billMode === "PURCHASE"
-                      ? `Record Inward (${formatCurrency(totalAmount)})`
-                      : billMode === "QUOTATION"
-                      ? `Issue Quotation (${formatCurrency(totalAmount)})`
-                      : `Charge ${formatCurrency(totalAmount)}`}
-                  </span>
-                </>
+          {/* Pinned Ultra-Compact Bento Checkout Footer */}
+          <div className="p-2 bg-white border-t border-black/[0.06] shrink-0">
+            <div className={`grid gap-1.5 items-center ${billMode !== "QUOTATION" ? "grid-cols-[1fr_auto]" : "grid-cols-1"}`}>
+              {billMode !== "QUOTATION" && (
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !isSplitPayment;
+                      setIsSplitPayment(next);
+                      if (next) {
+                        if (paymentMethod === "CREDIT") {
+                          setPaymentMethod("CASH");
+                        }
+                        const init = createInitialSplit(collectibleTotal, decimals);
+                        setSplitCash(init.cash);
+                        setSplitCard(init.card);
+                      }
+                    }}
+                    className={`h-9 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center transition apple-press cursor-pointer border whitespace-nowrap ${
+                      isSplitPayment
+                        ? "bg-[#132340] text-white border-[#132340] shadow-xs"
+                        : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                    }`}
+                  >
+                    <span>{isSplitPayment ? "✓ Split" : "+ Split"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (paymentMethod === "CREDIT") {
+                        setPaymentMethod("CASH");
+                      } else {
+                        setPaymentMethod("CREDIT");
+                        setIsSplitPayment(false);
+                        if (!selectedPartyId) {
+                          const targetType = billMode === "PURCHASE" ? "VENDOR" : "CUSTOMER";
+                          const matchingParties = parties.filter((p) => p.party_type === targetType);
+                          if (matchingParties.length === 0) {
+                            setShowAddCustomerModal(true);
+                          }
+                        }
+                      }
+                    }}
+                    className={`h-9 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition apple-press cursor-pointer border whitespace-nowrap ${
+                      paymentMethod === "CREDIT" && !isSplitPayment
+                        ? "bg-[#132340] text-white border-[#132340] shadow-xs"
+                        : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                    }`}
+                  >
+                    <Users className="w-3 h-3 shrink-0" />
+                    <span>Credit</span>
+                  </button>
+
+                  <label
+                    className="h-9 flex items-center justify-center gap-1 px-1.5 rounded-xl border border-neutral-200 bg-neutral-50 hover:bg-neutral-100 text-[10.5px] font-semibold text-neutral-700 cursor-pointer transition select-none whitespace-nowrap"
+                    title="Show receipt preview after checkout"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={previewAfterSale}
+                      onChange={(e) => handleTogglePreview(e.target.checked)}
+                      className="rounded text-[#132340] accent-[#132340] focus:ring-0 cursor-pointer w-3 h-3"
+                    />
+                    <span>Receipt</span>
+                  </label>
+                </div>
               )}
-            </button>
+
+              <button
+                onClick={handleCheckout}
+                disabled={
+                  cart.length === 0 ||
+                  isSubmitting ||
+                  (billMode !== "QUOTATION" && isSplitPayment && !splitValidation.isValid)
+                }
+                className={`h-9 px-3.5 rounded-xl font-bold text-[11px] text-white flex items-center justify-center gap-1.5 shadow-sm transition apple-press disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap shrink-0 ${
+                  licenseStatus?.is_expired && licenseStatus?.platform !== "linux"
+                    ? "bg-red-600 hover:bg-red-700"
+                    : "bg-[#132340] hover:bg-[#1B3159] text-white uppercase tracking-wide shadow-xs"
+                }`}
+              >
+                {licenseStatus?.is_expired && licenseStatus?.platform !== "linux" ? (
+                  <>
+                    <Lock className="w-3 h-3" />
+                    <span>Activate {formatCurrency(collectibleTotal)}</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="tabular-nums">
+                      {isSubmitting
+                        ? "..."
+                        : billMode === "PURCHASE"
+                        ? `Inward ${formatCurrency(collectibleTotal)}`
+                        : billMode === "QUOTATION"
+                        ? `Quote ${formatCurrency(totalAmount)}`
+                        : `Charge ${formatCurrency(collectibleTotal)}`}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
       </div>
 
@@ -2530,7 +2540,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 <button
                   type="submit"
                   disabled={isQuickAdding}
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer disabled:opacity-50"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer disabled:opacity-50"
                 >
                   {isQuickAdding ? "Adding..." : "Add to Sale"}
                 </button>
@@ -2633,7 +2643,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 <button
                   type="submit"
                   disabled={isSavingCustomer}
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer disabled:opacity-50"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer disabled:opacity-50"
                 >
                   {isSavingCustomer ? "Saving..." : "Save Party"}
                 </button>

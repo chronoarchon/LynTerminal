@@ -97,7 +97,7 @@ export const PriceChangeDialog: React.FC<PriceChangeDialogProps> = ({
             type="button"
             disabled={busy}
             onClick={onConfirm}
-            className="rounded-xl bg-[#0071E3] hover:bg-blue-700 px-5 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+            className="rounded-xl bg-[#132340] hover:bg-blue-700 px-5 py-2 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
           >
             {busy ? "Updating..." : "Yes, Continue & Save"}
           </button>

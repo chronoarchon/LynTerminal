@@ -435,7 +435,7 @@ export function ManageMoneyModal({
         <div className="flex items-center justify-between px-4 py-3 border-b border-black/[0.07] bg-[#F9FAFB]">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-white text-black border border-black/[0.08] flex items-center justify-center shrink-0">
-              <Coins className="w-4 h-4 stroke-[2.2] text-[#0071E3]" />
+              <Coins className="w-4 h-4 stroke-[2.2] text-[#132340]" />
             </div>
             <div>
               <h2 className="text-sm font-bold text-black tracking-tight leading-none">
@@ -471,7 +471,7 @@ export function ManageMoneyModal({
 
           <div className="py-1.5 px-2 rounded-xl bg-[#F9FAFB] border border-black/[0.06]">
             <div className="text-[10px] font-medium text-neutral-500 flex items-center justify-center gap-1">
-              <Landmark className="w-3 h-3 text-[#0071E3]" />
+              <Landmark className="w-3 h-3 text-[#132340]" />
               <span>Banks ({bankAccounts.length})</span>
             </div>
             <div className="font-mono font-bold text-black text-xs mt-0.5">
@@ -562,7 +562,7 @@ export function ManageMoneyModal({
                         setBankForm({ ...EMPTY_BANK_FORM, is_primary: bankAccounts.length === 0 });
                         setFeedback(null);
                       }}
-                      className="text-[10px] font-bold text-[#0071E3] hover:underline cursor-pointer flex items-center gap-0.5"
+                      className="text-[10px] font-bold text-[#132340] hover:underline cursor-pointer flex items-center gap-0.5"
                     >
                       <Plus className="w-3 h-3" /> New Bank
                     </button>
@@ -585,7 +585,7 @@ export function ManageMoneyModal({
                         onClick={() => setDepositDestination(dest.key)}
                         className={`py-2 px-2.5 rounded-xl border text-center transition cursor-pointer flex items-center justify-center gap-1.5 text-[11px] font-bold ${
                           active
-                            ? "border-[#0071E3] bg-[#0071E3] text-white shadow-xs"
+                            ? "border-[#132340] bg-[#132340] text-white shadow-xs"
                             : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
                         }`}
                       >
@@ -690,7 +690,7 @@ export function ManageMoneyModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full py-2.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <ArrowDownLeft className="w-3.5 h-3.5" />
                 <span>{loading ? "Recording..." : "Record Deposit"}</span>
@@ -711,7 +711,7 @@ export function ManageMoneyModal({
                     onClick={() => setTransferDirection("CASH_TO_BANK")}
                     className={`py-2 px-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
                       transferDirection === "CASH_TO_BANK"
-                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-xs"
+                        ? "border-[#132340] bg-[#132340] text-white shadow-xs"
                         : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
                     }`}
                   >
@@ -729,7 +729,7 @@ export function ManageMoneyModal({
                     onClick={() => setTransferDirection("BANK_TO_CASH")}
                     className={`py-2 px-3 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
                       transferDirection === "BANK_TO_CASH"
-                        ? "border-[#0071E3] bg-[#0071E3] text-white shadow-xs"
+                        ? "border-[#132340] bg-[#132340] text-white shadow-xs"
                         : "border-black/[0.08] hover:border-black/20 bg-white text-neutral-700"
                     }`}
                   >
@@ -756,7 +756,7 @@ export function ManageMoneyModal({
                       setBankForm({ ...EMPTY_BANK_FORM, is_primary: bankAccounts.length === 0 });
                       setFeedback(null);
                     }}
-                    className="text-[10px] font-bold text-[#0071E3] hover:underline cursor-pointer flex items-center gap-0.5"
+                    className="text-[10px] font-bold text-[#132340] hover:underline cursor-pointer flex items-center gap-0.5"
                   >
                     <Plus className="w-3 h-3" /> Add Bank
                   </button>
@@ -794,7 +794,7 @@ export function ManageMoneyModal({
                           : Math.max(0, bankBal);
                       setTransferAmount(String(maxAvail.toFixed(dec)));
                     }}
-                    className="text-[10px] font-semibold text-[#0071E3] hover:underline cursor-pointer"
+                    className="text-[10px] font-semibold text-[#132340] hover:underline cursor-pointer"
                   >
                     Max ({currencySymbol}
                     {formatAmount(transferDirection === "CASH_TO_BANK"
@@ -834,7 +834,7 @@ export function ManageMoneyModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full py-2.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" />
                 <span>{loading ? "Executing..." : "Execute Transfer"}</span>
@@ -855,7 +855,7 @@ export function ManageMoneyModal({
                     setFeedback(null);
                     setBankForm({ ...EMPTY_BANK_FORM, is_primary: bankAccounts.length === 0 });
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-[11px] font-bold shadow-xs transition cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-[11px] font-bold shadow-xs transition cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Bank Account</span>
@@ -873,7 +873,7 @@ export function ManageMoneyModal({
                         <span className="text-xs font-bold text-black truncate">
                           {acct.account_name}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-[#0071E3] border border-blue-200/70 text-[9px] font-bold shrink-0">
+                        <span className="px-1.5 py-0.5 rounded-md bg-blue-50 text-[#132340] border border-blue-200/70 text-[9px] font-bold shrink-0">
                           {acct.account_type || "Current Account"}
                         </span>
                         {acct.is_primary && (
@@ -1043,7 +1043,7 @@ export function ManageMoneyModal({
                     onChange={(e) =>
                       setBankForm({ ...bankForm, is_primary: e.target.checked })
                     }
-                    className="accent-[#0071E3] w-3.5 h-3.5 cursor-pointer"
+                    className="accent-[#132340] w-3.5 h-3.5 cursor-pointer"
                   />
                   <span>Primary Account</span>
                 </label>
@@ -1052,7 +1052,7 @@ export function ManageMoneyModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full py-2.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <Landmark className="w-3.5 h-3.5" />
                 <span>{loading ? "Saving..." : "Save Bank Account"}</span>
@@ -1198,7 +1198,7 @@ export function ManageMoneyModal({
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full py-2.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                className="w-full py-2.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-xs transition active:scale-[0.99] cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 <Sliders className="w-3.5 h-3.5" />
                 <span>{loading ? "Saving..." : "Save Balances"}</span>

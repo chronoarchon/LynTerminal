@@ -39,7 +39,7 @@ export function QuantityInput({ name, quantity, onQuantityChange }: QuantityInpu
         }
       }}
       className={`w-16 text-center text-xs font-bold font-mono text-[#1D1D1F] bg-white border rounded-md py-0.5 focus:outline-hidden ${
-        invalidDraft ? "border-red-500 ring-1 ring-red-200" : "border-black/10 focus:border-[#0071E3]"
+        invalidDraft ? "border-red-500 ring-1 ring-red-200" : "border-black/10 focus:border-[#132340]"
       }`}
     />
   );

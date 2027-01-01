@@ -67,7 +67,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={this.handleReset}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-sm transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-sm transition cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Retry View</span>

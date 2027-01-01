@@ -251,14 +251,14 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
                     }}
                     className={`flex items-start gap-3 p-3.5 rounded-2xl text-left border transition cursor-pointer ${
                       isActive
-                        ? "bg-blue-50/70 text-[#0071E3] border-[#0071E3]/30 shadow-sm font-bold"
+                        ? "bg-blue-50/70 text-[#132340] border-[#132340]/30 shadow-sm font-bold"
                         : "bg-white text-black border-black/[0.08] hover:border-black/20"
                     }`}
                   >
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                         isActive
-                          ? "bg-[#0071E3] text-white"
+                          ? "bg-[#132340] text-white"
                           : "bg-[#F9FAFB] text-black"
                       }`}
                     >

@@ -234,7 +234,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
           <button
             onClick={handleDownloadJson}
             disabled={!reportData || loading}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-xs transition apple-press cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-xs transition apple-press cursor-pointer disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" />
             <span>GSTN JSON</span>
@@ -322,7 +322,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
           onClick={() => setActiveSubTab("b2b")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
             activeSubTab === "b2b"
-              ? "bg-[#0071E3] text-white shadow-xs"
+              ? "bg-[#132340] text-white shadow-xs"
               : "text-neutral-500 hover:text-black hover:bg-neutral-100"
           }`}
         >
@@ -334,7 +334,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
           onClick={() => setActiveSubTab("b2cs")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
             activeSubTab === "b2cs"
-              ? "bg-[#0071E3] text-white shadow-xs"
+              ? "bg-[#132340] text-white shadow-xs"
               : "text-neutral-500 hover:text-black hover:bg-neutral-100"
           }`}
         >
@@ -346,7 +346,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
           onClick={() => setActiveSubTab("b2cl")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
             activeSubTab === "b2cl"
-              ? "bg-[#0071E3] text-white shadow-xs"
+              ? "bg-[#132340] text-white shadow-xs"
               : "text-neutral-500 hover:text-black hover:bg-neutral-100"
           }`}
         >
@@ -358,7 +358,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
           onClick={() => setActiveSubTab("hsn")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
             activeSubTab === "hsn"
-              ? "bg-[#0071E3] text-white shadow-xs"
+              ? "bg-[#132340] text-white shadow-xs"
               : "text-neutral-500 hover:text-black hover:bg-neutral-100"
           }`}
         >
@@ -370,7 +370,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
           onClick={() => setActiveSubTab("docs")}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer whitespace-nowrap ${
             activeSubTab === "docs"
-              ? "bg-[#0071E3] text-white shadow-xs"
+              ? "bg-[#132340] text-white shadow-xs"
               : "text-neutral-500 hover:text-black hover:bg-neutral-100"
           }`}
         >

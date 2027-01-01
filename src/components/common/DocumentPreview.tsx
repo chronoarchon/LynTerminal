@@ -70,7 +70,7 @@ export function DocumentPreview({ document: data, filename, share = false }: Doc
         </button>
         {share && (
           <>
-            <button type="button" className="px-3 py-2 rounded-lg bg-[#0071E3] text-white flex items-center gap-2" onClick={handleShare}>
+            <button type="button" className="px-3 py-2 rounded-lg bg-[#132340] text-white flex items-center gap-2" onClick={handleShare}>
               <Share2 size={14} />Share
             </button>
             <button type="button" className={actionClass} onClick={handleWhatsApp}>WhatsApp</button>

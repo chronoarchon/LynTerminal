@@ -8,11 +8,11 @@ export function NotificationsCenter({ state, onClose, onNavigate }: { state: Not
   const update = useAppUpdater();
   return <FeatureModal title="Notifications" onClose={onClose}>
     {update.available && <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-100 bg-blue-50/60 p-4">
-      <div className="flex items-center gap-3"><ArrowUpCircle className="h-5 w-5 text-[#0071E3] shrink-0" /><div>
-        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#0071E3]">Update Available</span>
+      <div className="flex items-center gap-3"><ArrowUpCircle className="h-5 w-5 text-[#132340] shrink-0" /><div>
+        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#132340]">Update Available</span>
         <p className="mt-1 text-xs text-neutral-600">LynTerminal {update.version} is ready. Back up and update when it suits you.</p>
       </div></div>
-      <button type="button" onClick={() => { onNavigate("settings"); onClose(); window.dispatchEvent(new Event("lynterminal_open_software_update")); }} className="text-xs font-semibold text-[#0071E3]">Review Update</button>
+      <button type="button" onClick={() => { onNavigate("settings"); onClose(); window.dispatchEvent(new Event("lynterminal_open_software_update")); }} className="text-xs font-semibold text-[#132340]">Review Update</button>
     </div>}
     <p className="text-xs leading-relaxed text-neutral-600">Live alerts and Windows toast notifications cover low stock, pending and overdue customer payments, and supplier credit schedules. Windows notification settings control banners.</p>
     <button disabled={!state.unreadCount} onClick={state.markAllRead} className="text-xs text-blue-700 font-semibold disabled:text-neutral-400">Mark all as read</button>

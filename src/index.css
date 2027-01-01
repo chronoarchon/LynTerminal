@@ -65,8 +65,8 @@
     --apple-text: #1D1D1F;
     --apple-text-secondary: #6E6E73;
     --apple-text-tertiary: #86868B;
-    --apple-blue: #0071E3;
-    --apple-blue-hover: #0077ED;
+    --apple-blue: #132340;
+    --apple-blue-hover: #1B3159;
     --apple-green: #34C759;
     --apple-orange: #FF9500;
     --apple-red: #FF3B30;
@@ -202,7 +202,7 @@
   textarea:focus,
   select:focus {
     outline: none !important;
-    border-color: #0071E3 !important;
+    border-color: #132340 !important;
     box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.18) !important;
     background-color: #FFFFFF !important;
   }
@@ -234,8 +234,8 @@
     clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
   }
   input[type="checkbox"]:not(.sr-only):checked {
-    background-color: #0071E3;
-    border-color: #0071E3;
+    background-color: #132340;
+    border-color: #132340;
     box-shadow: none;
   }
   input[type="checkbox"]:not(.sr-only):checked::before {
@@ -345,7 +345,7 @@
 
 /* Clean Minimal Buttons */
 .lux-btn-primary {
-  background-color: #0071E3 !important;
+  background-color: #132340 !important;
   color: #FFFFFF !important;
   font-weight: 600 !important;
   border: 1px solid transparent !important;
@@ -353,7 +353,7 @@
   transition: background-color 0.15s ease, opacity 0.15s ease !important;
 }
 .lux-btn-primary:hover {
-  background-color: #0077ED !important;
+  background-color: #1B3159 !important;
 }
 .lux-btn-primary:active {
   opacity: 0.9 !important;
@@ -387,7 +387,7 @@
   border-radius: 9999px;
   background-color: rgba(0, 113, 227, 0.08);
   border: 1px solid rgba(0, 113, 227, 0.2);
-  color: #0071E3;
+  color: #132340;
   box-shadow: none !important;
 }
 
@@ -400,7 +400,7 @@
 .neu-segmented-active {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
   background-color: #FFFFFF !important;
-  color: #0071E3 !important;
+  color: #132340 !important;
 }
 
 /* Zero-overhead rendering: eliminate backdrop-filter blur freezes on Linux WebKitGTK & Windows WebView2 */

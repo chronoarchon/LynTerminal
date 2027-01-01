@@ -381,21 +381,19 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
             </button>
           )}
 
-          {subTab === "employees" && (
-            <button
-              onClick={handleOpenAddEmployee}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-xs transition apple-press"
-            >
-              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>+ New Employee</span>
-            </button>
-          )}
+          <button
+            onClick={handleOpenAddEmployee}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-xs transition apple-press"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Add Employee</span>
+          </button>
 
           <button
             onClick={() => handleOpenPaySalary()}
             disabled={employees.length === 0}
             title={employees.length === 0 ? "Add an employee before recording salary" : undefined}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-xs transition apple-press disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-xs transition apple-press disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Wallet className="w-3.5 h-3.5" />
             <span>Pay Salary</span>
@@ -578,7 +576,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                             onClick={() => handleSetAttendance(emp.id, "ON_LEAVE")}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
                               status === "ON_LEAVE"
-                                ? "bg-[#0071E3] text-white"
+                                ? "bg-[#132340] text-white"
                                 : "bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]"
                             }`}
                           >
@@ -640,7 +638,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                       <button
                         onClick={() => handleOpenPaySalary(emp)}
                         disabled={emp.status !== "ACTIVE"}
-                        className="px-2.5 py-1 rounded-lg bg-[#0071E3] text-white hover:bg-[#0077ED] text-[11px] font-semibold transition apple-press disabled:opacity-35 disabled:cursor-not-allowed"
+                        className="px-2.5 py-1 rounded-lg bg-[#132340] text-white hover:bg-[#1B3159] text-[11px] font-semibold transition apple-press disabled:opacity-35 disabled:cursor-not-allowed"
                       >
                         Salary Slip
                       </button>
@@ -868,7 +866,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
                   Save Staff
                 </button>
@@ -1077,7 +1075,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
                 <button
                   type="submit"
                   disabled={isSubmittingPay}
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
                   {isSubmittingPay ? "Issuing..." : "Issue Voucher"}
                 </button>

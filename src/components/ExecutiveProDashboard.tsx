@@ -43,7 +43,6 @@ interface ExecutiveProDashboardProps {
   onOpenCustomerPay: (cust: Party) => void;
   onNavigate: (tab: string) => void;
   onRefresh?: () => void | Promise<void>;
-  onSwitchToClassic: () => void;
 }
 
 type TimeRange = "today" | "7d" | "30d" | "all";
@@ -56,18 +55,14 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
   items = [],
   expenses = [],
   bankAccounts = [],
-  gstSettings,
   isGstEnabled,
   isIndiaCurrency,
-  isUpdatingGst,
-  onToggleGst,
   onOpenPaySupplier,
   onOpenManageMoney,
   onOpenCreditPay,
   onOpenCustomerPay,
   onNavigate,
   onRefresh,
-  onSwitchToClassic,
 }) => {
   const { formatCurrency } = useCurrency();
   const [selectedTimeRange, setSelectedTimeRange] = useState<TimeRange>("all");
@@ -194,13 +189,14 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
     // Real prior-period comparison % (only computed when a bounded range is selected & prior sales > 0)
     let growthPercent: number | null = null;
     if (selectedTimeRange !== "all" && prevStartStr && prevEndStr) {
-      const prevSales = invoices
-        .filter((inv) => isActiveSale(inv) && inRange(inv.invoice_date, prevStartStr, prevEndStr))
-        .reduce((sum, inv) => sum + inv.total_amount, 0);
-      const prevReturns = invoices
-        .filter((inv) => isActiveInvoice(inv, "RETURN") && inRange(inv.invoice_date, prevStartStr, prevEndStr))
-        .reduce((sum, inv) => sum + inv.total_amount, 0);
-      const prevNet = prevSales - prevReturns;
+      const prevSaleRows = invoices.filter((inv) => isActiveSale(inv) && inRange(inv.invoice_date, prevStartStr, prevEndStr));
+      const prevReturnRows = invoices.filter((inv) => isActiveInvoice(inv, "RETURN") && inRange(inv.invoice_date, prevStartStr, prevEndStr));
+      const prevGross = prevSaleRows.reduce((sum, inv) => sum + inv.total_amount, 0);
+      const prevRetTotal = prevReturnRows.reduce((sum, inv) => sum + inv.total_amount, 0);
+      const prevTax =
+        prevSaleRows.reduce((sum, inv) => sum + (inv.tax_amount || 0), 0) -
+        prevReturnRows.reduce((sum, inv) => sum + (inv.tax_amount || 0), 0);
+      const prevNet = Math.round(((prevGross - prevRetTotal) - prevTax) * 100) / 100;
       if (prevNet > 0.01) {
         growthPercent = Math.round(((revenue - prevNet) / prevNet) * 1000) / 10;
       }
@@ -420,11 +416,11 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
 
   const profitTitle =
     selectedTimeRange === "today"
-      ? "Today's Net Profit"
+      ? "Today's Net Cash Flow"
       : selectedTimeRange === "7d"
-      ? "7-Day Net Profit"
+      ? "7-Day Net Cash Flow"
       : selectedTimeRange === "30d"
-      ? "30-Day Net Profit"
+      ? "30-Day Net Cash Flow"
       : "Net Operating Profit";
 
   return (
@@ -457,7 +453,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
             {/* Primary Action: POS Sale */}
             <button
               onClick={() => onNavigate(isGstEnabled && isIndiaCurrency ? "gst_pos" : "pos")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-semibold shadow-xs transition apple-press cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-semibold shadow-xs transition apple-press cursor-pointer whitespace-nowrap shrink-0"
             >
               <Receipt className="w-3.5 h-3.5" />
               <span>New Sale</span>
@@ -491,21 +487,6 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
               <span>Treasury</span>
             </button>
 
-            {/* View Switcher: Pro vs Classic */}
-            <div className="flex items-center p-0.5 bg-neutral-100 rounded-xl border border-neutral-200/70 text-xs shrink-0">
-              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-[#0071E3] shadow-xs flex items-center gap-1 whitespace-nowrap">
-                <Sparkles className="w-3 h-3 text-[#0071E3]" />
-                Executive
-              </span>
-              <button
-                onClick={onSwitchToClassic}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-neutral-500 hover:text-neutral-900 transition cursor-pointer whitespace-nowrap"
-                title="Switch back to Classic Dashboard"
-              >
-                Classic
-              </button>
-            </div>
-
             {/* Functional Refresh Button */}
             {onRefresh && (
               <button
@@ -514,58 +495,12 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-neutral-200/70 bg-white hover:bg-neutral-50 text-neutral-600 hover:text-neutral-900 text-xs font-medium transition cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
                 title={`Refresh dashboard data (Last synced ${lastSyncedAt})`}
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-[#0071E3]" : ""}`} />
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-[#132340]" : ""}`} />
                 <span className="text-[11px]">{isRefreshing ? "Syncing..." : "Sync"}</span>
               </button>
             )}
           </div>
         </div>
-
-        {/* Indian GST Compliance Banner (If INR currency) */}
-        {isIndiaCurrency && (
-          <div className="mt-4 pt-3.5 border-t border-neutral-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-700 border border-amber-200/60 flex items-center justify-center font-bold text-[11px]">
-                GST
-              </div>
-              <div>
-                <span className="font-semibold text-neutral-800">
-                  Indian GST Statutory Engine
-                </span>
-                {gstSettings?.gstin &&
-                gstSettings.gstin !== "27AABCU9603R1ZN" &&
-                gstSettings.gstin !== "27AABCU9603R1ZM" ? (
-                  <span className="text-neutral-500 font-mono text-[11px] ml-1.5">
-                    · GSTIN {gstSettings.gstin}
-                  </span>
-                ) : (
-                  <span className="text-neutral-500 text-[11px] ml-1.5">
-                    · Rule 46 Tax Invoicing & Statutory Compliance
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isGstEnabled ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-neutral-100 text-neutral-500"}`}>
-                {isGstEnabled ? "ACTIVE (CGST/SGST/IGST)" : "STANDBY"}
-              </span>
-              <button
-                disabled={isUpdatingGst}
-                onClick={() => onToggleGst(!isGstEnabled)}
-                className="text-[11px] font-semibold text-[#0071E3] hover:underline cursor-pointer"
-              >
-                {isGstEnabled ? "Disable GST" : "Enable GST"}
-              </button>
-              <button
-                onClick={() => onNavigate("gst_hub")}
-                className="text-[11px] font-semibold text-neutral-600 hover:text-neutral-900 flex items-center gap-0.5 cursor-pointer"
-              >
-                Accounting Hub <ChevronRight className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* =========================================================================
@@ -580,7 +515,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
               <span className="text-[11px] font-bold tracking-wider text-neutral-400 uppercase">
                 {revenueTitle}
               </span>
-              <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#0071E3] flex items-center justify-center border border-blue-100/60">
+              <div className="w-8 h-8 rounded-xl bg-blue-50 text-[#132340] flex items-center justify-center border border-blue-100/60">
                 <TrendingUp className="w-4 h-4" strokeWidth={2.2} />
               </div>
             </div>
@@ -721,7 +656,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                 const el = document.getElementById("executive-operational-grid");
                 if (el) el.scrollIntoView({ behavior: "auto" });
               }}
-              className="text-[11px] font-semibold text-[#0071E3] hover:underline cursor-pointer"
+              className="text-[11px] font-semibold text-[#132340] hover:underline cursor-pointer"
             >
               Review →
             </button>
@@ -756,7 +691,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                 <span className="text-[11px] text-neutral-400 block uppercase font-bold tracking-wider">
                   {chartData.volumeLabel}
                 </span>
-                <span className="text-base font-bold font-mono text-[#0071E3]">
+                <span className="text-base font-bold font-mono text-[#132340]">
                   {formatCurrency(totalChartVolume)}
                 </span>
               </div>
@@ -784,14 +719,14 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                         style={{ height: `${heightPercent}%` }}
                         className={`w-full ${chartData.compact ? "max-w-[14px] rounded-t-md" : "max-w-[48px] rounded-t-xl"} transition-all duration-300 relative group-hover:brightness-95 ${
                           b.isCurrent
-                            ? "bg-[#0071E3] shadow-xs"
+                            ? "bg-[#132340] shadow-xs"
                             : isAboveAvg
                             ? "bg-blue-400"
                             : "bg-neutral-200"
                         }`}
                       >
                         {b.isCurrent && !chartData.compact && (
-                          <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#0071E3] ring-4 ring-white" />
+                          <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-[#132340] ring-4 ring-white" />
                         )}
                       </div>
                     </div>
@@ -803,7 +738,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
               <div className={`flex justify-between ${chartData.compact ? "gap-1" : "gap-2.5 sm:gap-4"} px-2 pt-2.5 text-xs text-neutral-500 font-medium`}>
                 {chartData.buckets.map((b) => (
                   <div key={b.key} className="flex-1 text-center whitespace-nowrap">
-                    <span className={b.isCurrent ? "font-bold text-[#0071E3]" : "text-[11px]"}>
+                    <span className={b.isCurrent ? "font-bold text-[#132340]" : "text-[11px]"}>
                       {b.label}
                     </span>
                   </div>
@@ -816,7 +751,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
           <div className="pt-4 mt-2 border-t border-neutral-100 flex flex-wrap items-center justify-between text-xs text-neutral-500 gap-3">
             <div className="flex items-center gap-4">
               <span className="flex items-center gap-1.5 text-[11px]">
-                <span className="w-2.5 h-2.5 rounded bg-[#0071E3]" /> Current
+                <span className="w-2.5 h-2.5 rounded bg-[#132340]" /> Current
               </span>
               <span className="flex items-center gap-1.5 text-[11px]">
                 <span className="w-2.5 h-2.5 rounded bg-blue-400" /> Above Avg
@@ -834,8 +769,8 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
         {/* Right (1 col): Reconciled Capital & Balance Sheet */}
         <div className="bg-white rounded-2xl p-5 border border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.02)] flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
-              <div>
+            <div className="flex items-start justify-between gap-2 border-b border-neutral-100 pb-3">
+              <div className="min-w-0">
                 <h3 className="text-sm sm:text-base font-bold text-neutral-900">
                   Capital & Balance Sheet
                 </h3>
@@ -843,7 +778,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                   Asset allocation & enterprise solvency
                 </p>
               </div>
-              <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${solvencyStatus.cls}`}>
+              <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${solvencyStatus.cls}`}>
                 {solvencyStatus.label}
               </span>
             </div>
@@ -930,7 +865,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
             </div>
             <div className="pt-2 mt-2 border-t border-neutral-200/80 flex items-center justify-between">
               <span className="text-xs font-bold text-neutral-800 uppercase tracking-tight">Net Enterprise Worth:</span>
-              <span className="font-mono font-bold text-sm text-[#0071E3]">{formatCurrency(netWorth)}</span>
+              <span className="font-mono font-bold text-sm text-[#132340]">{formatCurrency(netWorth)}</span>
             </div>
           </div>
         </div>
@@ -947,7 +882,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-100 pb-3.5">
             <div>
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-blue-50 text-[#0071E3] flex items-center justify-center">
+                <div className="w-7 h-7 rounded-lg bg-blue-50 text-[#132340] flex items-center justify-center">
                   <Receipt className="w-4 h-4" />
                 </div>
                 <h3 className="text-sm sm:text-base font-bold text-neutral-900">
@@ -985,7 +920,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
               placeholder="Search by invoice # or customer name..."
               value={searchTx}
               onChange={(e) => setSearchTx(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-neutral-50 border border-neutral-200/70 rounded-xl focus:outline-none focus:border-[#0071E3] transition"
+              className="w-full pl-9 pr-3 py-1.5 text-xs bg-neutral-50 border border-neutral-200/70 rounded-xl focus:outline-none focus:border-[#132340] transition"
             />
           </div>
 
@@ -1071,7 +1006,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
             </span>
             <button
               onClick={() => onNavigate("invoices")}
-              className="font-semibold text-[#0071E3] hover:underline flex items-center gap-1 cursor-pointer"
+              className="font-semibold text-[#132340] hover:underline flex items-center gap-1 cursor-pointer"
             >
               All Invoices & Ledger <ArrowRight className="w-3 h-3" />
             </button>
@@ -1087,7 +1022,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                 onClick={() => setRightPanelTab("debtors")}
                 className={`text-xs sm:text-sm font-bold pb-1 transition cursor-pointer border-b-2 ${
                   rightPanelTab === "debtors"
-                    ? "border-[#0071E3] text-neutral-900"
+                    ? "border-[#132340] text-neutral-900"
                     : "border-transparent text-neutral-400 hover:text-neutral-700"
                 }`}
               >
@@ -1097,7 +1032,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
                 onClick={() => setRightPanelTab("inventory")}
                 className={`text-xs sm:text-sm font-bold pb-1 transition cursor-pointer border-b-2 ${
                   rightPanelTab === "inventory"
-                    ? "border-[#0071E3] text-neutral-900"
+                    ? "border-[#132340] text-neutral-900"
                     : "border-transparent text-neutral-400 hover:text-neutral-700"
                 }`}
               >
@@ -1107,7 +1042,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
 
             <button
               onClick={() => onNavigate(rightPanelTab === "debtors" ? "parties" : "inventory")}
-              className="text-xs font-semibold text-[#0071E3] hover:underline cursor-pointer"
+              className="text-xs font-semibold text-[#132340] hover:underline cursor-pointer"
             >
               View Full
             </button>
@@ -1225,7 +1160,7 @@ export const ExecutiveProDashboard: React.FC<ExecutiveProDashboardProps> = ({
             </span>
             <button
               onClick={() => onNavigate("reports")}
-              className="font-semibold text-[#0071E3] hover:underline flex items-center gap-1 cursor-pointer"
+              className="font-semibold text-[#132340] hover:underline flex items-center gap-1 cursor-pointer"
             >
               Daybook Audit Reports <ChevronRight className="w-3 h-3" />
             </button>

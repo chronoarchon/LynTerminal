@@ -161,9 +161,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     capital_bank: 0,
     capital_mode: "CASH",
     custom_payment_1_name: "UPI",
-    custom_payment_1_enabled: false,
+    custom_payment_1_enabled: true,
     custom_payment_2_name: "Bank Transfer",
-    custom_payment_2_enabled: false,
+    custom_payment_2_enabled: true,
     enable_delivery_charge: true,
     delivery_charge_label: "Delivery Charge",
     delivery_charge_tax_rate: isWindows ? 18 : 5,
@@ -498,9 +498,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         capital_bank: settings.capital_bank ?? 0,
         capital_mode: settings.capital_mode || "CASH",
         custom_payment_1_name: settings.custom_payment_1_name || "UPI",
-        custom_payment_1_enabled: settings.custom_payment_1_enabled || false,
+        custom_payment_1_enabled: true,
         custom_payment_2_name: settings.custom_payment_2_name || "Bank Transfer",
-        custom_payment_2_enabled: settings.custom_payment_2_enabled || false,
+        custom_payment_2_enabled: true,
         enable_delivery_charge: settings.enable_delivery_charge ?? true,
         delivery_charge_label: settings.delivery_charge_label || "Delivery Charge",
         delivery_charge_tax_rate: settings.delivery_charge_tax_rate ?? (isWindows ? 18 : 5),
@@ -536,10 +536,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    const cleanCustom1 = (formData.custom_payment_1_name || "").trim() || "UPI";
+    const cleanCustom2 = (formData.custom_payment_2_name || "").trim() || "Bank Transfer";
+    const reservedTender = /^(cash|credit|credit card|udhaar|udhar|split)$/i;
+    if (reservedTender.test(cleanCustom1) || reservedTender.test(cleanCustom2)) {
+      alert({
+        title: "Reserved Payment Label",
+        message: "Payment button labels cannot be Cash, Credit, Credit Card, Udhaar, or Split because they affect ledger routing. Please use names like UPI, PhonePe, Google Pay, NEFT, or IMPS.",
+        type: "warning",
+      });
+      return;
+    }
     try {
       setSaving(true);
       const payload: Settings = {
         ...formData,
+        custom_payment_1_name: cleanCustom1,
+        custom_payment_1_enabled: true,
+        custom_payment_2_name: cleanCustom2,
+        custom_payment_2_enabled: true,
         currency_code: isWindows ? "INR" : formData.currency_code,
         currency_symbol: isWindows ? "₹" : formData.currency_symbol,
         tax_preset: isWindows
@@ -709,7 +724,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <button
           onClick={() => handleSubmit()}
           disabled={saving}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold shadow-xs transition apple-press cursor-pointer self-start sm:self-auto disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold shadow-xs transition apple-press cursor-pointer self-start sm:self-auto disabled:opacity-50"
         >
           <Save className="w-3.5 h-3.5 stroke-[2.5]" />
           <span>{saving ? "Saving..." : "Save Preferences"}</span>
@@ -947,7 +962,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="checkbox"
               checked={formData.enable_godowns ?? true}
               onChange={(e) => setFormData({ ...formData, enable_godowns: e.target.checked })}
-              className="w-4 h-4 accent-[#0071E3] cursor-pointer"
+              className="w-4 h-4 accent-[#132340] cursor-pointer"
             />
           </label>
         </div>
@@ -966,7 +981,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3">
             <label className="flex items-center justify-between gap-3">
               <span className="text-xs font-semibold">Show delivery charge</span>
-              <input type="checkbox" checked={formData.enable_delivery_charge ?? true} onChange={(e) => setFormData({ ...formData, enable_delivery_charge: e.target.checked })} className="w-4 h-4 accent-[#0071E3]" />
+              <input type="checkbox" checked={formData.enable_delivery_charge ?? true} onChange={(e) => setFormData({ ...formData, enable_delivery_charge: e.target.checked })} className="w-4 h-4 accent-[#132340]" />
             </label>
             <label className="block text-[11px] font-medium">Button and invoice label
               <input value={formData.delivery_charge_label || ""} onChange={(e) => setFormData({ ...formData, delivery_charge_label: e.target.value })} maxLength={32} className="mt-1 w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs" />
@@ -983,7 +998,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3">
             <label className="flex items-center justify-between gap-3">
               <span className="text-xs font-semibold">Show custom service charge</span>
-              <input type="checkbox" checked={formData.enable_custom_charge ?? true} onChange={(e) => setFormData({ ...formData, enable_custom_charge: e.target.checked })} className="w-4 h-4 accent-[#0071E3]" />
+              <input type="checkbox" checked={formData.enable_custom_charge ?? true} onChange={(e) => setFormData({ ...formData, enable_custom_charge: e.target.checked })} className="w-4 h-4 accent-[#132340]" />
             </label>
             <label className="block text-[11px] font-medium">Button and invoice label
               <input value={formData.custom_charge_label || ""} onChange={(e) => setFormData({ ...formData, custom_charge_label: e.target.value })} maxLength={32} className="mt-1 w-full px-3 py-2 rounded-xl border border-black/[0.08] bg-[#F5F5F7] text-xs" />
@@ -1098,7 +1113,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ]}
             />
             <label className="mt-3 flex items-center gap-2 text-xs text-[#1D1D1F]">
-              <input type="checkbox" checked={formData.show_tax_on_invoice ?? true} onChange={(e) => setFormData({ ...formData, show_tax_on_invoice: e.target.checked })} className="accent-[#0071E3]" />
+              <input type="checkbox" checked={formData.show_tax_on_invoice ?? true} onChange={(e) => setFormData({ ...formData, show_tax_on_invoice: e.target.checked })} className="accent-[#132340]" />
               Show tax breakdown on Standard POS bills
             </label>
           </div>
@@ -1423,31 +1438,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Custom Payment 1 */}
+            {/* Custom Payment 1 (Always On · Editable Label) */}
             <div className="p-4 rounded-2xl bg-[#FAFAFC] border border-black/[0.06] space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <span className="text-xs font-bold text-[#1D1D1F] block">
-                    Custom Method 1
+                    UPI / Digital Wallet
                   </span>
                   <span className="text-[10px] text-[#86868B]">
-                    e.g. UPI, Google Pay, PayPay, Alipay
+                    Rename to PhonePe, Google Pay, Paytm, PayPay, etc.
                   </span>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.custom_payment_1_enabled || false}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        custom_payment_1_enabled: e.target.checked,
-                      })
-                    }
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:bg-black"></div>
-                </label>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0">
+                  Default (Always On)
+                </span>
               </div>
 
               <div>
@@ -1456,7 +1460,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. UPI, Google Pay, PayPay"
+                  placeholder="e.g. UPI, PhonePe, Google Pay"
                   value={formData.custom_payment_1_name || ""}
                   onChange={(e) =>
                     setFormData({
@@ -1469,31 +1473,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            {/* Custom Payment 2 */}
+            {/* Custom Payment 2 (Always On · Editable Label) */}
             <div className="p-4 rounded-2xl bg-[#FAFAFC] border border-black/[0.06] space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <span className="text-xs font-bold text-[#1D1D1F] block">
-                    Custom Method 2
+                    Bank Transfer
                   </span>
                   <span className="text-[10px] text-[#86868B]">
-                    e.g. Bank Draft, Alipay, Cheque, Wire
+                    Rename to NEFT, IMPS, Wire, Cheque, etc.
                   </span>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.custom_payment_2_enabled || false}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        custom_payment_2_enabled: e.target.checked,
-                      })
-                    }
-                    className="sr-only peer"
-                  />
-                  <div className="w-9 h-5 bg-black/[0.15] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-transform peer-checked:bg-black"></div>
-                </label>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap shrink-0">
+                  Default (Always On)
+                </span>
               </div>
 
               <div>
@@ -1502,7 +1495,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Bank Draft, Wire Transfer"
+                  placeholder="e.g. Bank Transfer, NEFT, IMPS"
                   value={formData.custom_payment_2_name || ""}
                   onChange={(e) =>
                     setFormData({
@@ -1593,7 +1586,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   setIsTestingPrinter(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold transition cursor-pointer disabled:opacity-50"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{isTestingPrinter ? "Printing..." : "Test Print"}</span>
@@ -1723,7 +1716,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="checkbox"
               checked={formData.preview_after_sale || false}
               onChange={(e) => setFormData({ ...formData, preview_after_sale: e.target.checked })}
-              className="w-4 h-4 accent-[#0071E3] cursor-pointer"
+              className="w-4 h-4 accent-[#132340] cursor-pointer"
             />
           </label>
 
@@ -1736,7 +1729,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="checkbox"
               checked={formData.auto_print || false}
               onChange={(e) => setFormData({ ...formData, auto_print: e.target.checked })}
-              className="w-4 h-4 accent-[#0071E3] cursor-pointer"
+              className="w-4 h-4 accent-[#132340] cursor-pointer"
             />
           </label>
 
@@ -1749,7 +1742,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="checkbox"
               checked={formData.auto_cut ?? true}
               onChange={(e) => setFormData({ ...formData, auto_cut: e.target.checked })}
-              className="w-4 h-4 accent-[#0071E3] cursor-pointer"
+              className="w-4 h-4 accent-[#132340] cursor-pointer"
             />
           </label>
 
@@ -1762,7 +1755,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="checkbox"
               checked={formData.open_cash_drawer || false}
               onChange={(e) => setFormData({ ...formData, open_cash_drawer: e.target.checked })}
-              className="w-4 h-4 accent-[#0071E3] cursor-pointer"
+              className="w-4 h-4 accent-[#132340] cursor-pointer"
             />
           </label>
         </div>
@@ -1818,7 +1811,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => setIsManageMoneyOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold shadow-2xs transition apple-press cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold shadow-2xs transition apple-press cursor-pointer"
             >
               <Coins className="w-3.5 h-3.5 stroke-[2.2]" />
               <span>Manage Money</span>
@@ -2099,7 +2092,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-b from-neutral-100 to-neutral-200/70 border border-black/[0.04] shadow-2xs"><ArrowUpCircle className="h-7 w-7 text-[#6E6E73]" strokeWidth={1.5} /></div>
             <div><h2 id="software-update-title" className="text-sm font-semibold text-[#1D1D1F]">Software Update</h2><p className="mt-1 text-xs text-[#6E6E73]">LynTerminal {softwareUpdate.currentVersion}</p></div>
           </div>
-          <button type="button" onClick={() => { void checkSoftwareUpdate(); }} disabled={updateBusy || !softwareUpdate.supported} className="flex items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 py-2 text-xs font-semibold text-[#0071E3] shadow-2xs hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed">
+          <button type="button" onClick={() => { void checkSoftwareUpdate(); }} disabled={updateBusy || !softwareUpdate.supported} className="flex items-center gap-2 rounded-full border border-black/[0.08] bg-white px-4 py-2 text-xs font-semibold text-[#132340] shadow-2xs hover:bg-neutral-50 disabled:opacity-50 disabled:cursor-not-allowed">
             <RefreshCw className={`h-3.5 w-3.5 ${softwareUpdate.phase === "checking" ? "animate-spin" : ""}`} />{softwareUpdate.phase === "checking" ? "Checking…" : "Check for Updates"}
           </button>
         </div>
@@ -2110,16 +2103,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xs font-semibold text-[#1D1D1F]">What’s new</h3>{softwareUpdate.date && <span className="text-[11px] text-[#86868B]">{Number.isNaN(Date.parse(softwareUpdate.date)) ? softwareUpdate.date : displayDate(new Date(softwareUpdate.date))}</span>}</div>
           <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-[#6E6E73]">{softwareUpdate.body || "This release includes the latest improvements for LynTerminal."}</p>
           <p className="flex items-start gap-2 text-[11px] leading-relaxed text-[#6E6E73]"><ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />Finish your current work first. A verified local database snapshot is created before the update downloads. LynTerminal will restart during installation.</p>
-          <button type="button" onClick={() => { void installSoftwareUpdate(); }} disabled={updateBusy} className="rounded-full bg-[#0071E3] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0077ED] disabled:opacity-50 disabled:cursor-not-allowed">Update &amp; Restart Safely</button>
+          <button type="button" onClick={() => { void installSoftwareUpdate(); }} disabled={updateBusy} className="rounded-full bg-[#132340] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1B3159] disabled:opacity-50 disabled:cursor-not-allowed">Update &amp; Restart Safely</button>
         </div>}
         {updateInstalling && <div className="space-y-2" aria-live="polite">
           <p className="text-xs font-medium text-[#1D1D1F]">{softwareUpdate.phase === "backing-up" ? "Creating a verified safety backup…" : softwareUpdate.phase === "installing" ? "Installing update and restarting…" : `Downloading update${softwareUpdate.progress === null ? "…" : ` · ${softwareUpdate.progress}%`}`}</p>
-          <progress aria-label="Software update progress" max={100} value={softwareUpdate.progress ?? undefined} className="block h-1.5 w-full overflow-hidden rounded-full accent-[#0071E3]" />
+          <progress aria-label="Software update progress" max={100} value={softwareUpdate.progress ?? undefined} className="block h-1.5 w-full overflow-hidden rounded-full accent-[#132340]" />
         </div>}
         {softwareUpdate.error && <p role="alert" className="text-xs text-amber-700">{softwareUpdate.error}</p>}
         <div className="flex items-center justify-between gap-4 border-t border-black/[0.06] pt-4">
           <div><p id="auto-check-label" className="text-xs font-medium text-[#1D1D1F]">Auto-check on startup</p><p id="auto-check-description" className="mt-1 text-[11px] text-[#86868B]">Checks quietly when LynTerminal opens. You choose when to install.</p></div>
-          <button type="button" role="switch" aria-checked={softwareUpdate.autoCheck} aria-labelledby="auto-check-label" aria-describedby="auto-check-description" onClick={() => setAutoCheck(!softwareUpdate.autoCheck)} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071E3] ${softwareUpdate.autoCheck ? "bg-[#34C759]" : "bg-neutral-300"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${softwareUpdate.autoCheck ? "translate-x-4" : "translate-x-0"}`} /></button>
+          <button type="button" role="switch" aria-checked={softwareUpdate.autoCheck} aria-labelledby="auto-check-label" aria-describedby="auto-check-description" onClick={() => setAutoCheck(!softwareUpdate.autoCheck)} className={`relative h-6 w-10 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#132340] ${softwareUpdate.autoCheck ? "bg-[#34C759]" : "bg-neutral-300"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${softwareUpdate.autoCheck ? "translate-x-4" : "translate-x-0"}`} /></button>
         </div>
         {softwareUpdate.preferenceError && <p role="alert" className="text-xs text-amber-700">{softwareUpdate.preferenceError}</p>}
       </section>
@@ -2441,7 +2434,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenLicenseModal}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition apple-press cursor-pointer border border-neutral-300"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition apple-press cursor-pointer border border-neutral-300"
               >
                 <span>{licenseStatus?.is_licensed ? "View License" : "Enter Key"}</span>
               </button>
@@ -2456,7 +2449,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }`
                   )
                 }
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition apple-press cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition apple-press cursor-pointer"
               >
                 <span>Buy License</span>
               </button>
@@ -2496,7 +2489,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="checkbox"
                   checked={preserveCatalogOnReset}
                   onChange={(e) => setPreserveCatalogOnReset(e.target.checked)}
-                  className="rounded text-[#0071E3] focus:ring-0 accent-[#0071E3]"
+                  className="rounded text-[#132340] focus:ring-0 accent-[#132340]"
                 />
                 <span className="text-neutral-700">Preserve catalog products</span>
               </label>
@@ -2513,7 +2506,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="button"
                   onClick={confirmCurrencySwitch}
                   disabled={isResettingCurrency}
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
                   {isResettingCurrency ? "Switching..." : "Confirm"}
                 </button>
@@ -2592,7 +2585,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           setChangePwError("");
                           setPwModalMode("forgot");
                         }}
-                        className="text-[11px] font-semibold text-[#0071E3] hover:underline cursor-pointer"
+                        className="text-[11px] font-semibold text-[#132340] hover:underline cursor-pointer"
                       >
                         Forgot PIN?
                       </button>
@@ -2694,7 +2687,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <button
                     type="submit"
                     disabled={isChangingPw}
-                    className="px-5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                    className="px-5 py-2 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                   >
                     {isChangingPw ? "Saving..." : "Save PIN"}
                   </button>
@@ -2809,7 +2802,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsCharterOpen(false)}
-                className="px-5 py-2 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                className="px-5 py-2 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
               >
                 Close
               </button>

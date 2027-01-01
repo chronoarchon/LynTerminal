@@ -435,7 +435,7 @@ export function AppContent() {
   if (initialLoading) {
     return (
       <div className="h-screen w-screen bg-[#F5F5F7] flex flex-col items-center justify-center text-[#1D1D1F]">
-        <div className="w-14 h-14 rounded-2xl bg-[#0071E3] flex items-center justify-center mb-4 shadow-xl">
+        <div className="w-14 h-14 rounded-2xl bg-[#132340] flex items-center justify-center mb-4 shadow-xl">
           <svg
             viewBox="0 0 24 24"
             fill="none"

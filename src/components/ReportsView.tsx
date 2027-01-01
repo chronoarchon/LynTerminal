@@ -210,7 +210,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
         <div className="flex items-center gap-2">
           <button
             onClick={handleOpenClosingModal}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold shadow-xs transition apple-press"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold shadow-xs transition apple-press"
           >
             <ClipboardCheck className="w-3.5 h-3.5" />
             <span>Shift Close (Z-Report)</span>
@@ -396,7 +396,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
             </div>
             <div className="apple-card p-4 rounded-2xl">
               <div className="text-[11px] font-medium text-[#86868B]">Bank / UPI In</div>
-              <div className="text-xl font-bold font-mono text-[#0071E3] mt-0.5">
+              <div className="text-xl font-bold font-mono text-[#132340] mt-0.5">
                 +{formatCurrency(totalBankIn)}
               </div>
             </div>
@@ -448,7 +448,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
                       {e.cash_in <= 0 && e.cash_out <= 0 && <span className="text-[#86868B]">—</span>}
                     </td>
                     <td className="py-3 px-3 text-right font-mono font-bold">
-                      {(e.bank_in || 0) > 0 && <span className="text-[#0071E3]">+{formatCurrency(e.bank_in || 0)}</span>}
+                      {(e.bank_in || 0) > 0 && <span className="text-[#132340]">+{formatCurrency(e.bank_in || 0)}</span>}
                       {(e.bank_out || 0) > 0 && <span className="text-[#FF3B30] ml-1">-{formatCurrency(e.bank_out || 0)}</span>}
                       {(e.bank_in || 0) <= 0 && (e.bank_out || 0) <= 0 && <span className="text-[#86868B]">—</span>}
                     </td>
@@ -767,7 +767,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
                 <button
                   type="submit"
                   disabled={isSubmittingClosing || !closingShift}
-                  className="flex-1 py-2.5 rounded-full bg-[#0071E3] hover:bg-[#0077ED] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
+                  className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
                   {isSubmittingClosing ? "Closing..." : "Close Shift"}
                 </button>

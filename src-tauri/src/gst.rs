@@ -3168,23 +3168,74 @@ pub fn get_gstr3b_report_internal(
             )
             .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
 
-        let (ret_tx, ret_i, ret_c, ret_s, ret_cs): (f64, f64, f64, f64, f64) = conn
-            .query_row(
-                "SELECT COALESCE(SUM(MAX(0.0, i.subtotal - i.discount_amount) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
-                        COALESCE(SUM(COALESCE(g.igst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
-                        COALESCE(SUM(COALESCE(g.cgst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
-                        COALESCE(SUM(COALESCE(g.sgst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
-                        COALESCE(SUM(COALESCE(g.cess_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0)
-                 FROM purchase_returns pr
-                 JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes LIKE '%[' || i.invoice_number || ']%')
-                 JOIN gst_invoices g ON i.id = g.invoice_id
-                 WHERE i.invoice_type = 'PURCHASE'
-                   AND g.is_reverse_charge = 1
-                   AND pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
-                params![start_date, end_date],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        let (ret_tx, ret_i, ret_c, ret_s, ret_cs): (f64, f64, f64, f64, f64) = {
+            // Use line-level purchase_return_items tax when present so mixed-rate partial RCM returns
+            // reverse the exact tax of returned lines instead of gross-total prorating.
+            let (line_tx, line_i, line_c, line_s, line_cs, line_cnt): (f64, f64, f64, f64, f64, i64) = conn
+                .query_row(
+                    "SELECT COALESCE(SUM(MAX(0.0, pri.line_total - COALESCE(pri.tax_amount, 0.0))), 0.0),
+                            COALESCE(SUM(CASE WHEN COALESCE(g.is_interstate, 0) = 1 THEN COALESCE(pri.tax_amount, 0.0) ELSE 0.0 END), 0.0),
+                            COALESCE(SUM(CASE WHEN COALESCE(g.is_interstate, 0) = 0 THEN COALESCE(pri.tax_amount, 0.0) / 2.0 ELSE 0.0 END), 0.0),
+                            COALESCE(SUM(CASE WHEN COALESCE(g.is_interstate, 0) = 0 THEN COALESCE(pri.tax_amount, 0.0) / 2.0 ELSE 0.0 END), 0.0),
+                            0.0,
+                            COUNT(pri.id)
+                     FROM purchase_return_items pri
+                     JOIN purchase_returns pr ON pr.id = pri.return_id
+                     JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes LIKE '%[' || i.invoice_number || ']%')
+                     JOIN gst_invoices g ON i.id = g.invoice_id
+                     WHERE i.invoice_type = 'PURCHASE'
+                       AND g.is_reverse_charge = 1
+                       AND pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
+                    params![start_date, end_date],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                )
+                .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0, 0));
+
+            let (hdr_tx, hdr_i, hdr_c, hdr_s, hdr_cs): (f64, f64, f64, f64, f64) = conn
+                .query_row(
+                    "SELECT COALESCE(SUM(MAX(0.0, i.subtotal - i.discount_amount) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
+                            COALESCE(SUM(COALESCE(g.igst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
+                            COALESCE(SUM(COALESCE(g.cgst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
+                            COALESCE(SUM(COALESCE(g.sgst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
+                            COALESCE(SUM(COALESCE(g.cess_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0)
+                     FROM purchase_returns pr
+                     JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes LIKE '%[' || i.invoice_number || ']%')
+                     JOIN gst_invoices g ON i.id = g.invoice_id
+                     WHERE i.invoice_type = 'PURCHASE'
+                       AND g.is_reverse_charge = 1
+                       AND NOT EXISTS (SELECT 1 FROM purchase_return_items pri WHERE pri.return_id = pr.id)
+                       AND pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
+                    params![start_date, end_date],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
+
+            let cess_only: f64 = if line_cnt > 0 {
+                conn.query_row(
+                    "SELECT COALESCE(SUM(COALESCE(g.cess_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0)
+                     FROM purchase_returns pr
+                     JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes LIKE '%[' || i.invoice_number || ']%')
+                     JOIN gst_invoices g ON i.id = g.invoice_id
+                     WHERE i.invoice_type = 'PURCHASE'
+                       AND g.is_reverse_charge = 1
+                       AND EXISTS (SELECT 1 FROM purchase_return_items pri WHERE pri.return_id = pr.id)
+                       AND pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
+                    params![start_date, end_date],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0.0)
+            } else {
+                0.0
+            };
+
+            (
+                line_tx + hdr_tx,
+                line_i + hdr_i,
+                line_c + hdr_c,
+                line_s + hdr_s,
+                line_cs + hdr_cs + cess_only,
             )
-            .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
+        };
 
         (
             orig_tx - ret_tx,
