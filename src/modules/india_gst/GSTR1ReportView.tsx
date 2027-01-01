@@ -67,25 +67,29 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
     const [yr, mo] = startDate.slice(0, 7).split("-").map(Number);
     const lastDay = String(new Date(yr, mo, 0).getDate()).padStart(2, "0");
     const isFullMonth = startDate === `${startDate.slice(0, 7)}-01` && endDate === `${startDate.slice(0, 7)}-${lastDay}`;
+    if (!isFullMonth) {
+      alert({
+        title: "Full Filing Month Required",
+        message: `GST Portal GSTR-1 JSON requires the complete month (${startDate.slice(0, 7)}-01 to ${startDate.slice(0, 7)}-${lastDay}). Click "This Month" or "Last Month" before exporting.`,
+        type: "warning",
+      });
+      return;
+    }
     try {
       const jsonStr = generateGstr1PortalJson(reportData);
       const blob = new Blob([jsonStr], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = isFullMonth
-        ? `GSTR1_${reportData.gstin}_${reportData.fp}.json`
-        : `GSTR1_${reportData.gstin}_${reportData.fp}_PARTIAL_${startDate}_to_${endDate}.json`;
+      a.download = `GSTR1_${reportData.gstin}_${reportData.fp}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
 
       toast({
-        message: isFullMonth
-          ? "Full-month GSTR-1 JSON downloaded. Ready for GST Portal review."
-          : `Partial GSTR-1 JSON (${displayDate(startDate)} to ${displayDate(endDate)}) downloaded. Select the full month before portal filing.`,
-        type: isFullMonth ? "success" : "info",
+        message: "Full-month GSTR-1 JSON downloaded. Ready for GST Portal review.",
+        type: "success",
       });
     } catch (e) {
       alert({
@@ -480,7 +484,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                     <th className="py-2.5 px-4 text-left">Receiver Name</th>
                     <th className="py-2.5 px-3 text-left font-mono">Invoice #</th>
                     <th className="py-2.5 px-3 text-left">Date</th>
-                    <th className="py-2.5 px-3 text-right">Invoice Value (&gt; ₹2.5L)</th>
+                    <th className="py-2.5 px-3 text-right">Invoice Value (&gt; ₹1L)</th>
                     <th className="py-2.5 px-3 text-left">POS</th>
                     <th className="py-2.5 px-3 text-right">Taxable</th>
                     <th className="py-2.5 px-4 text-right">IGST</th>
@@ -518,6 +522,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                     <th className="py-2.5 px-3 text-left font-mono">HSN Code</th>
                     <th className="py-2.5 px-3 text-left">Description</th>
                     <th className="py-2.5 px-2 text-center">UQC</th>
+                    <th className="py-2.5 px-2 text-right">Rate</th>
                     <th className="py-2.5 px-2 text-right">Total Qty</th>
                     <th className="py-2.5 px-3 text-right">Total Value</th>
                     <th className="py-2.5 px-3 text-right">Taxable Value</th>
@@ -529,7 +534,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                 <tbody className="divide-y divide-black/[0.04]">
                   {reportData.hsn_summary.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-10 text-center text-neutral-400">
+                      <td colSpan={10} className="py-10 text-center text-neutral-400">
                         No HSN summary data available for this date range.
                       </td>
                     </tr>
@@ -539,6 +544,7 @@ export const GSTR1ReportView: React.FC<{ isActive?: boolean }> = ({ isActive = t
                         <td className="py-2.5 px-3 font-bold text-black">{hsn.hsn_code}</td>
                         <td className="py-2.5 px-3 font-sans font-medium text-black">{hsn.description}</td>
                         <td className="py-2.5 px-2 text-center text-neutral-500 font-bold">{hsn.uqc}</td>
+                        <td className="py-2.5 px-2 text-right text-neutral-600">{hsn.tax_rate ?? 0}%</td>
                         <td className="py-2.5 px-2 text-right">{formatQuantity(hsn.total_quantity)}</td>
                         <td className="py-2.5 px-3 text-right font-bold text-black">₹{formatAmount(hsn.total_value)}</td>
                         <td className="py-2.5 px-3 text-right font-semibold">₹{formatAmount(hsn.taxable_value)}</td>

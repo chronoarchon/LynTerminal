@@ -530,12 +530,10 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
           txval: Math.abs(sl.taxable_value),
           rt: sl.tax_rate,
           iamt: Math.abs(sl.igst_amount),
-          camt: Math.abs(sl.cgst_amount),
-          samt: Math.abs(sl.sgst_amount),
           csamt: Math.abs(sl.cess_amount),
         },
       }))
-      : [{ num: 1, itm_det: { txval: absTaxable, rt: taxRate, iamt: absIgst, camt: absCgst, samt: absSgst, csamt: absCess } }];
+      : [{ num: 1, itm_det: { txval: absTaxable, rt: taxRate, iamt: absIgst, csamt: absCess } }];
 
     if (isCreditNote) {
       cdnurFormatted.push({
@@ -582,11 +580,34 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     };
   });
 
+  const normalizeUqc = (raw?: string | null, isService?: boolean): string => {
+    const u = (raw || "").trim().toUpperCase();
+    if (isService || u === "JOB" || u === "SRV" || u === "SERVICE") return "NA";
+    switch (u) {
+      case "KG": case "KILO": case "KILOS": case "KILOGRAM": return "KGS";
+      case "G": case "GM": case "GRAM": return "GMS";
+      case "L": case "LT": case "LTR": case "LITRE": case "LITER": return "LTR";
+      case "ML": case "MILLILITRE": return "MLT";
+      case "M": case "MTR": case "METER": return "MTR";
+      case "PC": case "PIECE": case "PIECES": case "EA": case "EACH": return "PCS";
+      case "PK": case "PKT": case "PACK": case "PACKET": return "PAC";
+      case "BX": case "BOXES": return "BOX";
+      case "DZ": case "DOZEN": return "DOZ";
+      case "NO": case "NOS": case "NUM": case "NUMBER": return "NOS";
+      case "PR": case "PAIR": case "PAIRS": return "PRS";
+      case "ST": case "SETS": return "SET";
+      case "BT": case "BTL": case "BOTTLE": return "BTL";
+      case "BAG": case "BAGS": return "BAG";
+      case "ROL": case "ROLL": case "ROLLS": return "ROL";
+      case "NA": case "N/A": return "NA";
+      default: return u || "OTH";
+    }
+  };
   const mapHsnRow = (h: Gstr1ReportData["hsn_summary"][number], idx: number) => ({
     num: idx + 1,
     hsn_sc: h.hsn_code,
     desc: h.description,
-    uqc: (h.uqc || "PCS").trim().toUpperCase(),
+    uqc: normalizeUqc(h.uqc, (h.hsn_code || "").trim().startsWith("99")),
     rt: h.tax_rate ?? 0,
     qty: h.total_quantity,
     val: h.total_value,

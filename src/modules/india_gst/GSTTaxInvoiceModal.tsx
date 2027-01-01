@@ -620,7 +620,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                             {itemName}
                           </td>
                           <td className="py-1.5 px-1 text-center font-mono text-neutral-600">
-                            {item.hsn_code || "8471"}
+                            {item.hsn_code?.trim() || "—"}
                           </td>
                           <td className="py-1.5 px-1 text-center font-mono text-neutral-700 whitespace-nowrap">
                             {formatQuantity(item.quantity)} {item.unit}

@@ -220,7 +220,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       if (selectedParty.tax_number) {
         setCustomerGstin(selectedParty.tax_number);
         // If 15-char GSTIN, extract state code
-        if (selectedParty.tax_number.length === 15) {
+        if (gstBillMode === "SALE" && selectedParty.tax_number.length === 15) {
           const sc = selectedParty.tax_number.substring(0, 2);
           setPosStateCode(sc);
         }
@@ -674,13 +674,19 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
       alert({ title: "Charge GST Setup Required", message: `Set a valid six-digit SAC and GST rate for “${invalidCharge.item_name}” in Settings before issuing this GST invoice.`, type: "warning" });
       return;
     }
-    const missingHsn = cart.find((item) => !item.hsn_code.trim());
+    const missingHsn = cart.find((item) => !/^\d{4}$|^\d{6}$|^\d{8}$/.test(item.hsn_code.trim()));
     if (missingHsn) {
-      alert({ title: "HSN/SAC Required", message: `Enter the correct HSN/SAC for “${missingHsn.item_name}” before issuing a GST invoice.`, type: "warning" });
+      alert({ title: "Valid HSN/SAC Required", message: `Enter a valid 4, 6, or 8-digit HSN/SAC code for “${missingHsn.item_name}” before issuing a GST invoice.`, type: "warning" });
       return;
     }
     if (customerGstin.trim() && !validateGSTIN(customerGstin).isValid) {
       alert({ title: "Invalid Customer GSTIN", message: "Enter a valid customer GSTIN, or leave it blank for a consumer invoice.", type: "warning" });
+      return;
+    }
+
+    const selectedStateObj = INDIAN_STATES.find((s) => s.code === posCode);
+    if (!selectedStateObj) {
+      alert({ title: "Invalid Place of Supply", message: `Unknown state code “${posCode}”. Select a valid Indian state before issuing the invoice.`, type: "warning" });
       return;
     }
 
@@ -693,8 +699,7 @@ export const GSTPOSBilling: React.FC<GSTPOSBillingProps> = ({
         ? selectedParty.name
         : customCustomerName.trim() || "Cash Walk-in Consumer";
 
-      const selectedStateObj = INDIAN_STATES.find((s) => s.code === posCode);
-      const posStateName = selectedStateObj ? selectedStateObj.name : "Maharashtra";
+      const posStateName = selectedStateObj.name;
       const placeOfSupplyDesc = `${posCode}-${posStateName}`;
 
       const itemsPayload: CreateGstItemPayload[] = lineCalculations.map((l) => ({
