@@ -1,4 +1,4 @@
-//! LynTerminal v2.2.5 — Regression proofs for Codex CA + Grok Shopkeeper audit fixes.
+﻿//! LynTerminal v2.2.5 — Regression proofs for Codex CA + Grok Shopkeeper audit fixes.
 
 use lynterminal_lib::commands::{create_purchase_return_internal, parse_payment_liquidity};
 use lynterminal_lib::db::DatabaseManager;
@@ -18,11 +18,11 @@ fn setup_gst_db() -> DatabaseManager {
          INSERT OR REPLACE INTO gst_settings (id, is_enabled, gstin, legal_name, state_code, state_name, gst_composition)
          VALUES (1, 1, '29CCAPB5845A1Z1', 'V225 Store', '29', 'Karnataka', 0);
          INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
-         VALUES ('v1', 'Vendor KA', 'VENDOR', '', '', '', '29AABCV1111V1Z5', 0, 0, '2026-11-01T00:00:00Z'),
-                ('c1', 'Buyer KA', 'CUSTOMER', '', '', '', '29AABCU9603R1ZN', 0, 0, '2026-11-01T00:00:00Z');
+         VALUES ('v1', 'Vendor KA', 'VENDOR', '', '', '', '29AABCV1111V1ZV', 0, 0, '2026-11-01T00:00:00Z'),
+                ('c1', 'Buyer KA', 'CUSTOMER', '', '', '', '29AABCU9603R1ZJ', 0, 0, '2026-11-01T00:00:00Z');
          INSERT INTO gst_parties (party_id, gstin, gst_type, state_code, state_name, credit_limit, credit_period_days)
-         VALUES ('v1', '29AABCV1111V1Z5', 'REGULAR', '29', 'Karnataka', 0, 0),
-                ('c1', '29AABCU9603R1ZN', 'REGULAR', '29', 'Karnataka', 0, 0);
+         VALUES ('v1', '29AABCV1111V1ZV', 'REGULAR', '29', 'Karnataka', 0, 0),
+                ('c1', '29AABCU9603R1ZJ', 'REGULAR', '29', 'Karnataka', 0, 0);
          INSERT INTO items (id, name, sku, barcode, category, unit, sale_price, purchase_price, tax_rate, stock_quantity, min_stock_alert, godown, track_stock, created_at)
          VALUES ('it5', 'Sugar 5%', 'S5', '', 'Grocery', 'bag', 1200, 1000, 5, 0, 1, 'Main', 1, '2026-11-01T00:00:00Z'),
                 ('it18', 'LED 18%', 'L18', '', 'Elec', 'pcs', 1400, 1000, 18, 5, 1, 'Main', 1, '2026-11-01T00:00:00Z'),
@@ -64,7 +64,7 @@ fn v225_mixed_rate_partial_purchase_return_reverses_exact_50_not_108_30() {
             place_of_supply: "29-Karnataka".into(),
             pos_state_code: "29".into(),
             pos_state_name: "Karnataka".into(),
-            customer_gstin: "29AABCV1111V1Z5".into(),
+            customer_gstin: "29AABCV1111V1ZV".into(),
             is_interstate: false,
             is_reverse_charge: false,
             eway_bill_no: None,
@@ -186,7 +186,7 @@ fn v225_purchase_return_preserves_wac_and_rcm_requires_cash_payment() {
             place_of_supply: "29-Karnataka".into(),
             pos_state_code: "29".into(),
             pos_state_name: "Karnataka".into(),
-            customer_gstin: "29AABCV1111V1Z5".into(),
+            customer_gstin: "29AABCV1111V1ZV".into(),
             is_interstate: false,
             is_reverse_charge: true,
             eway_bill_no: None,
@@ -300,7 +300,7 @@ fn v225_credit_card_isolated_from_bank_and_gstr1_emits_credit_note_sign() {
             place_of_supply: "29-Karnataka".into(),
             pos_state_code: "29".into(),
             pos_state_name: "Karnataka".into(),
-            customer_gstin: "29AABCU9603R1ZN".into(),
+            customer_gstin: "29AABCU9603R1ZJ".into(),
             is_interstate: false,
             is_reverse_charge: false,
             eway_bill_no: None,

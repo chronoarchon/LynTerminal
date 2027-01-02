@@ -27,23 +27,83 @@ fn parse_flexible_date(raw: &str) -> Option<NaiveDate> {
     None
 }
 
-fn gstin_state_code(gstin: &str) -> Option<&str> {
+pub(crate) fn gstin_state_code(gstin: &str) -> Option<&str> {
     gstin.trim().get(..2).filter(|code| code.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn validate_gstin_structure(raw: &str) -> bool {
-    let g = raw.trim().to_uppercase();
-    if g.len() != 15 {
+fn normalize_date_range(start_date: &str, end_date: &str) -> (String, String) {
+    let start = parse_flexible_date(start_date)
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| start_date.trim().to_string());
+    let end_exclusive = parse_flexible_date(end_date)
+        .and_then(|d| d.succ_opt())
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| format!("{}Z", end_date.trim()));
+    (start, end_exclusive)
+}
+
+fn doc_serial_sort_key(serial: &str) -> (&str, u64, &str) {
+    let trimmed = serial.trim();
+    let prefix = trimmed.trim_end_matches(|c: char| c.is_ascii_digit());
+    let num = trimmed[prefix.len()..].parse::<u64>().unwrap_or(0);
+    (prefix, num, trimmed)
+}
+
+fn snap_gst_rate(raw_rate: f64) -> f64 {
+    const SLABS: [f64; 13] = [
+        0.0, 0.1, 0.25, 1.0, 1.5, 3.0, 5.0, 6.0, 7.5, 12.0, 18.0, 28.0, 40.0,
+    ];
+    let r = raw_rate.max(0.0);
+    let mut best = SLABS[0];
+    let mut best_diff = (r - best).abs();
+    for &slab in &SLABS[1..] {
+        let diff = (r - slab).abs();
+        if diff < best_diff {
+            best = slab;
+            best_diff = diff;
+        }
+    }
+    if best_diff <= 0.15 {
+        best
+    } else {
+        (r * 100.0).round() / 100.0
+    }
+}
+
+pub fn validate_gstin(raw: &str) -> bool {
+    let g = raw.trim().to_ascii_uppercase();
+    if g.len() != 15 || !g.is_ascii() {
         return false;
     }
     let bytes = g.as_bytes();
-    bytes[0..2].iter().all(u8::is_ascii_digit)
-        && bytes[2..7].iter().all(u8::is_ascii_uppercase)
-        && bytes[7..11].iter().all(u8::is_ascii_digit)
-        && bytes[11].is_ascii_uppercase()
-        && bytes[12].is_ascii_alphanumeric()
-        && bytes[13] == b'Z'
-        && bytes[14].is_ascii_alphanumeric()
+    let state_num: u8 = match (bytes[0], bytes[1]) {
+        (d1 @ b'0'..=b'9', d2 @ b'0'..=b'9') => (d1 - b'0') * 10 + (d2 - b'0'),
+        _ => return false,
+    };
+    if !matches!(state_num, 1..=38 | 96 | 97) {
+        return false;
+    }
+    if !bytes[2..7].iter().all(u8::is_ascii_uppercase)
+        || !bytes[7..11].iter().all(u8::is_ascii_digit)
+        || !bytes[11].is_ascii_uppercase()
+        || !((b'1'..=b'9').contains(&bytes[12]) || bytes[12].is_ascii_uppercase())
+        || bytes[13] != b'Z'
+    {
+        return false;
+    }
+    const ALPHABET: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut sum: usize = 0;
+    for (i, &b) in bytes[..14].iter().enumerate() {
+        let val = match b {
+            b'0'..=b'9' => (b - b'0') as usize,
+            b'A'..=b'Z' => (b - b'A' + 10) as usize,
+            _ => return false,
+        };
+        let factor = if i % 2 == 0 { 1 } else { 2 };
+        let product = val * factor;
+        sum += (product / 36) + (product % 36);
+    }
+    bytes[14] == ALPHABET[(36 - (sum % 36)) % 36]
 }
 
 fn normalize_gstn_uqc(raw: &str, hsn: &str) -> String {
@@ -572,6 +632,8 @@ impl<'conn> OutwardReportLines<'conn> {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Gstr1DocSummary {
+    #[serde(default)]
+    pub doc_num: u32,
     pub doc_type: String,
     pub from_serial: String,
     pub to_serial: String,
@@ -602,6 +664,22 @@ pub struct Gstr1ReportData {
     pub nil_exempt_intra: f64,
     #[serde(default)]
     pub nil_exempt_inter: f64,
+    #[serde(default)]
+    pub nil_exempt_intrab2b: f64,
+    #[serde(default)]
+    pub nil_exempt_interb2b: f64,
+    #[serde(default)]
+    pub nil_exempt_intrab2c: f64,
+    #[serde(default)]
+    pub nil_exempt_interb2c: f64,
+    #[serde(default)]
+    pub ngsup_intrab2b: f64,
+    #[serde(default)]
+    pub ngsup_interb2b: f64,
+    #[serde(default)]
+    pub ngsup_intrab2c: f64,
+    #[serde(default)]
+    pub ngsup_interb2c: f64,
     #[serde(default)]
     pub exports: Vec<Gstr1B2bInvoice>,
     #[serde(default)]
@@ -641,6 +719,36 @@ pub struct Gstr3bTable32Row {
     pub place_of_supply: String,
     pub taxable_value: f64,
     pub igst_amount: f64,
+    #[serde(default)]
+    pub recipient_category: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Gstr3bTable5ExemptInward {
+    pub exempt_nil_comp_intra: f64,
+    pub exempt_nil_comp_inter: f64,
+    pub non_gst_intra: f64,
+    pub non_gst_inter: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Gstr3bTable61 {
+    pub igst_to_igst: f64,
+    pub igst_to_cgst: f64,
+    pub igst_to_sgst: f64,
+    pub cgst_to_cgst: f64,
+    pub cgst_to_igst: f64,
+    pub sgst_to_sgst: f64,
+    pub sgst_to_igst: f64,
+    pub cess_to_cess: f64,
+    pub cash_paid_igst: f64,
+    pub cash_paid_cgst: f64,
+    pub cash_paid_sgst: f64,
+    pub cash_paid_cess: f64,
+    pub excess_reversal_igst: f64,
+    pub excess_reversal_cgst: f64,
+    pub excess_reversal_sgst: f64,
+    pub excess_reversal_cess: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -652,6 +760,8 @@ pub struct RcmPurchaseRow {
     pub taxable_value: f64,
     pub tax_amount: f64,
     pub rcm_tax_paid: bool,
+    #[serde(default)]
+    pub rcm_paid_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -670,6 +780,30 @@ pub struct Gstr3bTable4Itc {
     #[serde(default)]
     pub rcm_itc_cess: f64,
     #[serde(default)]
+    pub impg_igst: f64,
+    #[serde(default)]
+    pub impg_cess: f64,
+    #[serde(default)]
+    pub imps_igst: f64,
+    #[serde(default)]
+    pub imps_cess: f64,
+    #[serde(default)]
+    pub isd_igst: f64,
+    #[serde(default)]
+    pub isd_cgst: f64,
+    #[serde(default)]
+    pub isd_sgst: f64,
+    #[serde(default)]
+    pub isd_cess: f64,
+    #[serde(default)]
+    pub rule_reversal_igst: f64,
+    #[serde(default)]
+    pub rule_reversal_cgst: f64,
+    #[serde(default)]
+    pub rule_reversal_sgst: f64,
+    #[serde(default)]
+    pub rule_reversal_cess: f64,
+    #[serde(default)]
     pub ineligible_igst: f64,
     #[serde(default)]
     pub ineligible_cgst: f64,
@@ -677,6 +811,24 @@ pub struct Gstr3bTable4Itc {
     pub ineligible_sgst: f64,
     #[serde(default)]
     pub ineligible_cess: f64,
+    #[serde(default)]
+    pub itc_inelg_igst: f64,
+    #[serde(default)]
+    pub itc_inelg_cgst: f64,
+    #[serde(default)]
+    pub itc_inelg_sgst: f64,
+    #[serde(default)]
+    pub itc_inelg_cess: f64,
+    #[serde(default)]
+    pub pending_rcm_igst: f64,
+    #[serde(default)]
+    pub pending_rcm_cgst: f64,
+    #[serde(default)]
+    pub pending_rcm_sgst: f64,
+    #[serde(default)]
+    pub pending_rcm_cess: f64,
+    #[serde(default)]
+    pub pending_rcm_total: f64,
     #[serde(default)]
     pub itc_reversal_igst: f64,
     #[serde(default)]
@@ -726,6 +878,16 @@ pub struct Gstr3bReportData {
     pub net_cash_payable: f64,
     #[serde(default)]
     pub table32: Vec<Gstr3bTable32Row>,
+    #[serde(default)]
+    pub table32_unreg_details: Vec<Gstr3bTable32Row>,
+    #[serde(default)]
+    pub table32_comp_details: Vec<Gstr3bTable32Row>,
+    #[serde(default)]
+    pub table32_uin_details: Vec<Gstr3bTable32Row>,
+    #[serde(default)]
+    pub table5_exempt_inward: Gstr3bTable5ExemptInward,
+    #[serde(default)]
+    pub table61: Gstr3bTable61,
 }
 
 // ----------------------------------------------------------------------------
@@ -765,6 +927,12 @@ pub fn get_gst_settings_internal(conn: &Connection) -> Result<GstSettings, Strin
 }
 
 pub fn save_gst_settings_internal(conn: &Connection, settings: GstSettings) -> Result<GstSettings, String> {
+    if !settings.gstin.trim().is_empty() && !validate_gstin(&settings.gstin) {
+        return Err(format!(
+            "Invalid supplier GSTIN '{}': must be 15 characters with valid state code, entity code, and Mod-36 checksum",
+            settings.gstin.trim()
+        ));
+    }
     let now = Local::now().to_rfc3339();
 
     conn.execute(
@@ -870,6 +1038,12 @@ pub fn get_party_gst_profile_internal(conn: &Connection, party_id: &str) -> Resu
 }
 
 pub fn save_party_gst_profile_internal(conn: &Connection, profile: GstPartyProfile) -> Result<GstPartyProfile, String> {
+    if !profile.gstin.trim().is_empty() && !validate_gstin(&profile.gstin) {
+        return Err(format!(
+            "Invalid party GSTIN '{}': must be 15 characters with valid state code, entity code, and Mod-36 checksum",
+            profile.gstin.trim()
+        ));
+    }
     conn.execute(
         "INSERT INTO gst_parties (
             party_id, gstin, state_code, state_name, pan, gst_type,
@@ -964,6 +1138,12 @@ pub fn create_gst_invoice_internal(
         .unwrap_or(false);
     if is_comp_supplier && payload.invoice_type.eq_ignore_ascii_case("SALE") && payload.total_tax > 0.001 {
         return Err("Composition scheme taxpayers cannot charge GST on outward sales. Issue a Bill of Supply (0% tax).".into());
+    }
+    if !payload.customer_gstin.trim().is_empty() && !validate_gstin(&payload.customer_gstin) {
+        return Err(format!(
+            "Invalid customer/supplier GSTIN '{}': must be 15 characters with valid state code, entity code, and Mod-36 checksum",
+            payload.customer_gstin.trim()
+        ));
     }
     let amounts = [payload.subtotal, payload.discount_amount, payload.gross_discount_amount,
         payload.total_tax, payload.cgst_amount, payload.sgst_amount, payload.igst_amount,
@@ -1071,11 +1251,11 @@ pub fn create_gst_invoice_internal(
     let next_num = crate::commands::reserve_sequence_number(&tx, "invoices", "invoice_number", &prefix)?;
     let invoice_number = format!("{}{:05}", prefix, next_num);
 
-    let (gst_enabled, supplier_gstin, legal_name): (bool, String, String) = tx
+    let (gst_enabled, supplier_gstin, supplier_state_code, legal_name): (bool, String, String, String) = tx
         .query_row(
-            "SELECT is_enabled, gstin, legal_name FROM gst_settings WHERE id = 1",
+            "SELECT is_enabled, gstin, state_code, legal_name FROM gst_settings WHERE id = 1",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .map_err(|_| "GST settings are not configured".to_string())?;
     if !gst_enabled || legal_name.trim().is_empty() {
@@ -1137,6 +1317,55 @@ pub fn create_gst_invoice_internal(
         .unwrap_or_else(|_| "CUSTOM".into());
     let inv_tax_mode: String = if inclusive { "INCLUSIVE".into() } else { "EXCLUSIVE".into() };
 
+    let snap_party_gst_type: String = valid_party_id
+        .as_deref()
+        .and_then(|pid| {
+            tx.query_row(
+                "SELECT COALESCE(gst_type, '') FROM gst_parties WHERE party_id = ?1",
+                params![pid],
+                |r| r.get(0),
+            )
+            .ok()
+        })
+        .unwrap_or_default();
+
+    let is_purchase_inv = payload.invoice_type.eq_ignore_ascii_case("PURCHASE");
+    let vendor_gstin_sc = gstin_state_code(payload.customer_gstin.trim()).unwrap_or("");
+    let eff_supp_sc = if is_purchase_inv {
+        if !vendor_gstin_sc.is_empty() {
+            vendor_gstin_sc
+        } else {
+            ""
+        }
+    } else if !supplier_state_code.trim().is_empty() {
+        supplier_state_code.trim()
+    } else {
+        gstin_state_code(&supplier_gstin).unwrap_or("")
+    };
+    let eff_pos_sc = payload.pos_state_code.trim();
+    let is_sez_party = snap_party_gst_type.eq_ignore_ascii_case("SEZ");
+    let is_overseas_party = snap_party_gst_type.eq_ignore_ascii_case("OVERSEAS")
+        || eff_pos_sc == "96"
+        || payload.place_of_supply.trim().starts_with("96");
+    if is_comp_supplier
+        && payload.invoice_type.eq_ignore_ascii_case("SALE")
+        && (payload.is_interstate
+            || is_overseas_party
+            || is_sez_party
+            || (!eff_supp_sc.is_empty() && !eff_pos_sc.is_empty() && eff_supp_sc != eff_pos_sc))
+    {
+        return Err("Composition scheme taxpayers cannot make inter-state outward supplies, SEZ supplies, or exports.".into());
+    }
+    if !is_sez_party && !eff_supp_sc.is_empty() && !eff_pos_sc.is_empty() {
+        let expected_interstate = eff_supp_sc != eff_pos_sc;
+        if payload.is_interstate != expected_interstate {
+            return Err(format!(
+                "Invalid supply type: is_interstate={} does not match supplier state ({}) vs place of supply ({})",
+                payload.is_interstate, eff_supp_sc, eff_pos_sc
+            ));
+        }
+    }
+
     tx.execute(
         "INSERT INTO invoices (
             id, invoice_number, invoice_type, party_id, party_name,
@@ -1171,18 +1400,6 @@ pub fn create_gst_invoice_internal(
         ],
     )
     .map_err(|e| e.to_string())?;
-
-    let snap_party_gst_type: String = valid_party_id
-        .as_deref()
-        .and_then(|pid| {
-            tx.query_row(
-                "SELECT COALESCE(gst_type, '') FROM gst_parties WHERE party_id = ?1",
-                params![pid],
-                |r| r.get(0),
-            )
-            .ok()
-        })
-        .unwrap_or_default();
 
     tx.execute(
         "INSERT INTO gst_invoices (
@@ -1991,8 +2208,13 @@ pub fn list_gst_invoices_internal(
 
     if let Some(s) = search
         && !s.trim().is_empty() {
-            query.push_str(" AND (invoice_number LIKE ? OR party_name LIKE ?)");
-            let pattern = format!("%{}%", s.trim());
+            query.push_str(" AND (invoice_number LIKE ? ESCAPE '\\' OR party_name LIKE ? ESCAPE '\\')");
+            let escaped = s
+                .trim()
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let pattern = format!("%{}%", escaped);
             params_vec.push(Box::new(pattern.clone()));
             params_vec.push(Box::new(pattern));
         }
@@ -2571,8 +2793,9 @@ fn state_name_from_gst_code(code: &str) -> &'static str {
         "22" => "Chhattisgarh",
         "23" => "Madhya Pradesh",
         "24" => "Gujarat",
-        "25" => "Daman and Diu",
-        "26" => "Dadra and Nagar Haveli",
+        // Code "25" (Daman and Diu) merged into "26" effective Jan 26, 2020; retained for legacy GSTINs
+        "25" => "Dadra and Nagar Haveli and Daman and Diu (Legacy Daman and Diu)",
+        "26" => "Dadra and Nagar Haveli and Daman and Diu",
         "27" => "Maharashtra",
         "28" => "Andhra Pradesh",
         "29" => "Karnataka",
@@ -2585,6 +2808,8 @@ fn state_name_from_gst_code(code: &str) -> &'static str {
         "36" => "Telangana",
         "37" => "Andhra Pradesh",
         "38" => "Ladakh",
+        "96" => "Foreign Country",
+        "97" => "Other Territory",
         _ => "",
     }
 }
@@ -2608,7 +2833,8 @@ pub fn get_gstr1_report_internal(
         .unwrap_or_else(|_| "EXCLUSIVE".into());
     let is_tax_inclusive = tax_mode.eq_ignore_ascii_case("INCLUSIVE");
 
-    let fp = if let Ok(parsed) = NaiveDate::parse_from_str(start_date, "%Y-%m-%d") {
+    let (range_start, range_end_excl) = normalize_date_range(start_date, end_date);
+    let fp = if let Some(parsed) = parse_flexible_date(&range_start) {
         parsed.format("%m%Y").to_string()
     } else {
         "042026".to_string()
@@ -2634,7 +2860,8 @@ pub fn get_gstr1_report_internal(
                     COALESCE(source.invoice_date, i.invoice_date),
                     COALESCE(source.total_amount, i.total_amount),
                     COALESCE(i.tax_mode, ''),
-                    COALESCE(gp.gst_type, '')
+                    COALESCE(gp.gst_type, ''),
+                    UPPER(COALESCE(i.tax_preset, ''))
              FROM invoices i
              LEFT JOIN invoices source ON i.return_of_invoice_id = source.id
              LEFT JOIN gst_invoices g ON i.id = g.invoice_id
@@ -2643,14 +2870,13 @@ pub fn get_gstr1_report_internal(
              WHERE i.invoice_type IN ('SALE', 'RETURN')
                AND i.status != 'CANCELLED'
                AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
-               AND NOT (UPPER(COALESCE(i.tax_preset, '')) = 'NO_TAX' AND ABS(i.tax_amount) <= 0.001)
-               AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')
+               AND i.invoice_date >= ?1 AND i.invoice_date < ?2
              ORDER BY i.invoice_date ASC, i.invoice_number ASC",
         )
         .map_err(|e| e.to_string())?;
 
     let rows = stmt
-        .query_map(params![start_date, end_date], |r| {
+        .query_map(params![range_start, range_end_excl], |r| {
             let has_gst_row = r.get::<_, i32>(9)? == 1;
             let eff_gstin: String = r.get(10)?;
             let raw_pos: String = r.get(11)?;
@@ -2706,6 +2932,8 @@ pub fn get_gstr1_report_internal(
                 r.get::<_, f64>(21)?,
                 r.get::<_, String>(22)?,
                 r.get::<_, String>(23)?,
+                r.get::<_, String>(24)?,
+                i_tax,
             ))
         })
         .map_err(|e| e.to_string())?;
@@ -2719,15 +2947,18 @@ pub fn get_gstr1_report_internal(
 
     let mut total_turnover = 0.0;
     let mut total_taxable = 0.0;
-    let mut nil_exempt_intra = 0.0;
-    let mut nil_exempt_inter = 0.0;
+    let mut nil_exempt_intrab2b = 0.0;
+    let mut nil_exempt_interb2b = 0.0;
+    let mut nil_exempt_intrab2c = 0.0;
+    let mut nil_exempt_interb2c = 0.0;
+    let mut ngsup_intrab2b = 0.0;
+    let mut ngsup_interb2b = 0.0;
+    let mut ngsup_intrab2c = 0.0;
+    let mut ngsup_interb2c = 0.0;
     let mut total_igst = 0.0;
     let mut total_cgst = 0.0;
     let mut total_sgst = 0.0;
     let mut total_cess = 0.0;
-
-    let mut min_inv = String::new();
-    let mut max_inv = String::new();
 
     let mut report_lines = OutwardReportLines::new(conn).map_err(|e| e.to_string())?;
     let mut hsn = std::collections::BTreeMap::<(String, String, i64, String), Gstr1HsnSummary>::new();
@@ -2754,6 +2985,8 @@ pub fn get_gstr1_report_internal(
             source_total,
             inv_tax_mode,
             party_gst_type,
+            inv_tax_preset,
+            raw_tax_amount,
         ) = row.map_err(|e| e.to_string())?;
         let row_inclusive = if inv_tax_mode.trim().is_empty() {
             is_tax_inclusive
@@ -2762,38 +2995,48 @@ pub fn get_gstr1_report_internal(
         };
 
         let sign = if inv_type == "RETURN" { -1.0 } else { 1.0 };
-
-        if inv_type == "SALE" {
-            if min_inv.is_empty() {
-                min_inv = inv_number.clone();
-            }
-            max_inv = inv_number.clone();
-        }
-
         let taxable = (subtotal - discount).max(0.0);
+        let has_valid_gstin = validate_gstin(&cust_gstin);
+        let is_sez_party = party_gst_type.eq_ignore_ascii_case("SEZ");
+        let is_overseas_export = party_gst_type.eq_ignore_ascii_case("OVERSEAS")
+            || (place_of_supply.starts_with("96") && !is_sez_party)
+            || (is_sez_party && !has_valid_gstin);
+        let is_non_gst = inv_tax_preset == "NO_TAX" && raw_tax_amount.abs() <= 0.001;
+
         total_turnover += sign * total_amt;
-        total_taxable += sign * taxable;
-        if !is_reverse_charge {
+        if !is_non_gst {
+            total_taxable += sign * taxable;
+        }
+        if !is_reverse_charge && !is_non_gst {
             total_igst += sign * igst;
-            total_cgst += sign * cgst;
-            total_sgst += sign * sgst;
+            if !is_overseas_export {
+                total_cgst += sign * cgst;
+                total_sgst += sign * sgst;
+            }
             total_cess += sign * cess;
         }
 
-        let has_valid_gstin = validate_gstin_structure(&cust_gstin);
-        let supply_type = if has_valid_gstin { "B2B".to_string() } else { "B2C".to_string() };
+        let supply_type = if is_overseas_export {
+            "EXP".to_string()
+        } else if has_valid_gstin {
+            "B2B".to_string()
+        } else {
+            "B2C".to_string()
+        };
         let lines = report_lines
             .for_invoice_with_mode(&inv_id, subtotal, taxable, (igst, cgst, sgst, cess), row_inclusive)
             .map_err(|e| e.to_string())?;
         for line in &lines {
-            let rate_bps = (line.tax_rate * 100.0).round() as i64;
+            let eff_rate = if is_non_gst { 0.0 } else { line.tax_rate };
+            let rate_bps = (eff_rate * 100.0).round() as i64;
             let uqc_norm = normalize_gstn_uqc(&line.uqc, &line.hsn_code);
+            let is_na_uqc = uqc_norm == "NA";
             let entry = hsn.entry((line.hsn_code.clone(), uqc_norm.clone(), rate_bps, supply_type.clone()))
                 .or_insert_with(|| Gstr1HsnSummary {
                     hsn_code: line.hsn_code.clone(),
                     description: line.description.clone(),
                     uqc: uqc_norm,
-                    tax_rate: line.tax_rate,
+                    tax_rate: eff_rate,
                     total_quantity: 0.0,
                     total_value: 0.0,
                     taxable_value: 0.0,
@@ -2803,16 +3046,32 @@ pub fn get_gstr1_report_internal(
                     cess_amount: 0.0,
                     supply_type: supply_type.clone(),
                 });
-            if line.description > entry.description {
+            if entry.description.trim().is_empty() && !line.description.trim().is_empty() {
                 entry.description.clone_from(&line.description);
             }
-            entry.total_quantity += sign * line.total_quantity;
+            if !is_na_uqc {
+                entry.total_quantity += sign * line.total_quantity;
+            }
             entry.total_value += sign * line.total_value;
             entry.taxable_value += sign * line.taxable_value;
-            entry.igst_amount += sign * line.igst_amount;
-            entry.cgst_amount += sign * line.cgst_amount;
-            entry.sgst_amount += sign * line.sgst_amount;
-            entry.cess_amount += sign * line.cess_amount;
+            if !is_non_gst {
+                entry.igst_amount += sign * line.igst_amount;
+                if !is_overseas_export {
+                    entry.cgst_amount += sign * line.cgst_amount;
+                    entry.sgst_amount += sign * line.sgst_amount;
+                }
+                entry.cess_amount += sign * line.cess_amount;
+            }
+        }
+
+        if is_non_gst {
+            match (has_valid_gstin, is_interstate) {
+                (true, false) => ngsup_intrab2b += sign * taxable,
+                (true, true) => ngsup_interb2b += sign * taxable,
+                (false, false) => ngsup_intrab2c += sign * taxable,
+                (false, true) => ngsup_interb2c += sign * taxable,
+            }
+            continue;
         }
 
         let mut by_rate: std::collections::BTreeMap<i64, Gstr1RateItem> = std::collections::BTreeMap::new();
@@ -2824,23 +3083,25 @@ pub fn get_gstr1_report_internal(
             });
             bucket.taxable_value += sign * line.taxable_value;
             bucket.igst_amount += sign * line.igst_amount;
-            bucket.cgst_amount += sign * line.cgst_amount;
-            bucket.sgst_amount += sign * line.sgst_amount;
+            if !is_overseas_export {
+                bucket.cgst_amount += sign * line.cgst_amount;
+                bucket.sgst_amount += sign * line.sgst_amount;
+            }
             bucket.cess_amount += sign * line.cess_amount;
         }
         if by_rate.is_empty() {
-            let rate = if taxable > 0.0 { (igst + cgst + sgst) * 100.0 / taxable } else { 0.0 };
+            let raw_rate = if taxable > 0.0 { (igst + if is_overseas_export { 0.0 } else { cgst + sgst }) * 100.0 / taxable } else { 0.0 };
+            let rate = snap_gst_rate(raw_rate);
             by_rate.insert((rate * 100.0).round() as i64, Gstr1RateItem {
-                tax_rate: rate, taxable_value: sign * taxable, igst_amount: sign * igst,
-                cgst_amount: sign * cgst, sgst_amount: sign * sgst, cess_amount: sign * cess,
+                tax_rate: rate,
+                taxable_value: sign * taxable,
+                igst_amount: sign * igst,
+                cgst_amount: if is_overseas_export { 0.0 } else { sign * cgst },
+                sgst_amount: if is_overseas_export { 0.0 } else { sign * sgst },
+                cess_amount: sign * cess,
             });
         }
         let rate_items: Vec<Gstr1RateItem> = by_rate.into_values().collect();
-
-        let is_sez_party = party_gst_type.eq_ignore_ascii_case("SEZ");
-        let is_overseas_export = party_gst_type.eq_ignore_ascii_case("OVERSEAS")
-            || (place_of_supply.starts_with("96") && !is_sez_party)
-            || (is_sez_party && !has_valid_gstin);
 
         if is_overseas_export {
             exports.push(Gstr1B2bInvoice {
@@ -2860,35 +3121,71 @@ pub fn get_gstr1_report_internal(
                 rate_items,
             });
         } else if has_valid_gstin {
-            let b2b_inv_type = if is_sez_party {
-                if inv_type == "RETURN" {
-                    if igst > 0.001 { "Credit Note (SEWP)" } else { "Credit Note (SEWOP)" }
-                } else if igst > 0.001 {
-                    "SEWP"
-                } else {
-                    "SEWOP"
-                }
-            } else if inv_type == "RETURN" {
-                "Credit Note"
+            // Non-SEZ B2B 0%-rated nil/exempt lines belong in Table 8 (INTRAB2B/INTERB2B),
+            // not Table 4 B2B. SEZ 0% (SEWOP) stays in Table 4 as zero-rated supply.
+            let mut b2b_rate_items = Vec::new();
+            let mut b2b_taxable = 0.0;
+            let mut b2b_igst = 0.0;
+            let mut b2b_cgst = 0.0;
+            let mut b2b_sgst = 0.0;
+            let mut b2b_cess = 0.0;
+            if is_sez_party {
+                b2b_taxable = sign * taxable;
+                b2b_igst = sign * igst;
+                b2b_cgst = sign * cgst;
+                b2b_sgst = sign * sgst;
+                b2b_cess = sign * cess;
+                b2b_rate_items = rate_items;
             } else {
-                "Regular"
-            };
-            b2b.push(Gstr1B2bInvoice {
-                customer_gstin: cust_gstin.trim().to_string(),
-                customer_name: party_name,
-                invoice_number: inv_number,
-                invoice_date: inv_date,
-                invoice_value: sign * total_amt,
-                place_of_supply,
-                reverse_charge: if is_reverse_charge { "Y".into() } else { "N".into() },
-                invoice_type: b2b_inv_type.into(),
-                taxable_value: sign * taxable,
-                igst_amount: sign * igst,
-                cgst_amount: sign * cgst,
-                sgst_amount: sign * sgst,
-                cess_amount: sign * cess,
-                rate_items: rate_items.clone(),
-            });
+                for ri in rate_items {
+                    let ri_tax = ri.igst_amount.abs() + ri.cgst_amount.abs() + ri.sgst_amount.abs() + ri.cess_amount.abs();
+                    if ri.tax_rate <= 0.001 && ri_tax <= 0.001 {
+                        if is_interstate {
+                            nil_exempt_interb2b += ri.taxable_value;
+                        } else {
+                            nil_exempt_intrab2b += ri.taxable_value;
+                        }
+                    } else {
+                        b2b_taxable += ri.taxable_value;
+                        b2b_igst += ri.igst_amount;
+                        b2b_cgst += ri.cgst_amount;
+                        b2b_sgst += ri.sgst_amount;
+                        b2b_cess += ri.cess_amount;
+                        b2b_rate_items.push(ri);
+                    }
+                }
+            }
+            if !b2b_rate_items.is_empty() {
+                let b2b_inv_type = if is_sez_party {
+                    if inv_type == "RETURN" {
+                        if igst > 0.001 { "Credit Note (SEWP)" } else { "Credit Note (SEWOP)" }
+                    } else if igst > 0.001 {
+                        "SEWP"
+                    } else {
+                        "SEWOP"
+                    }
+                } else if inv_type == "RETURN" {
+                    "Credit Note"
+                } else {
+                    "Regular"
+                };
+                b2b.push(Gstr1B2bInvoice {
+                    customer_gstin: cust_gstin.trim().to_string(),
+                    customer_name: party_name,
+                    invoice_number: inv_number,
+                    invoice_date: inv_date,
+                    invoice_value: sign * total_amt,
+                    place_of_supply,
+                    reverse_charge: if is_reverse_charge { "Y".into() } else { "N".into() },
+                    invoice_type: b2b_inv_type.into(),
+                    taxable_value: b2b_taxable,
+                    igst_amount: b2b_igst,
+                    cgst_amount: b2b_cgst,
+                    sgst_amount: b2b_sgst,
+                    cess_amount: b2b_cess,
+                    rate_items: b2b_rate_items,
+                });
+            }
         } else if is_interstate && source_total > b2cl_threshold(&source_date) {
             b2cl.push(Gstr1B2bInvoice {
                 customer_gstin: "".into(),
@@ -2906,42 +3203,41 @@ pub fn get_gstr1_report_internal(
                 cess_amount: sign * cess,
                 rate_items,
             });
-        } else {
-            if lines.is_empty() {
-                if igst + cgst + sgst + cess <= 0.001 {
-                    if is_interstate {
-                        nil_exempt_inter += sign * taxable;
-                    } else {
-                        nil_exempt_intra += sign * taxable;
-                    }
+        } else if lines.is_empty() {
+            if igst + cgst + sgst + cess <= 0.001 {
+                if is_interstate {
+                    nil_exempt_interb2c += sign * taxable;
                 } else {
-                    let rate = if taxable > 0.0 { (igst + cgst + sgst) * 100.0 / taxable } else { 0.0 };
-                    let rate_bps = (rate.max(0.0) * 100.0).round() as i64;
-                    let entry = b2cs_map.entry((place_of_supply, rate_bps)).or_default();
-                    entry.0 += sign * taxable;
-                    entry.1 += sign * igst;
-                    entry.2 += sign * cgst;
-                    entry.3 += sign * sgst;
-                    entry.4 += sign * cess;
+                    nil_exempt_intrab2c += sign * taxable;
                 }
             } else {
-                for line in lines {
-                    let line_tax = line.igst_amount + line.cgst_amount + line.sgst_amount + line.cess_amount;
-                    if line.tax_rate <= 0.001 && line_tax <= 0.001 {
-                        if is_interstate {
-                            nil_exempt_inter += sign * line.taxable_value;
-                        } else {
-                            nil_exempt_intra += sign * line.taxable_value;
-                        }
+                let raw_rate = if taxable > 0.0 { (igst + cgst + sgst) * 100.0 / taxable } else { 0.0 };
+                let rate = snap_gst_rate(raw_rate);
+                let rate_bps = (rate.max(0.0) * 100.0).round() as i64;
+                let entry = b2cs_map.entry((place_of_supply, rate_bps)).or_default();
+                entry.0 += sign * taxable;
+                entry.1 += sign * igst;
+                entry.2 += sign * cgst;
+                entry.3 += sign * sgst;
+                entry.4 += sign * cess;
+            }
+        } else {
+            for line in lines {
+                let line_tax = line.igst_amount + line.cgst_amount + line.sgst_amount + line.cess_amount;
+                if line.tax_rate <= 0.001 && line_tax <= 0.001 {
+                    if is_interstate {
+                        nil_exempt_interb2c += sign * line.taxable_value;
                     } else {
-                        let rate_bps = (line.tax_rate.max(0.0) * 100.0).round() as i64;
-                        let entry = b2cs_map.entry((place_of_supply.clone(), rate_bps)).or_default();
-                        entry.0 += sign * line.taxable_value;
-                        entry.1 += sign * line.igst_amount;
-                        entry.2 += sign * line.cgst_amount;
-                        entry.3 += sign * line.sgst_amount;
-                        entry.4 += sign * line.cess_amount;
+                        nil_exempt_intrab2c += sign * line.taxable_value;
                     }
+                } else {
+                    let rate_bps = (line.tax_rate.max(0.0) * 100.0).round() as i64;
+                    let entry = b2cs_map.entry((place_of_supply.clone(), rate_bps)).or_default();
+                    entry.0 += sign * line.taxable_value;
+                    entry.1 += sign * line.igst_amount;
+                    entry.2 += sign * line.cgst_amount;
+                    entry.3 += sign * line.sgst_amount;
+                    entry.4 += sign * line.cess_amount;
                 }
             }
         }
@@ -2974,6 +3270,56 @@ pub fn get_gstr1_report_internal(
     });
 
     let mut doc_summary = Vec::new();
+    let push_doc_series = |out: &mut Vec<Gstr1DocSummary>,
+                           doc_num: u32,
+                           base_label: &str,
+                           rows: Vec<(String, bool)>| {
+        let mut series_map: std::collections::BTreeMap<String, (String, String, usize, usize)> =
+            std::collections::BTreeMap::new();
+        for (serial, is_canc) in rows {
+            let (prefix, _, _) = doc_serial_sort_key(&serial);
+            let entry = series_map
+                .entry(prefix.to_string())
+                .or_insert_with(|| (serial.clone(), serial.clone(), 0, 0));
+            if doc_serial_sort_key(&serial).1 < doc_serial_sort_key(&entry.0).1
+                || (doc_serial_sort_key(&serial).1 == doc_serial_sort_key(&entry.0).1
+                    && serial < entry.0)
+            {
+                entry.0 = serial.clone();
+            }
+            if doc_serial_sort_key(&serial).1 > doc_serial_sort_key(&entry.1).1
+                || (doc_serial_sort_key(&serial).1 == doc_serial_sort_key(&entry.1).1
+                    && serial > entry.1)
+            {
+                entry.1 = serial.clone();
+            }
+            entry.2 += 1;
+            if is_canc {
+                entry.3 += 1;
+            }
+        }
+        let multi_series = series_map.len() > 1;
+        for (prefix, (from_s, to_s, tot, canc)) in series_map {
+            if tot == 0 {
+                continue;
+            }
+            let label = if multi_series && !prefix.is_empty() {
+                format!("{} ({})", base_label, prefix)
+            } else {
+                base_label.to_string()
+            };
+            out.push(Gstr1DocSummary {
+                doc_num,
+                doc_type: label,
+                from_serial: from_s,
+                to_serial: to_s,
+                total_count: tot,
+                cancelled_count: canc,
+                net_count: tot.saturating_sub(canc),
+            });
+        }
+    };
+
     {
         let mut doc_stmt = conn
             .prepare(
@@ -2982,111 +3328,87 @@ pub fn get_gstr1_report_internal(
                             SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id
                         )) THEN 1 ELSE 0 END AS is_cancelled
                  FROM invoices i
-                 WHERE i.invoice_type = 'SALE' AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')
+                 WHERE i.invoice_type = 'SALE' AND i.invoice_date >= ?1 AND i.invoice_date < ?2
                  ORDER BY i.invoice_number ASC",
             )
             .map_err(|e| e.to_string())?;
         let doc_rows: Vec<(String, bool)> = doc_stmt
-            .query_map(params![start_date, end_date], |r| {
+            .query_map(params![range_start, range_end_excl], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? == 1))
             })
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
             .collect();
-        let mut series_map: std::collections::BTreeMap<String, (String, String, usize, usize)> =
-            std::collections::BTreeMap::new();
-        for (inv_no, is_canc) in doc_rows {
-            let prefix = inv_no.trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
-            let entry = series_map.entry(prefix).or_insert_with(|| (inv_no.clone(), inv_no.clone(), 0, 0));
-            if inv_no < entry.0 { entry.0 = inv_no.clone(); }
-            if inv_no > entry.1 { entry.1 = inv_no.clone(); }
-            entry.2 += 1;
-            if is_canc { entry.3 += 1; }
-        }
-        if series_map.is_empty() {
-            doc_summary.push(Gstr1DocSummary {
-                doc_type: "Invoices for Outward Supply".into(),
-                from_serial: if min_inv.is_empty() { "N/A".into() } else { min_inv.clone() },
-                to_serial: if max_inv.is_empty() { "N/A".into() } else { max_inv.clone() },
-                total_count: 0,
-                cancelled_count: 0,
-                net_count: 0,
-            });
-        } else {
-            let multi_series = series_map.len() > 1;
-            for (prefix, (from_s, to_s, tot, canc)) in series_map {
-                let label = if multi_series && !prefix.is_empty() {
-                    format!("Invoices for Outward Supply ({})", prefix)
-                } else {
-                    "Invoices for Outward Supply".into()
-                };
-                doc_summary.push(Gstr1DocSummary {
-                    doc_type: label,
-                    from_serial: from_s,
-                    to_serial: to_s,
-                    total_count: tot,
-                    cancelled_count: canc,
-                    net_count: tot.saturating_sub(canc),
-                });
-            }
-        }
+        push_doc_series(&mut doc_summary, 1, "Invoices for Outward Supply", doc_rows);
     }
 
-    let (cn_total, cn_cancelled, cn_min, cn_max): (usize, usize, String, String) = conn
-        .query_row(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN status IN ('CANCELLED', 'RETURNED') THEN 1 ELSE 0 END), 0),
-                    COALESCE(MIN(invoice_number), ''),
-                    COALESCE(MAX(invoice_number), '')
-             FROM invoices
-             WHERE invoice_type = 'RETURN' AND invoice_date >= ?1 AND invoice_date < date(?2, '+1 day')",
-            params![start_date, end_date],
-            |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize, r.get(2)?, r.get(3)?)),
-        )
-        .unwrap_or((0, 0, String::new(), String::new()));
-
-    if cn_total > 0 {
-        doc_summary.push(Gstr1DocSummary {
-            doc_type: "Credit Note".into(),
-            from_serial: if cn_min.is_empty() { "N/A".into() } else { cn_min },
-            to_serial: if cn_max.is_empty() { "N/A".into() } else { cn_max },
-            total_count: cn_total,
-            cancelled_count: cn_cancelled,
-            net_count: cn_total.saturating_sub(cn_cancelled),
-        });
+    // Outward Debit Notes (doc_num: 4) — kept strictly separate from purchase returns
+    {
+        let mut odn_stmt = conn
+            .prepare(
+                "SELECT invoice_number,
+                        CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END
+                 FROM invoices
+                 WHERE invoice_type = 'DEBIT_NOTE' AND invoice_date >= ?1 AND invoice_date < ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let odn_rows: Vec<(String, bool)> = odn_stmt
+            .query_map(params![range_start, range_end_excl], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? == 1))
+            })
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        push_doc_series(&mut doc_summary, 4, "Debit Note", odn_rows);
     }
 
-    let (dn_total, dn_min, dn_max): (usize, String, String) = conn
-        .query_row(
-            "SELECT COUNT(*), COALESCE(MIN(return_number), ''), COALESCE(MAX(return_number), '')
-             FROM purchase_returns
-             WHERE return_date >= ?1 AND return_date < date(?2, '+1 day')",
-            params![start_date, end_date],
-            |r| Ok((r.get::<_, i64>(0)? as usize, r.get(1)?, r.get(2)?)),
-        )
-        .unwrap_or((0, String::new(), String::new()));
-
-    if dn_total > 0 {
-        doc_summary.push(Gstr1DocSummary {
-            doc_type: "Debit Note".into(),
-            from_serial: if dn_min.is_empty() { "N/A".into() } else { dn_min },
-            to_serial: if dn_max.is_empty() { "N/A".into() } else { dn_max },
-            total_count: dn_total,
-            cancelled_count: 0,
-            net_count: dn_total,
-        });
+    // Credit Notes (doc_num: 5) — only count status = 'CANCELLED' (not 'RETURNED')
+    {
+        let mut cn_stmt = conn
+            .prepare(
+                "SELECT invoice_number,
+                        CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END
+                 FROM invoices
+                 WHERE invoice_type = 'RETURN' AND invoice_date >= ?1 AND invoice_date < ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let cn_rows: Vec<(String, bool)> = cn_stmt
+            .query_map(params![range_start, range_end_excl], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i32>(1)? == 1))
+            })
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        push_doc_series(&mut doc_summary, 5, "Credit Note", cn_rows);
     }
 
-    let (prev_fy_turnover, cur_fy_turnover) = if let Some((ps, pe, cs, ce)) = indian_fy_bounds(start_date) {
+    // Inward Purchase Returns (separated from outward Table 13 doc_num: 4 Debit Notes)
+    {
+        let mut pr_stmt = conn
+            .prepare(
+                "SELECT return_number FROM purchase_returns
+                 WHERE return_date >= ?1 AND return_date < ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let pr_rows: Vec<(String, bool)> = pr_stmt
+            .query_map(params![range_start, range_end_excl], |r| Ok((r.get::<_, String>(0)?, false)))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect();
+        push_doc_series(&mut doc_summary, 0, "Purchase Return (Debit Note)", pr_rows);
+    }
+
+    let (prev_fy_turnover, cur_fy_turnover) = if let Some((ps, pe, cs, ce)) = indian_fy_bounds(&range_start) {
         let sum_turn = |s: &str, e: &str| -> f64 {
+            let (ns, ne_excl) = normalize_date_range(s, e);
             conn.query_row(
                 "SELECT COALESCE(SUM(CASE WHEN invoice_type = 'RETURN' THEN -total_amount ELSE total_amount END), 0.0)
                  FROM invoices
                  WHERE invoice_type IN ('SALE', 'RETURN')
                    AND status != 'CANCELLED'
                    AND (status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = invoices.id))
-                   AND invoice_date >= ?1 AND invoice_date < date(?2, '+1 day')",
-                params![s, e],
+                   AND invoice_date >= ?1 AND invoice_date < ?2",
+                params![ns, ne_excl],
                 |r| r.get(0),
             )
             .unwrap_or(0.0_f64)
@@ -3096,6 +3418,13 @@ pub fn get_gstr1_report_internal(
     } else {
         (0.0, total_turnover.max(0.0))
     };
+
+    let nil_exempt_intrab2b = nil_exempt_intrab2b.max(0.0);
+    let nil_exempt_interb2b = nil_exempt_interb2b.max(0.0);
+    let nil_exempt_intrab2c = nil_exempt_intrab2c.max(0.0);
+    let nil_exempt_interb2c = nil_exempt_interb2c.max(0.0);
+    let nil_exempt_intra = nil_exempt_intrab2b + nil_exempt_intrab2c;
+    let nil_exempt_inter = nil_exempt_interb2b + nil_exempt_interb2c;
 
     Ok(Gstr1ReportData {
         gstin: my_gstin,
@@ -3114,8 +3443,16 @@ pub fn get_gstr1_report_internal(
         b2cs,
         hsn_summary,
         doc_summary,
-        nil_exempt_intra: nil_exempt_intra.max(0.0),
-        nil_exempt_inter: nil_exempt_inter.max(0.0),
+        nil_exempt_intra,
+        nil_exempt_inter,
+        nil_exempt_intrab2b,
+        nil_exempt_interb2b,
+        nil_exempt_intrab2c,
+        nil_exempt_interb2c,
+        ngsup_intrab2b: ngsup_intrab2b.max(0.0),
+        ngsup_interb2b: ngsup_interb2b.max(0.0),
+        ngsup_intrab2c: ngsup_intrab2c.max(0.0),
+        ngsup_interb2c: ngsup_interb2c.max(0.0),
         exports,
         prev_fy_turnover,
         cur_fy_turnover,
@@ -3140,7 +3477,8 @@ pub fn get_gstr3b_report_internal(
         .unwrap_or_else(|_| "EXCLUSIVE".into());
     let is_tax_inclusive = tax_mode.eq_ignore_ascii_case("INCLUSIVE");
 
-    let fp = if let Ok(parsed) = NaiveDate::parse_from_str(start_date, "%Y-%m-%d") {
+    let (range_start, range_end_excl) = normalize_date_range(start_date, end_date);
+    let fp = if let Some(parsed) = parse_flexible_date(&range_start) {
         parsed.format("%m%Y").to_string()
     } else {
         "042026".to_string()
@@ -3156,6 +3494,12 @@ pub fn get_gstr3b_report_internal(
     let mut zero_rated_cess = 0.0_f64;
     let mut nil_exempt_taxable = 0.0_f64;
     let mut non_gst_taxable = 0.0_f64;
+    let mut table32_unreg_map: std::collections::BTreeMap<String, (f64, f64)> =
+        std::collections::BTreeMap::new();
+    let mut table32_comp_map: std::collections::BTreeMap<String, (f64, f64)> =
+        std::collections::BTreeMap::new();
+    let mut table32_uin_map: std::collections::BTreeMap<String, (f64, f64)> =
+        std::collections::BTreeMap::new();
 
     {
         let mut out_stmt = conn
@@ -3173,7 +3517,12 @@ pub fn get_gstr3b_report_internal(
                         COALESCE(NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), ''),
                         i.tax_amount,
                         COALESCE(i.tax_mode, ''),
-                        UPPER(COALESCE(i.tax_preset, ''))
+                        UPPER(COALESCE(i.tax_preset, '')),
+                        COALESCE(g.place_of_supply, ''),
+                        COALESCE(gp.state_name, ''),
+                        CASE WHEN g.invoice_id IS NOT NULL THEN TRIM(COALESCE(g.customer_gstin, ''))
+                             ELSE COALESCE(NULLIF(TRIM(gp.gstin), ''), TRIM(p.tax_number), '')
+                        END
                  FROM invoices i
                  LEFT JOIN gst_invoices g ON i.id = g.invoice_id
                  LEFT JOIN gst_parties gp ON i.party_id = gp.party_id
@@ -3181,25 +3530,45 @@ pub fn get_gstr3b_report_internal(
                  WHERE i.invoice_type IN ('SALE', 'RETURN')
                    AND i.status != 'CANCELLED'
                    AND (i.status != 'RETURNED' OR EXISTS (SELECT 1 FROM invoices cn WHERE cn.return_of_invoice_id = i.id))
-                   AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
+                   AND i.invoice_date >= ?1 AND i.invoice_date < ?2",
             )
             .map_err(|e| e.to_string())?;
 
         let mut report_lines = OutwardReportLines::new(conn).map_err(|e| e.to_string())?;
 
         let rows = out_stmt
-            .query_map(params![start_date, end_date], |r| {
+            .query_map(params![range_start, range_end_excl], |r| {
                 let mut pos_code: String = r.get(6)?;
                 let raw_tax_amount: f64 = r.get(14)?;
-                let (igst, cgst, sgst) = if r.get::<_, Option<i32>>(4)?.is_some() {
-                    (r.get(8)?, r.get(9)?, r.get(10)?)
+                let has_gst_row = r.get::<_, Option<i32>>(4)?.is_some();
+                let (igst, cgst, sgst, is_interstate) = if has_gst_row {
+                    (
+                        r.get(8)?,
+                        r.get(9)?,
+                        r.get(10)?,
+                        r.get::<_, Option<i32>>(4)?.unwrap_or(0) == 1,
+                    )
                 } else {
                     let profile_state: String = r.get(12)?;
                     let gstin: String = r.get(13)?;
                     pos_code = party_supply_state(&profile_state, &gstin, &my_state_code).to_string();
                     let interstate = !my_state_code.trim().is_empty() && pos_code != my_state_code.trim();
                     let (cgst, sgst, igst) = split_core_gst_tax(raw_tax_amount, interstate);
-                    (igst, cgst, sgst)
+                    (igst, cgst, sgst, interstate)
+                };
+                let raw_pos: String = r.get(17)?;
+                let gp_sn: String = r.get(18)?;
+                let pos_display = if !raw_pos.trim().is_empty() {
+                    raw_pos
+                } else if !gp_sn.trim().is_empty() {
+                    format!("{}-{}", pos_code.trim(), gp_sn.trim())
+                } else {
+                    let sn = state_name_from_gst_code(pos_code.trim());
+                    if !sn.is_empty() {
+                        format!("{}-{}", pos_code.trim(), sn)
+                    } else {
+                        pos_code.trim().to_string()
+                    }
                 };
                 Ok((
                     r.get::<_, String>(0)?,
@@ -3216,6 +3585,9 @@ pub fn get_gstr3b_report_internal(
                     r.get::<_, String>(15)?,
                     r.get::<_, String>(16)?,
                     raw_tax_amount,
+                    is_interstate,
+                    pos_display,
+                    r.get::<_, String>(19)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
@@ -3236,6 +3608,9 @@ pub fn get_gstr3b_report_internal(
                 inv_tax_mode,
                 inv_tax_preset,
                 raw_tax_amount,
+                is_interstate,
+                pos_display,
+                eff_gstin,
             ) = row.map_err(|e| e.to_string())?;
             let row_inclusive = if inv_tax_mode.trim().is_empty() {
                 is_tax_inclusive
@@ -3255,8 +3630,9 @@ pub fn get_gstr3b_report_internal(
                 non_gst_taxable += sign * taxable;
                 continue;
             }
-            let is_zero_rated = party_gst_type.eq_ignore_ascii_case("OVERSEAS")
-                || party_gst_type.eq_ignore_ascii_case("SEZ")
+            let gst_type_upper = party_gst_type.trim().to_ascii_uppercase();
+            let is_zero_rated = gst_type_upper == "OVERSEAS"
+                || gst_type_upper == "SEZ"
                 || pos_code.trim() == "96";
 
             if is_zero_rated {
@@ -3265,6 +3641,19 @@ pub fn get_gstr3b_report_internal(
                 zero_rated_cess += sign * inv_cess;
                 continue;
             }
+
+            let t32_target = if is_interstate || inv_igst.abs() > 0.001 {
+                match gst_type_upper.as_str() {
+                    "COMPOSITION" => Some(&mut table32_comp_map),
+                    "UIN" => Some(&mut table32_uin_map),
+                    "UNREGISTERED" | "CONSUMER" => Some(&mut table32_unreg_map),
+                    "" if !validate_gstin(&eff_gstin) => Some(&mut table32_unreg_map),
+                    _ if !validate_gstin(&eff_gstin) => Some(&mut table32_unreg_map),
+                    _ => None,
+                }
+            } else {
+                None
+            };
 
             let lines = report_lines
                 .for_invoice_with_mode(&inv_id, subtotal, taxable, (inv_igst, inv_cgst, inv_sgst, inv_cess), row_inclusive)
@@ -3278,8 +3667,15 @@ pub fn get_gstr3b_report_internal(
                     outward_cgst += sign * inv_cgst;
                     outward_sgst += sign * inv_sgst;
                     outward_cess += sign * inv_cess;
+                    if let Some(m) = t32_target {
+                        let e = m.entry(pos_display.clone()).or_default();
+                        e.0 += sign * taxable;
+                        e.1 += sign * inv_igst;
+                    }
                 }
             } else {
+                let mut t32_tx = 0.0;
+                let mut t32_ig = 0.0;
                 for line in lines {
                     let line_tax = line.igst_amount + line.cgst_amount + line.sgst_amount + line.cess_amount;
                     if line.tax_rate <= 0.001 && line_tax <= 0.001 {
@@ -3290,7 +3686,14 @@ pub fn get_gstr3b_report_internal(
                         outward_cgst += sign * line.cgst_amount;
                         outward_sgst += sign * line.sgst_amount;
                         outward_cess += sign * line.cess_amount;
+                        t32_tx += sign * line.taxable_value;
+                        t32_ig += sign * line.igst_amount;
                     }
+                }
+                if let Some(m) = t32_target && (t32_tx.abs() > 0.001 || t32_ig.abs() > 0.001) {
+                    let e = m.entry(pos_display.clone()).or_default();
+                    e.0 += t32_tx;
+                    e.1 += t32_ig;
                 }
             }
         }
@@ -3312,43 +3715,89 @@ pub fn get_gstr3b_report_internal(
                         OR (i.status = 'RETURNED' AND EXISTS (
                             SELECT 1 FROM purchase_returns pr
                             WHERE pr.return_of_invoice_id = i.id
-                               OR pr.notes LIKE '%[' || i.invoice_number || ']%'
+                               OR (NULLIF(TRIM(COALESCE(pr.return_of_invoice_id, '')), '') IS NULL
+                                   AND i.invoice_number != ''
+                                   AND pr.notes LIKE '%[' || i.invoice_number || ']%')
                         )))
                    AND g.is_reverse_charge = 1
-                   AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
-                params![start_date, end_date],
+                   AND i.invoice_date >= ?1 AND i.invoice_date < ?2",
+                params![range_start, range_end_excl],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
 
         let (ret_tx, ret_i, ret_c, ret_s, ret_cs): (f64, f64, f64, f64, f64) = {
-            // Use line-level purchase_return_items tax when present so mixed-rate partial RCM returns
-            // reverse the exact tax of returned lines instead of gross-total prorating.
-            let (line_tx, line_i, line_c, line_s, line_cs, line_cnt): (f64, f64, f64, f64, f64, i64) = conn
-                .query_row(
-                    "SELECT COALESCE(SUM(
-                                CASE WHEN pri.line_total > (pri.unit_price * pri.quantity) + 0.01
-                                     THEN MAX(0.0, pri.line_total - COALESCE(pri.tax_amount, 0.0))
-                                     ELSE MAX(0.0, pri.line_total)
-                                END
-                            ), 0.0),
-                            COALESCE(SUM(CASE WHEN COALESCE(g.is_interstate, 0) = 1 THEN COALESCE(pri.tax_amount, 0.0) ELSE 0.0 END), 0.0),
-                            COALESCE(SUM(CASE WHEN COALESCE(g.is_interstate, 0) = 0 THEN COALESCE(pri.tax_amount, 0.0) / 2.0 ELSE 0.0 END), 0.0),
-                            COALESCE(SUM(CASE WHEN COALESCE(g.is_interstate, 0) = 0 THEN COALESCE(pri.tax_amount, 0.0) / 2.0 ELSE 0.0 END), 0.0),
-                            0.0,
-                            COUNT(pri.id)
+            // Use integer-paisa split_core_gst_tax in Rust so CGST gets the odd paisa (GST-M1)
+            // and read line-level pri.cess_amount with fallback to pr.cess_amount header (GST-M2).
+            let mut rcm_ret_stmt = conn
+                .prepare(
+                    "SELECT CASE WHEN pri.line_total > (pri.unit_price * pri.quantity) + 0.01
+                                 THEN MAX(0.0, pri.line_total - COALESCE(pri.tax_amount, 0.0) - COALESCE(pri.cess_amount, 0.0))
+                                 ELSE MAX(0.0, pri.line_total)
+                            END,
+                            COALESCE(pri.tax_amount, 0.0),
+                            COALESCE(pri.cess_amount, 0.0),
+                            COALESCE(g.is_interstate, 0),
+                            pr.id,
+                            COALESCE(pr.cess_amount, 0.0),
+                            COALESCE(g.cess_amount, 0.0),
+                            pr.total_amount,
+                            COALESCE(i.total_amount, 0.0),
+                            EXISTS(SELECT 1 FROM purchase_return_items pri2 WHERE pri2.return_id = pr.id AND COALESCE(pri2.cess_amount, 0.0) > 0.001)
                      FROM purchase_return_items pri
                      JOIN purchase_returns pr ON pr.id = pri.return_id
-                     JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes LIKE '%[' || i.invoice_number || ']%')
+                     JOIN invoices i ON i.invoice_type = 'PURCHASE'
+                          AND (i.id = pr.return_of_invoice_id
+                               OR (NULLIF(TRIM(COALESCE(pr.return_of_invoice_id, '')), '') IS NULL
+                                   AND i.invoice_number != ''
+                                   AND pr.notes LIKE '%[' || i.invoice_number || ']%'))
                      JOIN gst_invoices g ON i.id = g.invoice_id
-                     WHERE i.invoice_type = 'PURCHASE'
-                       AND g.is_reverse_charge = 1
+                     WHERE g.is_reverse_charge = 1
                        AND COALESCE(pri.tax_amount, 0.0) > 0.001
-                       AND pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
-                    params![start_date, end_date],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                       AND pr.return_date >= ?1 AND pr.return_date < ?2",
                 )
-                .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0, 0));
+                .map_err(|e| e.to_string())?;
+            let rcm_ret_rows = rcm_ret_stmt
+                .query_map(params![range_start, range_end_excl], |r| {
+                    Ok((
+                        r.get::<_, f64>(0)?,
+                        r.get::<_, f64>(1)?,
+                        r.get::<_, f64>(2)?,
+                        r.get::<_, i32>(3)? == 1,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, f64>(5)?,
+                        r.get::<_, f64>(6)?,
+                        r.get::<_, f64>(7)?,
+                        r.get::<_, f64>(8)?,
+                        r.get::<_, bool>(9)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+
+            let mut line_tx = 0.0;
+            let mut line_i = 0.0;
+            let mut line_c = 0.0;
+            let mut line_s = 0.0;
+            let mut line_cs = 0.0;
+            let mut seen_rcm_pr_cess: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for row in rcm_ret_rows.filter_map(Result::ok) {
+                let (taxable, tax_amt, pri_cess, is_inter, pr_id, pr_cess, src_cess, pr_total, src_total, has_line_cess) = row;
+                line_tx += taxable;
+                let (c, s, ig) = split_core_gst_tax(tax_amt, is_inter);
+                line_c += c;
+                line_s += s;
+                line_i += ig;
+                if has_line_cess {
+                    line_cs += pri_cess;
+                } else if seen_rcm_pr_cess.insert(pr_id) {
+                    if pr_cess > 0.001 {
+                        line_cs += pr_cess;
+                    } else if src_cess > 0.001 {
+                        let ratio = if src_total > 0.001 { (pr_total / src_total).clamp(0.0, 1.0) } else { 1.0 };
+                        line_cs += src_cess * ratio;
+                    }
+                }
+            }
 
             let (hdr_tx, hdr_i, hdr_c, hdr_s, hdr_cs): (f64, f64, f64, f64, f64) = conn
                 .query_row(
@@ -3358,41 +3807,26 @@ pub fn get_gstr3b_report_internal(
                             COALESCE(SUM(COALESCE(g.sgst_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0),
                             COALESCE(SUM(COALESCE(g.cess_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0)
                      FROM purchase_returns pr
-                     JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes LIKE '%[' || i.invoice_number || ']%')
+                     JOIN invoices i ON i.invoice_type = 'PURCHASE'
+                          AND (i.id = pr.return_of_invoice_id
+                               OR (NULLIF(TRIM(COALESCE(pr.return_of_invoice_id, '')), '') IS NULL
+                                   AND i.invoice_number != ''
+                                   AND pr.notes LIKE '%[' || i.invoice_number || ']%'))
                      JOIN gst_invoices g ON i.id = g.invoice_id
-                     WHERE i.invoice_type = 'PURCHASE'
-                       AND g.is_reverse_charge = 1
+                     WHERE g.is_reverse_charge = 1
                        AND NOT EXISTS (SELECT 1 FROM purchase_return_items pri WHERE pri.return_id = pr.id AND COALESCE(pri.tax_amount, 0.0) > 0.001)
-                       AND pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
-                    params![start_date, end_date],
+                       AND pr.return_date >= ?1 AND pr.return_date < ?2",
+                    params![range_start, range_end_excl],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .unwrap_or((0.0, 0.0, 0.0, 0.0, 0.0));
-
-            let cess_only: f64 = if line_cnt > 0 {
-                conn.query_row(
-                    "SELECT COALESCE(SUM(COALESCE(g.cess_amount, 0.0) * CASE WHEN i.total_amount > 0 THEN MIN(1.0, MAX(0.0, pr.total_amount / i.total_amount)) ELSE 1.0 END), 0.0)
-                     FROM purchase_returns pr
-                     JOIN invoices i ON (i.id = pr.return_of_invoice_id OR pr.notes LIKE '%[' || i.invoice_number || ']%')
-                     JOIN gst_invoices g ON i.id = g.invoice_id
-                     WHERE i.invoice_type = 'PURCHASE'
-                       AND g.is_reverse_charge = 1
-                       AND EXISTS (SELECT 1 FROM purchase_return_items pri WHERE pri.return_id = pr.id AND COALESCE(pri.tax_amount, 0.0) > 0.001)
-                       AND pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
-                    params![start_date, end_date],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0.0)
-            } else {
-                0.0
-            };
 
             (
                 line_tx + hdr_tx,
                 line_i + hdr_i,
                 line_c + hdr_c,
                 line_s + hdr_s,
-                line_cs + hdr_cs + cess_only,
+                line_cs + hdr_cs,
             )
         };
 
@@ -3405,10 +3839,9 @@ pub fn get_gstr3b_report_internal(
         )
     };
 
-    // Table 4: Eligible ITC (only from registered non-composition vendors with valid 15-char GSTIN;
-    // RCM purchases generate eligible ITC once RCM tax is paid; composition dealers cannot claim ITC;
-    // purchase_returns debit notes reverse ITC)
+    // Table 4: Eligible ITC & Table 5: Exempt / Nil / Non-GST inward supplies
     let mut cess_reversal = 0.0;
+    let mut table5_exempt_inward = Gstr3bTable5ExemptInward::default();
     let table4_itc = {
         let mut pur_stmt = conn
             .prepare(
@@ -3422,7 +3855,13 @@ pub fn get_gstr3b_report_internal(
                         COALESCE(g.igst_amount, 0.0),
                         COALESCE(g.cgst_amount, 0.0),
                         COALESCE(g.sgst_amount, 0.0),
-                        COALESCE(g.cess_amount, 0.0)
+                        COALESCE(g.cess_amount, 0.0),
+                        MAX(0.0, i.subtotal - i.discount_amount),
+                        UPPER(COALESCE(i.tax_preset, '')),
+                        COALESCE(g.is_interstate, 0),
+                        i.invoice_date,
+                        COALESCE(g.pos_state_code, ''),
+                        EXISTS(SELECT 1 FROM gst_invoice_items gii WHERE gii.invoice_id = i.id AND gii.hsn_code LIKE '99%')
                  FROM invoices i
                  LEFT JOIN gst_invoices g ON i.id = g.invoice_id
                  LEFT JOIN parties p ON i.party_id = p.id
@@ -3432,14 +3871,23 @@ pub fn get_gstr3b_report_internal(
                         OR (i.status = 'RETURNED' AND EXISTS (
                             SELECT 1 FROM purchase_returns pr
                             WHERE pr.return_of_invoice_id = i.id
-                               OR pr.notes LIKE '%[' || i.invoice_number || ']%'
+                               OR (NULLIF(TRIM(COALESCE(pr.return_of_invoice_id, '')), '') IS NULL
+                                   AND i.invoice_number != ''
+                                   AND pr.notes LIKE '%[' || i.invoice_number || ']%')
                         )))
-                   AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')",
+                   AND (
+                       (COALESCE(g.is_reverse_charge, 0) = 0 AND i.invoice_date >= ?1 AND i.invoice_date < ?2)
+                       OR (COALESCE(g.is_reverse_charge, 0) = 1 AND COALESCE(g.rcm_tax_paid, 0) = 1
+                           AND COALESCE(NULLIF(TRIM(g.rcm_paid_date), ''), i.invoice_date) >= ?1
+                           AND COALESCE(NULLIF(TRIM(g.rcm_paid_date), ''), i.invoice_date) < ?2)
+                       OR (COALESCE(g.is_reverse_charge, 0) = 1 AND COALESCE(g.rcm_tax_paid, 0) = 0
+                           AND i.invoice_date >= ?1 AND i.invoice_date < ?2)
+                   )",
             )
             .map_err(|e| e.to_string())?;
 
         let pur_rows = pur_stmt
-            .query_map(params![start_date, end_date], |r| {
+            .query_map(params![range_start, range_end_excl], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -3452,6 +3900,12 @@ pub fn get_gstr3b_report_internal(
                     r.get::<_, f64>(8)?,
                     r.get::<_, f64>(9)?,
                     r.get::<_, f64>(10)?,
+                    r.get::<_, f64>(11)?,
+                    r.get::<_, String>(12)?,
+                    r.get::<_, i32>(13)? == 1,
+                    r.get::<_, String>(14)?,
+                    r.get::<_, String>(15)?,
+                    r.get::<_, bool>(16)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
@@ -3464,33 +3918,101 @@ pub fn get_gstr3b_report_internal(
         let mut rcm_c = 0.0;
         let mut rcm_s = 0.0;
         let mut rcm_cs = 0.0;
+        let mut impg_i = 0.0;
+        let mut impg_cs = 0.0;
+        let mut imps_i = 0.0;
+        let mut imps_cs = 0.0;
+        let mut isd_i = 0.0;
+        let mut isd_c = 0.0;
+        let mut isd_s = 0.0;
+        let mut isd_cs = 0.0;
         let mut inelig = 0.0;
         let mut inelig_i = 0.0;
         let mut inelig_c = 0.0;
         let mut inelig_s = 0.0;
         let mut inelig_cs = 0.0;
+        let mut pending_rcm_i = 0.0;
+        let mut pending_rcm_c = 0.0;
+        let mut pending_rcm_s = 0.0;
+        let mut pending_rcm_cs = 0.0;
         let mut dn_rev_i = 0.0;
         let mut dn_rev_c = 0.0;
         let mut dn_rev_s = 0.0;
         let mut dn_rev_cs = 0.0;
 
         for r in pur_rows.filter_map(Result::ok) {
-            let (gstin, vendor_gst_type, is_rcm_pur, rcm_tax_paid, has_gst_row, vendor_state, core_tax, g_igst, g_cgst, g_sgst, i_cess) = r;
+            let (
+                gstin,
+                vendor_gst_type,
+                is_rcm_pur,
+                rcm_tax_paid,
+                has_gst_row,
+                vendor_state,
+                core_tax,
+                g_igst,
+                g_cgst,
+                g_sgst,
+                i_cess,
+                pur_taxable,
+                pur_tax_preset,
+                g_interstate,
+                inv_date,
+                pos_code,
+                has_service_hsn,
+            ) = r;
+            let v_sc = if !vendor_state.is_empty() {
+                vendor_state
+            } else {
+                gstin_state_code(&gstin).unwrap_or(&my_state_code).to_string()
+            };
+            let is_inter = if has_gst_row {
+                g_interstate
+            } else {
+                !v_sc.is_empty() && v_sc != my_state_code
+            };
             let (i_cgst, i_sgst, i_igst) = if has_gst_row {
                 (g_cgst, g_sgst, g_igst)
             } else {
-                let v_sc = if !vendor_state.is_empty() {
-                    vendor_state
-                } else {
-                    gstin_state_code(&gstin).unwrap_or(&my_state_code).to_string()
-                };
-                split_core_gst_tax(core_tax, !v_sc.is_empty() && v_sc != my_state_code)
+                split_core_gst_tax(core_tax, is_inter)
             };
-            let valid_vendor = gstin.trim().len() == 15;
-            let is_comp_vendor = vendor_gst_type.eq_ignore_ascii_case("COMPOSITION");
+            let valid_vendor = validate_gstin(&gstin);
+            let vtype_upper = vendor_gst_type.trim().to_ascii_uppercase();
+            let is_comp_vendor = vtype_upper == "COMPOSITION";
+            let is_isd_vendor = vtype_upper == "ISD";
+            let is_import_vendor = vtype_upper == "OVERSEAS" || pos_code.trim() == "96";
+            let total_line_tax = i_igst + i_cgst + i_sgst + i_cess;
+
+            // Table 5: Exempt / Nil-rated / Composition / Unregistered / Non-GST inward supplies (invoice period only)
+            let in_invoice_period = inv_date >= range_start && inv_date < range_end_excl;
+            if in_invoice_period && !is_rcm_pur {
+                if pur_tax_preset == "NO_TAX" && core_tax.abs() <= 0.001 {
+                    if is_inter {
+                        table5_exempt_inward.non_gst_inter += pur_taxable;
+                    } else {
+                        table5_exempt_inward.non_gst_intra += pur_taxable;
+                    }
+                } else if is_comp_vendor
+                    || (!valid_vendor && !is_import_vendor)
+                    || total_line_tax <= 0.001
+                {
+                    if is_inter {
+                        table5_exempt_inward.exempt_nil_comp_inter += pur_taxable;
+                    } else {
+                        table5_exempt_inward.exempt_nil_comp_intra += pur_taxable;
+                    }
+                }
+            }
+
             if is_rcm_pur {
                 // Section 9(3)/9(4): Inward RCM ITC is eligible ONLY after RCM tax is paid in cash.
-                if !gst_composition && rcm_tax_paid {
+                // Unpaid RCM is tracked separately as pending_rcm_*, NOT Sec 17(5) blocked credits (GST-H4).
+                if gst_composition {
+                    inelig += total_line_tax;
+                    inelig_i += i_igst;
+                    inelig_c += i_cgst;
+                    inelig_s += i_sgst;
+                    inelig_cs += i_cess;
+                } else if rcm_tax_paid {
                     elig_i += i_igst;
                     elig_c += i_cgst;
                     elig_s += i_sgst;
@@ -3499,20 +4021,44 @@ pub fn get_gstr3b_report_internal(
                     rcm_c += i_cgst;
                     rcm_s += i_sgst;
                     rcm_cs += i_cess;
+                    if is_import_vendor {
+                        imps_i += i_igst;
+                        imps_cs += i_cess;
+                    }
                 } else {
-                    inelig += i_igst + i_cgst + i_sgst + i_cess;
-                    inelig_i += i_igst;
-                    inelig_c += i_cgst;
-                    inelig_s += i_sgst;
-                    inelig_cs += i_cess;
+                    pending_rcm_i += i_igst;
+                    pending_rcm_c += i_cgst;
+                    pending_rcm_s += i_sgst;
+                    pending_rcm_cs += i_cess;
                 }
+            } else if !gst_composition && is_import_vendor && total_line_tax > 0.001 {
+                elig_i += i_igst;
+                elig_c += i_cgst;
+                elig_s += i_sgst;
+                elig_cs += i_cess;
+                if has_service_hsn {
+                    imps_i += i_igst;
+                    imps_cs += i_cess;
+                } else {
+                    impg_i += i_igst;
+                    impg_cs += i_cess;
+                }
+            } else if !gst_composition && is_isd_vendor && valid_vendor {
+                elig_i += i_igst;
+                elig_c += i_cgst;
+                elig_s += i_sgst;
+                elig_cs += i_cess;
+                isd_i += i_igst;
+                isd_c += i_cgst;
+                isd_s += i_sgst;
+                isd_cs += i_cess;
             } else if !gst_composition && valid_vendor && !is_comp_vendor {
                 elig_i += i_igst;
                 elig_c += i_cgst;
                 elig_s += i_sgst;
                 elig_cs += i_cess;
             } else {
-                inelig += i_igst + i_cgst + i_sgst + i_cess;
+                inelig += total_line_tax;
                 inelig_i += i_igst;
                 inelig_c += i_cgst;
                 inelig_s += i_sgst;
@@ -3521,6 +4067,7 @@ pub fn get_gstr3b_report_internal(
         }
 
         // Deduct Purchase Returns (Debit Notes) ITC reversal (preserving saved GSTIN, cess & RCM)
+        // GST-C6: do NOT decrement rcm_i/c/s/cs here — keep Table 4(A)(3) gross RCM separate from DN reversals.
         if !gst_composition {
             let mut dn_stmt = conn
                 .prepare(
@@ -3531,7 +4078,9 @@ pub fn get_gstr3b_report_internal(
                             pri.line_total,
                             COALESCE(pri.tax_rate, it.tax_rate, 0.0),
                             pri.tax_amount,
+                            COALESCE(pri.cess_amount, 0.0),
                             COALESCE(pr.cess_amount, 0.0),
+                            EXISTS(SELECT 1 FROM purchase_return_items pri3 WHERE pri3.return_id = pr.id AND COALESCE(pri3.cess_amount, 0.0) > 0.001),
                             (COALESCE(src_g.is_reverse_charge, 0) = 1 OR COALESCE(pr.is_reverse_charge, 0) = 1),
                             COALESCE(src_g.rcm_tax_paid, 0),
                             COALESCE(src_g.igst_amount, 0.0),
@@ -3545,17 +4094,21 @@ pub fn get_gstr3b_report_internal(
                             COALESCE(src_g.is_interstate, 0)
                      FROM purchase_returns pr
                      JOIN purchase_return_items pri ON pri.return_id = pr.id
-                     LEFT JOIN invoices src_i ON src_i.id = pr.return_of_invoice_id
-                     LEFT JOIN gst_invoices src_g ON src_g.invoice_id = pr.return_of_invoice_id
+                     LEFT JOIN invoices src_i ON src_i.invoice_type = 'PURCHASE'
+                          AND (src_i.id = pr.return_of_invoice_id
+                               OR (NULLIF(TRIM(COALESCE(pr.return_of_invoice_id, '')), '') IS NULL
+                                   AND src_i.invoice_number != ''
+                                   AND pr.notes LIKE '%[' || src_i.invoice_number || ']%'))
+                     LEFT JOIN gst_invoices src_g ON src_g.invoice_id = src_i.id
                      LEFT JOIN items it ON pri.item_id = it.id
                      LEFT JOIN parties p ON pr.party_id = p.id
                      LEFT JOIN gst_parties gp ON pr.party_id = gp.party_id
-                     WHERE pr.return_date >= ?1 AND pr.return_date < date(?2, '+1 day')",
+                     WHERE pr.return_date >= ?1 AND pr.return_date < ?2",
                 )
                 .map_err(|e| e.to_string())?;
 
             let dn_rows = dn_stmt
-                .query_map(params![start_date, end_date], |r| {
+                .query_map(params![range_start, range_end_excl], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -3565,17 +4118,19 @@ pub fn get_gstr3b_report_internal(
                         r.get::<_, f64>(5)?,
                         r.get::<_, Option<f64>>(6)?,
                         r.get::<_, f64>(7)?,
-                        r.get::<_, i32>(8)? == 1,
-                        r.get::<_, i32>(9)? == 1,
-                        r.get::<_, f64>(10)?,
-                        r.get::<_, f64>(11)?,
+                        r.get::<_, f64>(8)?,
+                        r.get::<_, bool>(9)?,
+                        r.get::<_, i32>(10)? == 1,
+                        r.get::<_, i32>(11)? == 1,
                         r.get::<_, f64>(12)?,
                         r.get::<_, f64>(13)?,
-                        r.get::<_, i64>(14)?,
-                        r.get::<_, String>(15)?,
-                        r.get::<_, f64>(16)?,
-                        r.get::<_, f64>(17)?,
-                        r.get::<_, i32>(18)? == 1,
+                        r.get::<_, f64>(14)?,
+                        r.get::<_, f64>(15)?,
+                        r.get::<_, i64>(16)?,
+                        r.get::<_, String>(17)?,
+                        r.get::<_, f64>(18)?,
+                        r.get::<_, f64>(19)?,
+                        r.get::<_, i32>(20)? == 1,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
@@ -3584,10 +4139,11 @@ pub fn get_gstr3b_report_internal(
             for r in dn_rows.filter_map(Result::ok) {
                 let (
                     gstin, vendor_gst_type, vendor_state, base_amt, line_total,
-                    item_tax_rate, saved_tax, pr_cess, src_rcm, src_rcm_paid, src_igst, src_cgst, src_sgst, src_cess,
+                    item_tax_rate, saved_tax, line_cess, pr_cess, has_line_cess,
+                    src_rcm, src_rcm_paid, src_igst, src_cgst, src_sgst, src_cess,
                     item_count, pr_id, pr_total, src_total, src_interstate
                 ) = r;
-                let valid_vendor = gstin.trim().len() == 15;
+                let valid_vendor = validate_gstin(&gstin);
                 let is_comp_vendor = vendor_gst_type.eq_ignore_ascii_case("COMPOSITION");
                 if !src_rcm && (!valid_vendor || is_comp_vendor) {
                     continue;
@@ -3600,21 +4156,22 @@ pub fn get_gstr3b_report_internal(
                 } else {
                     1.0
                 };
+                if has_line_cess && line_cess > 0.001 {
+                    elig_cs -= line_cess;
+                    dn_rev_cs += line_cess;
+                }
                 if seen_pr_header_cess.insert(pr_id) {
-                    // Only prorate source header cess on a full return (or when line-level tax is absent);
-                    // partial returns on mixed invoices use explicit `pr_cess` so cess-free lines never reverse cess.
-                    let effective_cess = if pr_cess > 0.001 {
-                        pr_cess
-                    } else if src_cess > 0.001 && (ratio >= 0.999 || (saved_tax.is_none() && item_tax_rate <= 0.001)) {
-                        src_cess * ratio
-                    } else {
-                        0.0
-                    };
-                    if effective_cess > 0.001 {
-                        elig_cs -= effective_cess;
-                        dn_rev_cs += effective_cess;
-                        if src_rcm {
-                            rcm_cs = (rcm_cs - effective_cess).max(0.0);
+                    if !has_line_cess {
+                        let effective_cess = if pr_cess > 0.001 {
+                            pr_cess
+                        } else if src_cess > 0.001 && (ratio >= 0.999 || (saved_tax.is_none() && item_tax_rate <= 0.001)) {
+                            src_cess * ratio
+                        } else {
+                            0.0
+                        };
+                        if effective_cess > 0.001 {
+                            elig_cs -= effective_cess;
+                            dn_rev_cs += effective_cess;
                         }
                     }
                     // Fall back to source-header ratio ONLY when line-level tax is absent (legacy rows).
@@ -3628,11 +4185,6 @@ pub fn get_gstr3b_report_internal(
                         dn_rev_i += rev_i;
                         dn_rev_c += rev_c;
                         dn_rev_s += rev_s;
-                        if src_rcm {
-                            rcm_i = (rcm_i - rev_i).max(0.0);
-                            rcm_c = (rcm_c - rev_c).max(0.0);
-                            rcm_s = (rcm_s - rev_s).max(0.0);
-                        }
                         continue;
                     }
                 } else if saved_tax.is_none() && item_tax_rate <= 0.001 && (src_igst + src_cgst + src_sgst) > 0.001 {
@@ -3666,11 +4218,6 @@ pub fn get_gstr3b_report_internal(
                 dn_rev_i += dn_igst;
                 dn_rev_c += dn_cgst;
                 dn_rev_s += dn_sgst;
-                if src_rcm {
-                    rcm_i = (rcm_i - dn_igst).max(0.0);
-                    rcm_c = (rcm_c - dn_cgst).max(0.0);
-                    rcm_s = (rcm_s - dn_sgst).max(0.0);
-                }
             }
             cess_reversal = (-elig_cs).max(0.0);
         }
@@ -3685,10 +4232,31 @@ pub fn get_gstr3b_report_internal(
             rcm_itc_cgst: rcm_c,
             rcm_itc_sgst: rcm_s,
             rcm_itc_cess: rcm_cs,
+            impg_igst: impg_i,
+            impg_cess: impg_cs,
+            imps_igst: imps_i,
+            imps_cess: imps_cs,
+            isd_igst: isd_i,
+            isd_cgst: isd_c,
+            isd_sgst: isd_s,
+            isd_cess: isd_cs,
+            rule_reversal_igst: 0.0,
+            rule_reversal_cgst: 0.0,
+            rule_reversal_sgst: 0.0,
+            rule_reversal_cess: 0.0,
             ineligible_igst: inelig_i,
             ineligible_cgst: inelig_c,
             ineligible_sgst: inelig_s,
             ineligible_cess: inelig_cs,
+            itc_inelg_igst: inelig_i,
+            itc_inelg_cgst: inelig_c,
+            itc_inelg_sgst: inelig_s,
+            itc_inelg_cess: inelig_cs,
+            pending_rcm_igst: pending_rcm_i,
+            pending_rcm_cgst: pending_rcm_c,
+            pending_rcm_sgst: pending_rcm_s,
+            pending_rcm_cess: pending_rcm_cs,
+            pending_rcm_total: pending_rcm_i + pending_rcm_c + pending_rcm_s + pending_rcm_cs,
             itc_reversal_igst: (-elig_i).max(0.0),
             itc_reversal_cgst: (-elig_c).max(0.0),
             itc_reversal_sgst: (-elig_s).max(0.0),
@@ -3778,35 +4346,44 @@ pub fn get_gstr3b_report_internal(
     let net_sgst_payable = (out_sgst - itc_utilized_sgst).max(0.0) + rcm_sgst.max(0.0);
     let net_cess_payable = (out_cess - itc_utilized_cess).max(0.0) + rcm_cess.max(0.0);
 
+    let table61 = Gstr3bTable61 {
+        igst_to_igst: igst_on_igst,
+        igst_to_cgst: igst_on_cgst,
+        igst_to_sgst: igst_on_sgst,
+        cgst_to_cgst: cgst_on_cgst,
+        cgst_to_igst: cgst_on_igst,
+        sgst_to_sgst: sgst_on_sgst,
+        sgst_to_igst: sgst_on_igst,
+        cess_to_cess: cess_on_cess,
+        cash_paid_igst: net_igst_payable,
+        cash_paid_cgst: net_cgst_payable,
+        cash_paid_sgst: net_sgst_payable,
+        cash_paid_cess: net_cess_payable,
+        excess_reversal_igst: table4_itc.itc_reversal_igst,
+        excess_reversal_cgst: table4_itc.itc_reversal_cgst,
+        excess_reversal_sgst: table4_itc.itc_reversal_sgst,
+        excess_reversal_cess: table4_itc.itc_reversal_cess,
+    };
+
     let total_tax_payable = out_igst + out_cgst + out_sgst + out_cess + rcm_igst.max(0.0) + rcm_cgst.max(0.0) + rcm_sgst.max(0.0) + rcm_cess.max(0.0);
     let total_itc_available = itc_igst + itc_cgst + itc_sgst + itc_cess;
     let net_cash_payable = net_igst_payable + net_cgst_payable + net_sgst_payable + net_cess_payable;
 
-    // Table 3.2: Inter-state supplies made to unregistered persons (derived from GSTR-1 B2CL + inter-state B2CS)
-    let mut table32_map: std::collections::BTreeMap<String, (f64, f64)> = std::collections::BTreeMap::new();
-    if let Ok(g1) = get_gstr1_report_internal(conn, start_date, end_date) {
-        for inv in g1.b2cl {
-            let e = table32_map.entry(inv.place_of_supply).or_default();
-            e.0 += inv.taxable_value;
-            e.1 += inv.igst_amount;
-        }
-        for row in g1.b2cs {
-            if row.igst_amount.abs() > 0.001 {
-                let e = table32_map.entry(row.place_of_supply).or_default();
-                e.0 += row.taxable_value;
-                e.1 += row.igst_amount;
-            }
-        }
-    }
-    let table32: Vec<Gstr3bTable32Row> = table32_map
-        .into_iter()
-        .filter(|(_, (tx, ig))| tx.abs() > 0.001 || ig.abs() > 0.001)
-        .map(|(place_of_supply, (taxable_value, igst_amount))| Gstr3bTable32Row {
-            place_of_supply,
-            taxable_value,
-            igst_amount,
-        })
-        .collect();
+    let build_t32 = |map: std::collections::BTreeMap<String, (f64, f64)>, cat: &str| -> Vec<Gstr3bTable32Row> {
+        map.into_iter()
+            .filter(|(_, (tx, ig))| tx.abs() > 0.001 || ig.abs() > 0.001)
+            .map(|(place_of_supply, (taxable_value, igst_amount))| Gstr3bTable32Row {
+                place_of_supply,
+                taxable_value,
+                igst_amount,
+                recipient_category: cat.to_string(),
+            })
+            .collect()
+    };
+    let table32_unreg_details = build_t32(table32_unreg_map, "UNREGISTERED");
+    let table32_comp_details = build_t32(table32_comp_map, "COMPOSITION");
+    let table32_uin_details = build_t32(table32_uin_map, "UIN");
+    let table32 = table32_unreg_details.clone();
 
     Ok(Gstr3bReportData {
         gstin: my_gstin,
@@ -3829,6 +4406,11 @@ pub fn get_gstr3b_report_internal(
         total_itc_available,
         net_cash_payable,
         table32,
+        table32_unreg_details,
+        table32_comp_details,
+        table32_uin_details,
+        table5_exempt_inward,
+        table61,
     })
 }
 
@@ -4020,23 +4602,25 @@ pub fn list_rcm_purchases_internal(
     start_date: &str,
     end_date: &str,
 ) -> Result<Vec<RcmPurchaseRow>, String> {
+    let (range_start, range_end_excl) = normalize_date_range(start_date, end_date);
     let mut stmt = conn
         .prepare(
             "SELECT i.id, i.invoice_number, i.invoice_date, i.party_name,
                     MAX(0.0, i.subtotal - i.discount_amount),
                     COALESCE(g.igst_amount, 0.0) + COALESCE(g.cgst_amount, 0.0) + COALESCE(g.sgst_amount, 0.0) + COALESCE(g.cess_amount, 0.0),
-                    COALESCE(g.rcm_tax_paid, 0)
+                    COALESCE(g.rcm_tax_paid, 0),
+                    g.rcm_paid_date
              FROM invoices i
              JOIN gst_invoices g ON g.invoice_id = i.id
              WHERE i.invoice_type = 'PURCHASE'
                AND g.is_reverse_charge = 1
                AND i.status != 'CANCELLED'
-               AND i.invoice_date >= ?1 AND i.invoice_date < date(?2, '+1 day')
+               AND i.invoice_date >= ?1 AND i.invoice_date < ?2
              ORDER BY i.invoice_date ASC, i.invoice_number ASC",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![start_date, end_date], |r| {
+        .query_map(params![range_start, range_end_excl], |r| {
             Ok(RcmPurchaseRow {
                 invoice_id: r.get(0)?,
                 invoice_number: r.get(1)?,
@@ -4045,6 +4629,7 @@ pub fn list_rcm_purchases_internal(
                 taxable_value: r.get(4)?,
                 tax_amount: r.get(5)?,
                 rcm_tax_paid: r.get::<_, i32>(6)? == 1,
+                rcm_paid_date: r.get(7)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -4056,26 +4641,32 @@ pub fn mark_rcm_tax_paid_internal(
     invoice_id: &str,
     paid: bool,
 ) -> Result<bool, String> {
+    let paid_date: Option<String> = if paid {
+        Some(Local::now().format("%Y-%m-%d").to_string())
+    } else {
+        None
+    };
     let updated = conn
         .execute(
-            "UPDATE gst_invoices SET rcm_tax_paid = ?1 WHERE invoice_id = ?2 AND is_reverse_charge = 1",
-            params![if paid { 1 } else { 0 }, invoice_id],
+            "UPDATE gst_invoices SET rcm_tax_paid = ?1, rcm_paid_date = ?2 WHERE invoice_id = ?3 AND is_reverse_charge = 1",
+            params![if paid { 1 } else { 0 }, paid_date, invoice_id],
         )
         .map_err(|e| e.to_string())?;
     if updated != 1 {
         return Err("RCM purchase invoice not found.".into());
     }
-    let _ = conn.execute(
-        "INSERT INTO audit_logs (id, action, entity_type, entity_id, details, created_at)
-         VALUES (?1, ?2, 'GST_INVOICE', ?3, ?4, ?5)",
-        params![
-            Uuid::new_v4().to_string(),
-            if paid { "RCM_TAX_PAID" } else { "RCM_TAX_UNPAID" },
-            invoice_id,
-            if paid { "Marked RCM tax paid in cash (ITC eligible in Table 4(A)(3))" } else { "Reverted RCM tax paid status" },
-            Local::now().to_rfc3339(),
-        ],
-    );
+    DatabaseManager::log_audit(
+        conn,
+        if paid { "RCM_TAX_PAID" } else { "RCM_TAX_UNPAID" },
+        "GST_INVOICE",
+        invoice_id,
+        if paid {
+            "Marked RCM tax paid in cash (ITC eligible in Table 4(A)(3))"
+        } else {
+            "Reverted RCM tax paid status"
+        },
+    )
+    .map_err(|e| e.to_string())?;
     Ok(true)
 }
 

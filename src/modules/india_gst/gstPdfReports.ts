@@ -653,36 +653,58 @@ export function buildGstr3bPdf(report: Gstr3bReportData): jsPDF {
       { header: "SGST / UTGST", width: 24, align: "right" },
       { header: "Cess", width: 20, align: "right" },
     ],
-    [
-      [
-        "(A)(3) Inward Supplies Liable to Reverse Charge (RCM)",
-        fmtNum(report.table4_itc.rcm_itc_igst || 0),
-        fmtNum(report.table4_itc.rcm_itc_cgst || 0),
-        fmtNum(report.table4_itc.rcm_itc_sgst || 0),
-        fmtNum(report.table4_itc.rcm_itc_cess || 0),
-      ],
-      [
-        "(A)(5) All other ITC (Inward B2B Purchase Bills from Registered Vendors)",
-        fmtNum(Math.max(0, report.table4_itc.itc_igst - (report.table4_itc.rcm_itc_igst || 0))),
-        fmtNum(Math.max(0, report.table4_itc.itc_cgst - (report.table4_itc.rcm_itc_cgst || 0))),
-        fmtNum(Math.max(0, report.table4_itc.itc_sgst - (report.table4_itc.rcm_itc_sgst || 0))),
-        fmtNum(Math.max(0, report.table4_itc.itc_cess - (report.table4_itc.rcm_itc_cess || 0))),
-      ],
-      [
-        "(B) ITC Reversed (Debit Notes / Returns)",
-        fmtNum(report.table4_itc.itc_reversal_igst || 0),
-        fmtNum(report.table4_itc.itc_reversal_cgst || 0),
-        fmtNum(report.table4_itc.itc_reversal_sgst || 0),
-        fmtNum(report.table4_itc.itc_reversal_cess || 0),
-      ],
-      [
-        "(D) Ineligible ITC (Blocked Credits u/s 17(5) CGST Act)",
-        fmtNum(report.table4_itc.ineligible_igst ?? report.table4_itc.itc_ineligible),
-        fmtNum(report.table4_itc.ineligible_cgst ?? 0),
-        fmtNum(report.table4_itc.ineligible_sgst ?? 0),
-        fmtNum(report.table4_itc.ineligible_cess ?? 0),
-      ],
-    ],
+    (() => {
+      const t4 = report.table4_itc;
+      const rcmI = t4.rcm_itc_igst || 0;
+      const rcmC = t4.rcm_itc_cgst || 0;
+      const rcmS = t4.rcm_itc_sgst || 0;
+      const rcmCs = t4.rcm_itc_cess || 0;
+      const grossI = t4.gross_itc_igst ?? t4.itc_igst;
+      const grossC = t4.gross_itc_cgst ?? t4.itc_cgst;
+      const grossS = t4.gross_itc_sgst ?? t4.itc_sgst;
+      const grossCs = t4.gross_itc_cess ?? t4.itc_cess;
+      const revI = t4.dn_reversal_igst ?? t4.itc_reversal_igst ?? 0;
+      const revC = t4.dn_reversal_cgst ?? t4.itc_reversal_cgst ?? 0;
+      const revS = t4.dn_reversal_sgst ?? t4.itc_reversal_sgst ?? 0;
+      const revCs = t4.dn_reversal_cess ?? t4.itc_reversal_cess ?? 0;
+      return [
+        [
+          "(A)(3) Inward Supplies Liable to Reverse Charge (RCM)",
+          fmtNum(rcmI),
+          fmtNum(rcmC),
+          fmtNum(rcmS),
+          fmtNum(rcmCs),
+        ],
+        [
+          "(A)(5) All other ITC (Inward B2B Purchase Bills from Registered Vendors)",
+          fmtNum(Math.max(0, grossI - rcmI)),
+          fmtNum(Math.max(0, grossC - rcmC)),
+          fmtNum(Math.max(0, grossS - rcmS)),
+          fmtNum(Math.max(0, grossCs - rcmCs)),
+        ],
+        [
+          "(B) ITC Reversed (Debit Notes / Returns)",
+          fmtNum(revI),
+          fmtNum(revC),
+          fmtNum(revS),
+          fmtNum(revCs),
+        ],
+        [
+          "(C) Net ITC Available (A - B)",
+          fmtNum(t4.itc_igst),
+          fmtNum(t4.itc_cgst),
+          fmtNum(t4.itc_sgst),
+          fmtNum(t4.itc_cess),
+        ],
+        [
+          "(D) Ineligible / Pending ITC (incl. Unpaid RCM pending cash payment)",
+          fmtNum(t4.ineligible_igst ?? t4.itc_ineligible),
+          fmtNum(t4.ineligible_cgst ?? 0),
+          fmtNum(t4.ineligible_sgst ?? 0),
+          fmtNum(t4.ineligible_cess ?? 0),
+        ],
+      ];
+    })(),
     "No ITC entries."
   );
 

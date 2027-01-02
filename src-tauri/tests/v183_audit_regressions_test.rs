@@ -1,4 +1,4 @@
-#![recursion_limit = "256"]
+﻿#![recursion_limit = "256"]
 
 use lynterminal_lib::{commands::*, db::DatabaseManager, gst::*, models::*};
 
@@ -9,7 +9,7 @@ fn setup_gst_db() -> DatabaseManager {
         .unwrap()
         .execute_batch(
             "UPDATE settings SET currency_code='INR', currency_symbol='₹', tax_mode='EXCLUSIVE' WHERE id=1;
-             UPDATE gst_settings SET is_enabled=1, gstin='27AABCU9603R1ZM', legal_name='WinterShogun Demo', state_code='27', state_name='Maharashtra' WHERE id=1;
+             UPDATE gst_settings SET is_enabled=1, gstin='27AABCU9603R1ZN', legal_name='WinterShogun Demo', state_code='27', state_name='Maharashtra' WHERE id=1;
              INSERT INTO items (id,name,sku,category,unit,purchase_price,sale_price,stock_quantity,min_stock_alert,godown,tax_rate,created_at)
              VALUES ('goods','Widget','W1','General','pcs',100,150,10,2,'Main',18,'2026-12-01'),
                     ('svc','Consulting','S1','Services','hrs',500,1000,0,0,'Main',18,'2026-12-01');
@@ -17,11 +17,11 @@ fn setup_gst_db() -> DatabaseManager {
              VALUES ('goods','8471',0),
                     ('svc','9983',1);
              INSERT INTO parties (id,name,party_type,phone,email,address,tax_number,opening_balance,current_balance,created_at)
-             VALUES ('sup_inter','Interstate Vendor','SUPPLIER','','','','29AABCU9603R1ZP',0,0,'2026-12-01'),
-                    ('cust_local','Local Customer','CUSTOMER','','','','27AABCU9603R1ZQ',0,0,'2026-12-01');
+             VALUES ('sup_inter','Interstate Vendor','SUPPLIER','','','','29AABCU9603R1ZJ',0,0,'2026-12-01'),
+                    ('cust_local','Local Customer','CUSTOMER','','','','27AABCU9603R1ZN',0,0,'2026-12-01');
              INSERT INTO gst_parties (party_id,gstin,state_code,state_name,credit_limit,credit_period_days,tally_ledger_group)
-             VALUES ('sup_inter','29AABCU9603R1ZP','29','Karnataka',0,30,'Sundry Creditors'),
-                    ('cust_local','27AABCU9603R1ZQ','27','Maharashtra',0,30,'Sundry Debtors');",
+             VALUES ('sup_inter','29AABCU9603R1ZJ','29','Karnataka',0,30,'Sundry Creditors'),
+                    ('cust_local','27AABCU9603R1ZN','27','Maharashtra',0,30,'Sundry Debtors');",
         )
         .unwrap();
     db
@@ -77,10 +77,10 @@ fn gstr3b_interstate_non_gst_purchase_and_service_stock_guard() {
         "payment_method":"CASH",
         "notes":"",
         "reference":null,
-        "place_of_supply":"29-Karnataka",
-        "pos_state_code":"29",
-        "pos_state_name":"Karnataka",
-        "customer_gstin":"29AABCU9603R1ZP",
+        "place_of_supply":"27-Maharashtra",
+        "pos_state_code":"27",
+        "pos_state_name":"Maharashtra",
+        "customer_gstin":"29AABCU9603R1ZJ",
         "is_interstate":true,
         "is_reverse_charge":false,
         "eway_bill_no":null,

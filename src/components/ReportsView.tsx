@@ -1,6 +1,6 @@
 import { formatQuantity } from "../utils/billDisplay";
 import { displayDate } from "../utils/dateUtils";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Printer,
   ClipboardCheck,
@@ -13,6 +13,7 @@ import { getLocalDateString } from "../utils/date";
 import { printSection } from "../utils/printSection";
 import { downloadCsv } from "../utils/csvExport";
 import { useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
+import { useAppleDialog } from "./common/AppleDialog";
 
 interface ReportsViewProps {
   settings: Settings | null;
@@ -21,6 +22,8 @@ interface ReportsViewProps {
 
 export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
   const { currencySymbol, currencyCode, formatCurrency } = useCurrency();
+  const { alert } = useAppleDialog();
+  const closingLockRef = useRef(false);
   const dec = getDefaultCurrencyDecimals(currencyCode);
   const [activeTab, setActiveTab] = useState<"daybook" | "pnl" | "stock" | "closings">("daybook");
   const [selectedDate, setSelectedDate] = useState<string>(
@@ -137,9 +140,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
 
   const handleSaveClosing = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (closingLockRef.current) return;
     const counted = Number(actualCash);
     if (!closingShift || !actualCash.trim() || !Number.isFinite(counted) || counted < 0) return;
 
+    closingLockRef.current = true;
     try {
       setIsSubmittingClosing(true);
       await api.recordCashClosing({
@@ -157,8 +162,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
       await loadClosings();
       setActiveTab("closings");
     } catch (err) {
-      alert("Failed to record shift closing: " + err);
+      alert({ title: "Shift Close Failed", message: String(err), type: "error" });
     } finally {
+      closingLockRef.current = false;
       setIsSubmittingClosing(false);
     }
   };
@@ -382,28 +388,28 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ summary }) => {
             <div className="apple-card p-4 rounded-2xl">
               <div className="text-[11px] font-medium text-[#86868B]">Cash In / Out</div>
               <div className="text-base font-bold font-mono text-[#34C759] mt-0.5">
-                +{formatCurrency(totalInflow)}
+                {totalInflow > 0 ? `+${formatCurrency(totalInflow)}` : formatCurrency(0)}
               </div>
-              <div className="text-[11px] font-mono text-[#FF3B30]">
-                -{formatCurrency(totalOutflow)}
+              <div className={`text-[11px] font-mono ${totalOutflow > 0 ? "text-[#FF3B30]" : "text-[#86868B]"}`}>
+                {totalOutflow > 0 ? `-${formatCurrency(totalOutflow)}` : formatCurrency(0)}
               </div>
             </div>
             <div className="apple-card p-4 rounded-2xl">
               <div className="text-[11px] font-medium text-[#86868B]">Net Cash Movement</div>
               <div className="text-xl font-bold font-mono text-[#1D1D1F] mt-0.5">
-                {netDayCash >= 0 ? `+${formatCurrency(netDayCash)}` : formatCurrency(netDayCash)}
+                {netDayCash > 0 ? `+${formatCurrency(netDayCash)}` : formatCurrency(netDayCash)}
               </div>
             </div>
             <div className="apple-card p-4 rounded-2xl">
               <div className="text-[11px] font-medium text-[#86868B]">Bank / UPI In</div>
               <div className="text-xl font-bold font-mono text-[#132340] mt-0.5">
-                +{formatCurrency(totalBankIn)}
+                {totalBankIn > 0 ? `+${formatCurrency(totalBankIn)}` : formatCurrency(0)}
               </div>
             </div>
             <div className="apple-card p-4 rounded-2xl">
               <div className="text-[11px] font-medium text-[#86868B]">Bank / UPI Out</div>
-              <div className="text-xl font-bold font-mono text-[#FF3B30] mt-0.5">
-                -{formatCurrency(totalBankOut)}
+              <div className={`text-xl font-bold font-mono mt-0.5 ${totalBankOut > 0 ? "text-[#FF3B30]" : "text-[#1D1D1F]"}`}>
+                {totalBankOut > 0 ? `-${formatCurrency(totalBankOut)}` : formatCurrency(0)}
               </div>
             </div>
           </div>

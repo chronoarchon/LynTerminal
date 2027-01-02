@@ -19,12 +19,13 @@ export function formatCurrency(
   symbol: string = "$",
   decimals: number = 2
 ): string {
-  if (amount === null || amount === undefined || isNaN(amount)) {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) {
     return `${symbol}${(0).toFixed(decimals)}`;
   }
 
-  const isNegative = amount < 0;
-  const absAmount = Math.abs(amount);
+  const normalized = Math.abs(amount) < 0.5 * Math.pow(10, -decimals) ? 0 : amount;
+  const isNegative = normalized < 0;
+  const absAmount = Math.abs(normalized);
   const formattedNumber = formatAmount(absAmount, decimals);
 
   return isNegative ? `-${symbol}${formattedNumber}` : `${symbol}${formattedNumber}`;
@@ -36,9 +37,10 @@ export function formatAmount(
   amount: number | null | undefined,
   decimals: number = 2
 ): string {
-  if (amount === null || amount === undefined || isNaN(amount)) {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) {
     return (0).toFixed(decimals);
   }
+  const normalized = Math.abs(amount) < 0.5 * Math.pow(10, -decimals) ? 0 : amount;
   let formatter = amountFormatters.get(decimals);
   if (!formatter) {
     formatter = new Intl.NumberFormat("en-IN", {
@@ -47,7 +49,7 @@ export function formatAmount(
     });
     amountFormatters.set(decimals, formatter);
   }
-  return formatter.format(amount);
+  return formatter.format(normalized);
 }
 
 interface CurrencyContextType {

@@ -52,14 +52,27 @@ export const PartialReturnModal: React.FC<PartialReturnModalProps> = ({
     let returnPaise = 0;
     let selectedCount = 0;
     const gstById = new Map((detail.gst_items || []).map((g) => [g.id, g]));
+    const isInclusive = (detail.invoice.tax_mode || "EXCLUSIVE").toUpperCase() === "INCLUSIVE";
+    const totalLineBase = detail.items.reduce((sum, it) => sum + Math.max(0, it.line_total), 0);
+    const headerDiscount = Math.max(0, detail.invoice.discount_amount || 0);
+    const headerRoundOff = detail.gst_info?.round_off || 0;
+    const totalGstLine = (detail.gst_items || []).reduce((sum, g) => sum + Math.max(0, g.line_total), 0);
     for (const item of lines) {
       const q = Number(qtyMap[item.id] || 0);
       if (Number.isFinite(q) && q > 0) {
         selectedCount++;
         const clamped = Math.min(q, item.returnable_qty);
         const gstLine = gstById.get(item.id);
-        const effectiveTotal = gstLine ? gstLine.line_total : item.line_total;
-        const perUnitPaise = item.quantity > 0 ? Math.round((paise(effectiveTotal) * clamped) / item.quantity) : 0;
+        let effectiveTotal = gstLine ? gstLine.line_total : item.line_total;
+        if (!gstLine) {
+          const share = totalLineBase > 0 ? item.line_total / totalLineBase : 0;
+          const netBase = Math.max(0, item.line_total - headerDiscount * share);
+          effectiveTotal = isInclusive ? netBase : netBase * (1 + (item.tax_rate || 0) / 100);
+        }
+        const roundShare = gstLine
+          ? (totalGstLine > 0 ? (headerRoundOff * gstLine.line_total) / totalGstLine : 0)
+          : (totalLineBase > 0 ? (headerRoundOff * item.line_total) / totalLineBase : 0);
+        const perUnitPaise = item.quantity > 0 ? Math.round((paise(effectiveTotal + roundShare) * clamped) / item.quantity) : 0;
         returnPaise += perUnitPaise;
       }
     }

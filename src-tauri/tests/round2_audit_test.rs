@@ -1,4 +1,4 @@
-use lynterminal_lib::commands::{
+﻿use lynterminal_lib::commands::{
     change_password_internal, complete_setup_internal, compute_password_hash, constant_time_eq,
     create_invoice_internal, delete_item_internal, disable_password_internal,
     get_auth_state_internal, get_dashboard_summary_internal, get_recovery_code_internal,
@@ -294,7 +294,7 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
     ).unwrap();
     conn.execute(
         "INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
-         VALUES ('CUST-1', 'B2B Client', 'CUSTOMER', '9999999999', '', '', '27AABCU9603R1ZW', 0.0, 0.0, ?1)",
+         VALUES ('CUST-1', 'B2B Client', 'CUSTOMER', '9999999999', '', '', '27AABCU9603R1ZN', 0.0, 0.0, ?1)",
         params![now],
     ).unwrap();
 
@@ -465,7 +465,7 @@ fn test_bank_account_id_recorded_and_reversed_on_return_and_cancel() {
             invoice_type: "SALE".into(),
             party_id: Some("CUST-1".into()),
             party_name: "B2B Client".into(),
-            customer_gstin: "27AABCU9603R1ZW".into(),
+            customer_gstin: "27AABCU9603R1ZN".into(),
             place_of_supply: "27-Maharashtra".into(),
             pos_state_code: "27".into(),
             pos_state_name: "Maharashtra".into(),
@@ -752,7 +752,7 @@ fn test_gstr1_classifies_regular_pos_b2b_invoices() {
     ).unwrap();
     conn.execute(
         "INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
-         VALUES ('B2B-PARTY', 'Bangalore Tech Pvt Ltd', 'CUSTOMER', '9876543210', '', '', '29AABCT1234D1Z5', 0.0, 0.0, ?1)",
+         VALUES ('B2B-PARTY', 'Bangalore Tech Pvt Ltd', 'CUSTOMER', '9876543210', '', '', '29AABCT1234D1ZQ', 0.0, 0.0, ?1)",
         params![now],
     ).unwrap();
 
@@ -795,7 +795,7 @@ fn test_gstr1_classifies_regular_pos_b2b_invoices() {
     let report = get_gstr1_report_internal(&conn, "2026-11-01", "2026-11-30").expect("gstr1 report");
     assert_eq!(report.b2b.len(), 1, "Regular POS invoice with party GSTIN must appear in B2B");
     assert!(report.b2cs.is_empty(), "Regular POS B2B invoice must NOT leak into B2CS");
-    assert_eq!(report.b2b[0].customer_gstin, "29AABCT1234D1Z5");
+    assert_eq!(report.b2b[0].customer_gstin, "29AABCT1234D1ZQ");
     assert_eq!(report.b2b[0].place_of_supply, "29-Karnataka");
     assert!((report.b2b[0].igst_amount - 180.0).abs() < 0.01);
     assert!((report.b2b[0].cgst_amount - 0.0).abs() < 0.01);
@@ -834,11 +834,12 @@ fn test_auth_pbkdf2_legacy_upgrade_throttling_and_pin_guards() {
         },
     )
     .is_err());
+    // 5-7 digit PINs are now allowed (SEC-H3), while short/invalid strings are still rejected
     assert!(complete_setup_internal(
         &conn,
         SetupPayload {
             username: "admin".into(),
-            password: "12345".into(),
+            password: "12".into(),
             recovery_code: "LYN-1111-2222-3333-44".into(),
             business_name: "Test".into(),
             tagline: None,
@@ -994,8 +995,8 @@ fn test_list_payments_handles_null_party_id_and_post_reset_bank_seeding() {
     switch_currency_and_reset_data_internal(&mut conn, reset_payload)
         .expect("currency reset");
 
-    // 1. Walk-in payment with empty party_id (stored as SQL NULL)
-    let walkin_pay = record_payment_internal(
+    // 1. Unattributed walk-in payment (empty party_id + no invoice_id) is now rejected (ACCT-M2)
+    let err = record_payment_internal(
         &mut conn,
         Payment {
             id: "".into(),
@@ -1011,10 +1012,16 @@ fn test_list_payments_handles_null_party_id_and_post_reset_bank_seeding() {
             bank_account_id: None,
         },
     )
-    .expect("record walk-in payment");
-    assert_eq!(walkin_pay.bank_account_id.as_deref(), Some("BANK-PRIMARY"));
+    .expect_err("unattributed payment without party_id or invoice_id must be rejected");
+    assert!(!err.is_empty());
 
-    // Verify list_payments_internal reads NULL party_id cleanly without InvalidColumnType
+    // Direct SQL NULL party_id row verifies list_payments_internal reads NULL party_id cleanly without InvalidColumnType
+    conn.execute(
+        "INSERT INTO payments (id, invoice_id, party_id, party_name, amount, payment_type, payment_method, payment_date, reference, notes, bank_account_id)
+         VALUES ('PMT-NULL-PARTY', NULL, NULL, 'Walk-in Customer', 500.0, 'IN', 'BANK', '2026-12-09', 'WALKIN-BANK-1', 'Bank receipt', 'BANK-PRIMARY')",
+        [],
+    )
+    .expect("insert legacy NULL party_id payment");
     let listed = list_payments_internal(&conn, None).expect("list_payments_internal must handle NULL party_id");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].party_id, "");

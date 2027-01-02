@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "lynterminal",
-  "version": "3.3.1",
+  "version": "3.5.7",
   "identifier": "com.lynterminal.app",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' tauri: 'unsafe-inline'; script-src 'self' 'unsafe-inline' tauri:; style-src 'self' 'unsafe-inline' tauri:; img-src 'self' data: blob: tauri:; font-src 'self' data: tauri:; frame-src 'self' blob: tauri:; object-src 'self' blob:; connect-src 'self' ipc: tauri: http://ipc.localhost https://wintershogun.tech https://lynterminal.wintershogun.tech;"
+      "csp": "default-src 'self' tauri:; script-src 'self' tauri:; style-src 'self' 'unsafe-inline' tauri:; img-src 'self' data: blob: tauri:; font-src 'self' data: tauri:; frame-src 'self' blob: tauri:; object-src 'self' blob:; connect-src 'self' ipc: tauri: http://ipc.localhost https://wintershogun.tech https://lynterminal.wintershogun.tech;"
     }
   },
   "bundle": {

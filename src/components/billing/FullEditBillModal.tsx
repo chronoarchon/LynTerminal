@@ -104,12 +104,14 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
   const computed = useMemo(() => {
     const subtotal = rows.reduce((s, r) => {
       const gross = r.unit_price * r.quantity * (1 - (r.discount_percent || 0) / 100);
-      return s + (isInclusive ? gross / (1 + (r.tax_rate || 0) / 100) : gross);
+      const totalRate = (r.tax_rate || 0) + (r.cess_rate || 0);
+      return s + (isInclusive ? gross / (1 + totalRate / 100) : gross);
     }, 0);
     const clampedDiscount = Math.min(Math.max(0, discountAmount), Math.max(0, subtotal));
     const perLine = calculateLines(rows, clampedDiscount, isInclusive, Boolean(detail?.gst_info?.is_reverse_charge));
     const total = Math.max(0, perLine.reduce((s, r) => s + r.total, 0) + roundOff);
-    return { perLine, total, subtotal, clampedDiscount };
+    const belowPaid = Boolean(detail && total + 0.005 < (detail.cash_paid_amount || 0));
+    return { perLine, total, subtotal, clampedDiscount, belowPaid };
   }, [rows, discountAmount, isInclusive, detail, roundOff]);
 
   const buildPayload = (): InvoiceMutation | null => {
@@ -125,7 +127,7 @@ export const FullEditBillModal: React.FC<FullEditBillModalProps> = ({
       due_date: dueDate || detail.invoice.invoice_date.slice(0, 10),
       items: rows.map(({ localKey: _local, ...rest }) => rest),
       discount_amount: computed.clampedDiscount,
-      discount_percent: discountPercent,
+      discount_percent: computed.clampedDiscount > 0 ? 0 : discountPercent,
       round_off: roundOff,
       tax_mode: isPurchase ? "EXCLUSIVE" : (detail.invoice.tax_mode || settings.tax_mode),
       tax_preset: detail.invoice.tax_preset || settings.tax_preset,

@@ -11,11 +11,35 @@ pub(super) fn calculate(
         .transpose()?;
     let same = old.is_some_and(|o| o.invoice.party_id == p.party_id);
     let saved = prior.as_ref().filter(|_| same).map(|x| &x.gst_info);
-    let (own,code,name,other,gstin):(String,String,String,String,String)=c.query_row(
+    let (own, code, name, other, gstin, gst_enabled, is_comp, party_gst_type): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        bool,
+        bool,
+        String,
+    ) = c.query_row(
         "SELECT s.gstin,s.state_code,coalesce(g.state_name,s.state_name),coalesce(g.state_code,s.state_code),
-         coalesce(nullif(g.gstin,''),p.tax_number,'') FROM gst_settings s LEFT JOIN parties p ON p.id=?
-         LEFT JOIN gst_parties g ON g.party_id=p.id WHERE s.id=1",[&p.party_id],
-         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+         coalesce(nullif(g.gstin,''),p.tax_number,''), coalesce(s.is_enabled,0), coalesce(s.gst_composition,0),
+         coalesce(g.gst_type,'')
+         FROM gst_settings s LEFT JOIN parties p ON p.id=?
+         LEFT JOIN gst_parties g ON g.party_id=p.id WHERE s.id=1",
+        [&p.party_id],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get::<_, i32>(5)? == 1,
+                r.get::<_, i32>(6)? == 1,
+                r.get(7)?,
+            ))
+        },
+    )?;
     let pos = p
         .pos_state_code
         .clone()
@@ -26,12 +50,64 @@ pub(super) fn calculate(
         .clone()
         .or_else(|| saved.map(|g| g.pos_state_name.clone()))
         .unwrap_or(name);
+    let resolved_customer_gstin = p
+        .customer_gstin
+        .clone()
+        .or_else(|| saved.map(|g| g.customer_gstin.clone()))
+        .unwrap_or(gstin);
+    if (gst_enabled || p.customer_gstin.is_some())
+        && !resolved_customer_gstin.trim().is_empty()
+        && !gst::validate_gstin(&resolved_customer_gstin)
+    {
+        return Err(format!(
+            "Invalid customer/supplier GSTIN '{}'",
+            resolved_customer_gstin.trim()
+        )
+        .into());
+    }
+    let is_sez = party_gst_type.eq_ignore_ascii_case("SEZ");
+    let is_overseas = party_gst_type.eq_ignore_ascii_case("OVERSEAS") || pos.trim() == "96";
     let inter = p.is_interstate.unwrap_or_else(|| {
-        saved
-            .filter(|g| g.pos_state_code == pos)
-            .map_or(code != pos, |g| g.is_interstate)
+        if is_sez || is_overseas {
+            true
+        } else {
+            saved
+                .filter(|g| g.pos_state_code == pos)
+                .map_or(code.trim() != pos.trim(), |g| g.is_interstate)
+        }
     });
-    let no_tax = p.tax_preset == "NO_TAX" || p.tax_mode == "NO_TAX";
+    if gst_enabled && !is_sez && !pos.trim().is_empty() {
+        let supp_sc = if p.invoice_type == "PURCHASE" {
+            gst::gstin_state_code(&resolved_customer_gstin).unwrap_or("")
+        } else {
+            code.trim()
+        };
+        if !supp_sc.is_empty() {
+            let expected_inter = supp_sc != pos.trim();
+            if p.is_interstate.is_some() && inter != expected_inter {
+                return Err(format!(
+                    "Invalid supply type: is_interstate={} does not match supplier state ({}) vs place of supply ({})",
+                    inter,
+                    supp_sc,
+                    pos.trim()
+                )
+                .into());
+            }
+        }
+    }
+    let is_comp_sale = is_comp && p.invoice_type == "SALE";
+    if is_comp_sale
+        && (inter
+            || is_overseas
+            || is_sez
+            || (!code.trim().is_empty() && !pos.trim().is_empty() && code.trim() != pos.trim()))
+    {
+        return Err(
+            "Composition scheme taxpayers cannot make inter-state outward supplies, SEZ supplies, or exports"
+                .into(),
+        );
+    }
+    let no_tax = p.tax_preset == "NO_TAX" || p.tax_mode == "NO_TAX" || is_comp_sale;
     let reverse = p
         .is_reverse_charge
         .unwrap_or_else(|| saved.is_some_and(|g| g.is_reverse_charge));
@@ -127,6 +203,7 @@ pub(super) fn calculate(
             line_total: 0.,
         });
     }
+    let total_inclusive_gross: i64 = inclusive_amounts.iter().sum();
     let discount = if p.discount_percent > 0. {
         (subtotal as f64 * p.discount_percent / 100.).round() as i64
     } else {
@@ -135,21 +212,44 @@ pub(super) fn calculate(
     if discount > subtotal {
         return Err("Discount exceeds subtotal".into());
     }
+    let gross_discount = if inclusive && p.discount_percent > 0. {
+        (total_inclusive_gross as f64 * p.discount_percent / 100.).round() as i64
+    } else {
+        0
+    };
     let (mut cg, mut sg, mut ig, mut cess) = (0, 0, 0, 0);
     let mut accumulated = 0;
     let mut allocated = 0;
+    let mut final_discount = 0_i64;
     for (l, inclusive_amount) in lines.iter_mut().zip(inclusive_amounts) {
         let base = paise(l.taxable_amount);
-        accumulated += base;
-        let target = (accumulated as f64 * discount as f64 / subtotal.max(1) as f64).round() as i64;
-        let net = base - (target - allocated);
-        allocated = target;
-        let extra = (net as f64 * l.cess_rate / 100.).round() as i64;
-        // Preserve the exact entered gross for inclusive lines, including odd paise.
-        let tax = if inclusive && discount == 0 {
-            (inclusive_amount - net - extra).max(0)
+        let (net, extra, tax) = if inclusive && p.discount_percent > 0. {
+            accumulated += inclusive_amount;
+            let target_gross_disc = (accumulated as f64 * gross_discount as f64
+                / total_inclusive_gross.max(1) as f64)
+                .round() as i64;
+            let line_gross_after_disc = inclusive_amount - (target_gross_disc - allocated);
+            allocated = target_gross_disc;
+            let rate_denom = 1. + (l.tax_rate + l.cess_rate) / 100.;
+            let net = (line_gross_after_disc as f64 / rate_denom).round() as i64;
+            let extra = (net as f64 * l.cess_rate / 100.).round() as i64;
+            let tax = (line_gross_after_disc - net - extra).max(0);
+            final_discount += base - net;
+            (net, extra, tax)
         } else {
-            (net as f64 * l.tax_rate / 100.).round() as i64
+            accumulated += base;
+            let target =
+                (accumulated as f64 * discount as f64 / subtotal.max(1) as f64).round() as i64;
+            let net = base - (target - allocated);
+            allocated = target;
+            final_discount += base - net;
+            let extra = (net as f64 * l.cess_rate / 100.).round() as i64;
+            let tax = if inclusive && discount == 0 {
+                (inclusive_amount - net - extra).max(0)
+            } else {
+                (net as f64 * l.tax_rate / 100.).round() as i64
+            };
+            (net, extra, tax)
         };
         let (a, b, d) = if inter {
             (0, 0, tax)
@@ -172,7 +272,7 @@ pub(super) fn calculate(
     {
         for x in &o.items {
             let returned = x.line.quantity - x.returnable_qty;
-            if returned <= 0. {
+            if returned <= 1e-6 {
                 continue;
             }
             let l = lines
@@ -185,10 +285,10 @@ pub(super) fn calculate(
                 .find(|l| l.id == x.line.id)
                 .ok_or("Missing returned tax details")?;
             if l.item_id != x.line.item_id
-                || l.quantity < returned
-                || l.rate != x.line.unit_price
-                || l.tax_rate != prev.tax_rate
-                || l.cess_rate != prev.cess_rate
+                || l.quantity + 1e-6 < returned
+                || (l.rate - x.line.unit_price).abs() > 1e-6
+                || (l.tax_rate - prev.tax_rate).abs() > 1e-6
+                || (l.cess_rate - prev.cess_rate).abs() > 1e-6
                 || inter != before.gst_info.is_interstate
                 || (l.taxable_amount / l.quantity - prev.taxable_amount / prev.quantity).abs()
                     > 0.00001
@@ -197,6 +297,7 @@ pub(super) fn calculate(
             }
         }
     }
+    let discount = final_discount;
     let tax = cg + sg + ig + cess;
     let amount = subtotal - discount + if reverse { 0 } else { tax } + paise(p.round_off);
     if amount < 0 {
@@ -211,11 +312,7 @@ pub(super) fn calculate(
         pos_state_code: pos,
         pos_state_name: state,
         supplier_gstin: saved.map(|g| g.supplier_gstin.clone()).unwrap_or(own),
-        customer_gstin: p
-            .customer_gstin
-            .clone()
-            .or_else(|| saved.map(|g| g.customer_gstin.clone()))
-            .unwrap_or(gstin),
+        customer_gstin: resolved_customer_gstin,
         is_interstate: inter,
         is_reverse_charge: reverse,
         cgst_amount: money(cg),

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Lock,
   Unlock,
@@ -43,6 +43,24 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
   const [recoveryError, setRecoveryError] = useState("");
   const [isResetting, setIsResetting] = useState(false);
+
+  useEffect(() => {
+    setUnlockError("");
+    if (!isRecoveryOpen) {
+      setRecoveryError("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+    }
+  }, [isLocked, isRecoveryOpen]);
+
+  useEffect(() => {
+    if (!isLocked || !isRecoveryOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsRecoveryOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isLocked, isRecoveryOpen]);
 
   const hasPassword = Boolean(authState?.has_account);
 

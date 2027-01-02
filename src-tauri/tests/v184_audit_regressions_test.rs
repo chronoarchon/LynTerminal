@@ -1,4 +1,4 @@
-#![recursion_limit = "256"]
+﻿#![recursion_limit = "256"]
 
 use lynterminal_lib::{commands::*, db::DatabaseManager, gst::*, models::*};
 
@@ -9,16 +9,16 @@ fn setup_test_db() -> DatabaseManager {
         .unwrap()
         .execute_batch(
             "UPDATE settings SET currency_code='INR', currency_symbol='₹', tax_mode='EXCLUSIVE' WHERE id=1;
-             UPDATE gst_settings SET is_enabled=1, gstin='27AABCU9603R1ZM', legal_name='WinterShogun Demo', state_code='27', state_name='Maharashtra' WHERE id=1;
+             UPDATE gst_settings SET is_enabled=1, gstin='27AABCU9603R1ZN', legal_name='WinterShogun Demo', state_code='27', state_name='Maharashtra' WHERE id=1;
              INSERT INTO items (id,name,sku,category,unit,purchase_price,sale_price,stock_quantity,min_stock_alert,godown,tax_rate,created_at)
              VALUES ('g1','Cable','C1','General','pcs',100,150,10,1,'Main',18,'2026-12-01'),
                     ('nil_item','Exempt Book','B1','General','pcs',50,100,10,1,'Main',0,'2026-12-01');
              INSERT INTO gst_items (item_id,hsn_code,is_service) VALUES ('g1','8544',0),('nil_item','4901',0);
              INSERT INTO parties (id,name,party_type,phone,email,address,tax_number,opening_balance,current_balance,created_at)
              VALUES ('v1','Supplier One','VENDOR','','','','',0,0,'2026-12-01'),
-                    ('c1','Customer One','CUSTOMER','','','','27AABCU9603R1ZQ',0,0,'2026-12-01');
+                    ('c1','Customer One','CUSTOMER','','','','27AABCU9603R1ZN',0,0,'2026-12-01');
              INSERT INTO gst_parties (party_id,gstin,state_code,state_name,credit_limit,credit_period_days,tally_ledger_group)
-             VALUES ('c1','27AABCU9603R1ZQ','27','Maharashtra',0,30,'Sundry Debtors');",
+             VALUES ('c1','27AABCU9603R1ZN','27','Maharashtra',0,30,'Sundry Debtors');",
         )
         .unwrap();
     db
@@ -117,9 +117,9 @@ fn v186_returned_rcm_purchase_nets_to_zero_tax_and_vendor_state_edit_preserves_i
     let mut conn = db.conn.lock().unwrap();
     conn.execute_batch(
         "INSERT INTO parties (id,name,party_type,phone,email,address,tax_number,opening_balance,current_balance,created_at)
-         VALUES ('v_ka','KA Vendor','VENDOR','','','','29AABCU9603R1ZP',0,0,'2026-12-01');
+         VALUES ('v_ka','KA Vendor','VENDOR','','','','29AABCU9603R1ZJ',0,0,'2026-12-01');
          INSERT INTO gst_parties (party_id,gstin,state_code,state_name,credit_limit,credit_period_days,tally_ledger_group)
-         VALUES ('v_ka','29AABCU9603R1ZP','29','Karnataka',0,30,'Sundry Creditors');"
+         VALUES ('v_ka','29AABCU9603R1ZJ','29','Karnataka',0,30,'Sundry Creditors');"
     ).unwrap();
 
     // 1. Local RCM purchase returned in same period -> 3.1(d), Table 4, and net_cash_payable must net to 0
@@ -129,7 +129,7 @@ fn v186_returned_rcm_purchase_nets_to_zero_tax_and_vendor_state_edit_preserves_i
         "subtotal":10000,"discount_amount":0,"total_tax":1800,"cgst_amount":900,"sgst_amount":900,"igst_amount":0,"cess_amount":0,
         "round_off":0,"total_amount":10000,"paid_amount":10000,"payment_method":"CASH",
         "notes":"","reference":null,"place_of_supply":"27-Maharashtra","pos_state_code":"27","pos_state_name":"Maharashtra",
-        "customer_gstin":"27AABCU9603R1ZZ","is_interstate":false,"is_reverse_charge":true,"eway_bill_no":null,"vehicle_no":null,"transporter_name":null,"bill_reference_type":"New Ref",
+        "customer_gstin":"27AABCU9603R1ZN","is_interstate":false,"is_reverse_charge":true,"eway_bill_no":null,"vehicle_no":null,"transporter_name":null,"bill_reference_type":"New Ref",
         "items":[{"item_id":"g1","item_name":"Cable","hsn_code":"8544","quantity":10,"unit":"pcs","rate":1000,"discount_amount":0,"taxable_amount":10000,"tax_rate":18,"cgst_rate":9,"cgst_amount":900,"sgst_rate":9,"sgst_amount":900,"igst_rate":0,"igst_amount":0,"cess_rate":0,"cess_amount":0,"line_total":11800}]
     })).unwrap();
     let rcm_created = create_gst_invoice_internal(&mut conn, rcm_pur).unwrap();
@@ -147,7 +147,7 @@ fn v186_returned_rcm_purchase_nets_to_zero_tax_and_vendor_state_edit_preserves_i
         "subtotal":10000,"discount_amount":0,"total_tax":1800,"cgst_amount":0,"sgst_amount":0,"igst_amount":1800,"cess_amount":0,
         "round_off":0,"total_amount":11800,"paid_amount":0,"payment_method":"CREDIT",
         "notes":"","reference":null,"place_of_supply":"27-Maharashtra","pos_state_code":"27","pos_state_name":"Maharashtra",
-        "customer_gstin":"29AABCU9603R1ZP","is_interstate":true,"is_reverse_charge":false,"eway_bill_no":null,"vehicle_no":null,"transporter_name":null,"bill_reference_type":"New Ref",
+        "customer_gstin":"29AABCU9603R1ZJ","is_interstate":true,"is_reverse_charge":false,"eway_bill_no":null,"vehicle_no":null,"transporter_name":null,"bill_reference_type":"New Ref",
         "items":[{"item_id":"g1","item_name":"Cable","hsn_code":"8544","quantity":10,"unit":"pcs","rate":1000,"discount_amount":0,"taxable_amount":10000,"tax_rate":18,"cgst_rate":0,"cgst_amount":0,"sgst_rate":0,"sgst_amount":0,"igst_rate":18,"igst_amount":1800,"cess_rate":0,"cess_amount":0,"line_total":11800}]
     })).unwrap();
     let igst_created = create_gst_invoice_internal(&mut conn, igst_pur).unwrap();
@@ -276,12 +276,12 @@ fn v187_helium_audit_regressions_fixed() {
     // 3. Purchase return populates source_gstin & cess_amount from gst_invoices, and partial return scales tax proportionally
     conn.execute(
         "INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
-         VALUES ('v_mh','MH Vendor','VENDOR','','','','27AABCU9603R1ZW',0,0,'2026-10-01T00:00:00Z')",
+         VALUES ('v_mh','MH Vendor','VENDOR','','','','27AABCU9603R1ZN',0,0,'2026-10-01T00:00:00Z')",
         [],
     ).unwrap();
     conn.execute(
         "INSERT INTO gst_parties (party_id, gstin, state_code, state_name, pan, gst_type)
-         VALUES ('v_mh','27AABCU9603R1ZW','27','Maharashtra','AABCU9603R','REGULAR')",
+         VALUES ('v_mh','27AABCU9603R1ZN','27','Maharashtra','AABCU9603R','REGULAR')",
         [],
     ).unwrap();
     conn.execute(
@@ -313,7 +313,7 @@ fn v187_helium_audit_regressions_fixed() {
         place_of_supply: "27-Maharashtra".into(),
         pos_state_code: "27".into(),
         pos_state_name: "Maharashtra".into(),
-        customer_gstin: "27AABCU9603R1ZW".into(),
+        customer_gstin: "27AABCU9603R1ZN".into(),
         is_interstate: false,
         is_reverse_charge: true,
         eway_bill_no: None,
@@ -349,7 +349,7 @@ fn v187_helium_audit_regressions_fixed() {
     // Linked 50% partial return in same month with explicit ₹120 cess reversal -> must leave 50% RCM liability & ITC intact
     conn.execute(
         "INSERT INTO purchase_returns (id, return_number, party_id, party_name, return_date, total_amount, reason, notes, created_at, return_of_invoice_id, source_gstin, cess_amount)
-         VALUES ('pr-50','DN-00001','v_mh','MH Vendor','2026-11-10',1000,'Partial','Partial','2026-11-10T00:00:00Z',?1,'27AABCU9603R1ZW',120)",
+         VALUES ('pr-50','DN-00001','v_mh','MH Vendor','2026-11-10',1000,'Partial','Partial','2026-11-10T00:00:00Z',?1,'27AABCU9603R1ZN',120)",
         rusqlite::params![rcm_pur.invoice.id],
     ).unwrap();
     conn.execute(
@@ -388,7 +388,7 @@ fn v187_helium_audit_regressions_fixed() {
         place_of_supply: "27-Maharashtra".into(),
         pos_state_code: "27".into(),
         pos_state_name: "Maharashtra".into(),
-        customer_gstin: "27AABCU9603R1ZW".into(),
+        customer_gstin: "27AABCU9603R1ZN".into(),
         is_interstate: false,
         is_reverse_charge: false,
         eway_bill_no: None,
@@ -425,6 +425,6 @@ fn v187_helium_audit_regressions_fixed() {
         rusqlite::params![full_pur.invoice.id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     ).unwrap();
-    assert_eq!(saved_gstin, "27AABCU9603R1ZW");
+    assert_eq!(saved_gstin, "27AABCU9603R1ZN");
     assert!((saved_cess - 120.0).abs() < 0.01);
 }

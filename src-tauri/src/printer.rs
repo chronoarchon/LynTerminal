@@ -532,6 +532,8 @@ pub fn validate_cups_printer_target(target: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+const MAX_RAW_RECEIPT_BYTES: usize = 1024 * 1024; // 1 MiB cap
+
 pub fn validate_serial_or_usb_target(target: &str) -> Result<String, String> {
     let trimmed = target.trim();
     if trimmed.is_empty() || trimmed.contains("..") {
@@ -554,9 +556,79 @@ pub fn validate_serial_or_usb_target(target: &str) -> Result<String, String> {
             || trimmed.starts_with("/dev/tty."))
             && !trimmed.contains("..")
         {
+            if let Ok(meta) = std::fs::symlink_metadata(trimmed)
+                && meta.file_type().is_symlink()
+            {
+                return Err(format!("Refusing symlink Unix device path: {}", trimmed));
+            }
             Ok(trimmed.to_string())
         } else {
             Err(format!("Unsupported Unix device path: {}", trimmed))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn open_unix_device_no_follow(path: &str, label: &str) -> Result<std::fs::File, String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("Failed to inspect {} '{}': {}", label, path, e))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("Refusing to open symlink {} '{}'", label, path));
+    }
+    if !meta.file_type().is_char_device() {
+        return Err(format!("{} '{}' is not a character device", label, path));
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("Failed to open {} '{}': {}", label, path, e))?;
+    let opened_meta = file
+        .metadata()
+        .map_err(|e| format!("Failed to inspect opened {} '{}': {}", label, path, e))?;
+    if !opened_meta.file_type().is_char_device()
+        || opened_meta.dev() != meta.dev()
+        || opened_meta.ino() != meta.ino()
+    {
+        return Err(format!("Device '{}' changed while opening; aborting write.", path));
+    }
+    Ok(file)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_powershell_path() -> std::path::PathBuf {
+    let sys_root = std::env::var_os("SystemRoot")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    sys_root
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe")
+}
+
+fn is_allowed_printer_port(port: u16) -> bool {
+    matches!(port, 9100..=9109 | 515 | 631)
+}
+
+fn is_blocked_printer_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_unspecified()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_blocked_printer_ip(std::net::IpAddr::V4(v4));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast()
         }
     }
 }
@@ -571,11 +643,28 @@ fn normalize_network_target(target: &str) -> Result<SocketAddr, String> {
     } else {
         format!("{}:9100", trimmed)
     };
-    with_port
+    let addrs: Vec<SocketAddr> = with_port
         .to_socket_addrs()
         .map_err(|e| format!("Invalid printer network address '{}': {}", with_port, e))?
-        .next()
-        .ok_or_else(|| format!("Could not resolve printer address '{}'", with_port))
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("Could not resolve printer address '{}'", with_port));
+    }
+    for addr in &addrs {
+        if !is_allowed_printer_port(addr.port()) {
+            return Err(format!(
+                "Disallowed printer port {}. Allowed printer ports: 9100-9109, 515, 631.",
+                addr.port()
+            ));
+        }
+        if is_blocked_printer_ip(addr.ip()) {
+            return Err(format!(
+                "Blocked printer address '{}': loopback, unspecified, link-local, and metadata addresses are not allowed.",
+                addr.ip()
+            ));
+        }
+    }
+    Ok(addrs[0])
 }
 
 #[cfg(target_os = "windows")]
@@ -607,6 +696,15 @@ mod win_raw_spool {
     }
 
     pub fn send_raw_bytes(printer_name: &str, data: &[u8]) -> Result<(), String> {
+        if data.len() > super::MAX_RAW_RECEIPT_BYTES {
+            return Err(format!(
+                "Raw receipt buffer exceeds maximum allowed size ({} bytes > {} bytes).",
+                data.len(),
+                super::MAX_RAW_RECEIPT_BYTES
+            ));
+        }
+        let data_len = u32::try_from(data.len())
+            .map_err(|_| "Raw receipt buffer size exceeds Windows WritePrinter u32 limit.".to_string())?;
         let wide_name = to_wide_null(printer_name);
         let wide_doc = to_wide_null("LynTerminal Receipt");
         let wide_raw = to_wide_null("RAW");
@@ -639,7 +737,7 @@ mod win_raw_spool {
             }
 
             let mut written: u32 = 0;
-            let write_ok = WritePrinter(h_printer, data.as_ptr(), data.len() as u32, &mut written);
+            let write_ok = WritePrinter(h_printer, data.as_ptr(), data_len, &mut written);
             let write_err = if write_ok == 0 {
                 Some(std::io::Error::last_os_error())
             } else {
@@ -695,6 +793,13 @@ mod win_raw_spool {
 }
 
 pub fn send_raw_bytes(printer_type: &str, printer_target: &str, data: &[u8]) -> Result<String, String> {
+    if data.len() > MAX_RAW_RECEIPT_BYTES {
+        return Err(format!(
+            "Raw receipt buffer exceeds maximum allowed size ({} bytes > {} bytes).",
+            data.len(),
+            MAX_RAW_RECEIPT_BYTES
+        ));
+    }
     let mode = printer_type.trim().to_uppercase();
     match mode.as_str() {
         "BROWSER_DIALOG" | "" => Err("Printer is configured for Browser / PDF Print Dialog".into()),
@@ -713,6 +818,9 @@ pub fn send_raw_bytes(printer_type: &str, printer_target: &str, data: &[u8]) -> 
         }
         "SERIAL" => {
             let port_path = validate_serial_or_usb_target(printer_target)?;
+            #[cfg(unix)]
+            let mut file = open_unix_device_no_follow(&port_path, "serial port")?;
+            #[cfg(not(unix))]
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .open(&port_path)
@@ -726,10 +834,7 @@ pub fn send_raw_bytes(printer_type: &str, printer_target: &str, data: &[u8]) -> 
             #[cfg(not(target_os = "windows"))]
             {
                 let dev_path = validate_serial_or_usb_target(printer_target)?;
-                let mut file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .open(&dev_path)
-                    .map_err(|e| format!("Failed to open USB raw device '{}': {}", dev_path, e))?;
+                let mut file = open_unix_device_no_follow(&dev_path, "USB raw device")?;
                 file.write_all(data)
                     .map_err(|e| format!("USB raw write failed on '{}': {}", dev_path, e))?;
                 file.flush().ok();
@@ -769,23 +874,54 @@ pub fn send_raw_bytes(printer_type: &str, printer_target: &str, data: &[u8]) -> 
             }
             #[cfg(not(target_os = "windows"))]
             {
+                use std::io::Read;
                 use std::process::{Command, Stdio};
                 let safe_target = validate_cups_printer_target(target)?;
-                let mut child = Command::new("lp")
+                let mut child = Command::new("/usr/bin/lp")
                     .args(["-d", &safe_target, "-o", "raw", "--"])
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
-                    .map_err(|e| format!("Failed to invoke CUPS 'lp' command: {}", e))?;
+                    .map_err(|e| format!("Failed to invoke CUPS '/usr/bin/lp' command: {}", e))?;
                 if let Some(mut stdin) = child.stdin.take() {
                     stdin
                         .write_all(data)
                         .map_err(|e| format!("Failed writing ESC/POS bytes to lp stdin: {}", e))?;
                 }
-                let output = child.wait_with_output().map_err(|e| e.to_string())?;
-                if !output.status.success() {
-                    let err_msg = String::from_utf8_lossy(&output.stderr);
+                let stderr_handle = child.stderr.take().map(|mut err| {
+                    std::thread::spawn(move || {
+                        let mut buf = Vec::new();
+                        let _ = err.read_to_end(&mut buf);
+                        buf
+                    })
+                });
+                let stdout_handle = child.stdout.take().map(|mut out| {
+                    std::thread::spawn(move || {
+                        let mut buf = Vec::new();
+                        let _ = out.read_to_end(&mut buf);
+                        buf
+                    })
+                });
+                let timeout = Duration::from_secs(15);
+                let start = std::time::Instant::now();
+                let status = loop {
+                    match child.try_wait().map_err(|e| e.to_string())? {
+                        Some(status) => break status,
+                        None => {
+                            if start.elapsed() >= timeout {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                return Err("CUPS lp timed out after 15 seconds".to_string());
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                    }
+                };
+                let stderr_bytes = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+                let _ = stdout_handle.and_then(|h| h.join().ok());
+                if !status.success() {
+                    let err_msg = String::from_utf8_lossy(&stderr_bytes);
                     return Err(format!("CUPS lp failed: {}", err_msg.trim()));
                 }
                 Ok(format!("Sent {} raw bytes to CUPS printer '{}'", data.len(), target))
@@ -805,7 +941,8 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
         use std::process::Command;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-        if let Ok(output) = Command::new("powershell")
+        let ps_exe = windows_powershell_path();
+        if let Ok(output) = Command::new(&ps_exe)
             .creation_flags(CREATE_NO_WINDOW)
             .args([
                 "-NoProfile",
@@ -838,7 +975,7 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
                     }
             }
 
-        if let Ok(output) = Command::new("powershell")
+        if let Ok(output) = Command::new(&ps_exe)
             .creation_flags(CREATE_NO_WINDOW)
             .args([
                 "-NoProfile",
@@ -868,7 +1005,7 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
     {
         use std::process::Command;
 
-        let default_name = Command::new("lpstat")
+        let default_name = Command::new("/usr/bin/lpstat")
             .arg("-d")
             .output()
             .ok()
@@ -878,7 +1015,7 @@ pub fn list_printers_internal() -> Result<Vec<PrinterDeviceInfo>, String> {
             })
             .unwrap_or_default();
 
-        if let Ok(output) = Command::new("lpstat").arg("-e").output() {
+        if let Ok(output) = Command::new("/usr/bin/lpstat").arg("-e").output() {
             if output.status.success() {
                 let s = String::from_utf8_lossy(&output.stdout);
                 for line in s.lines() {

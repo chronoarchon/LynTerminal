@@ -1,4 +1,4 @@
-use lynterminal_lib::commands::{
+﻿use lynterminal_lib::commands::{
     create_invoice_internal, pay_salary_internal, record_payment_internal,
 };
 use lynterminal_lib::db::DatabaseManager;
@@ -210,7 +210,7 @@ fn m4_unicode_detection_and_m5_gst_thermal_heads() {
             round_off: 0.0,
             total_amount: 1180.0,
             paid_amount: 1180.0,
-            gstin: Some("29ABCDE1234F1Z5".into()),
+            gstin: Some("29ABCDE1234F1ZW".into()),
             notes: None,
             paper_width: Some("80mm".into()),
             open_drawer: Some(false),
@@ -253,7 +253,7 @@ fn m4_unicode_detection_and_m5_gst_thermal_heads() {
             round_off: 0.0,
             total_amount: 1180.0,
             paid_amount: 1180.0,
-            gstin: Some("29ABCDE1234F1Z5".into()),
+            gstin: Some("29ABCDE1234F1ZW".into()),
             notes: None,
             paper_width: Some("58mm".into()),
             open_drawer: Some(false),

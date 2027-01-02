@@ -386,6 +386,16 @@ pub struct DashboardSummary {
     pub low_stock_items: Vec<Item>,
     pub cash_in_hand: f64,
     pub cash_in_bank: f64,
+    #[serde(default)]
+    pub card_receivable: f64,
+    #[serde(default)]
+    pub card_payable: f64,
+    #[serde(default)]
+    pub gst_output_liability: f64,
+    #[serde(default)]
+    pub gst_itc_asset: f64,
+    #[serde(default)]
+    pub gst_rcm_payable: f64,
     pub total_assets: f64,
     pub active_loans: f64,
     pub total_liabilities: f64,

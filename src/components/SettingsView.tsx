@@ -313,12 +313,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, []);
 
   const handleLogoFile = (file: File) => {
-    if (!file.type.startsWith("image/")) {
-      alert({ title: "Invalid File", message: "Please select an image file (PNG, JPG, SVG, WebP)." });
+    const allowed = new Set(["image/png", "image/jpeg", "image/webp"]);
+    if (!allowed.has(file.type)) {
+      alert({ title: "Invalid File", message: "Please select a raster image file (PNG, JPG, or WebP). SVG is disabled for security." });
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      alert({ title: "File Too Large", message: "Maximum logo file size is 5MB." });
+    if (file.size > 512 * 1024) {
+      alert({ title: "File Too Large", message: "Maximum logo file size is 512 KB to protect local browser storage." });
       return;
     }
     const reader = new FileReader();
@@ -623,8 +624,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         try {
           await gstApi.saveGstSettings(savedGst);
         } catch (error) {
-          window.location.reload();
-          throw new Error(`Store settings saved, but GST settings failed: ${String(error)}`);
+          throw new Error(`Store settings saved, but GST settings failed: ${String(error)}. Please retry saving GST settings.`);
         }
         setGstForm(savedGst);
         setLegalNameDirty(false);
@@ -830,7 +830,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex-1 text-center sm:text-left space-y-1">
             <div className="text-xs font-semibold text-[#1D1D1F] flex items-center justify-center sm:justify-start gap-1.5">
               <span>Store Logo & Receipt Branding</span>
-              <span className="text-[10px] text-neutral-500 font-normal">(PNG, JPG, SVG or WebP)</span>
+              <span className="text-[10px] text-neutral-500 font-normal">(PNG, JPG, or WebP)</span>
             </div>
             <p className="text-[11px] text-[#86868B]">
               Appears on your store header, POS screen, 80mm thermal receipts, and A4 tax invoices.
@@ -1260,8 +1260,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     try {
                       await gstApi.saveGstSettings(sanitizeGstSettings(updatedGst, savedSettings));
                     } catch (error) {
-                      window.location.reload();
-                      throw new Error(`Tax settings saved, but GST settings failed: ${String(error)}`);
+                      throw new Error(`Tax settings saved, but GST settings failed: ${String(error)}. Please retry toggling GST.`);
                     }
                     setFormData(savedSettings);
                     setGstForm(updatedGst);

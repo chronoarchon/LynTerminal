@@ -59,7 +59,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onRefreshSummary,
 }) => {
   const { currencySymbol, formatCurrency } = useCurrency();
-  const { confirm: appleConfirm, toast } = useAppleDialog();
+  const { alert: appleAlert, confirm: appleConfirm, toast } = useAppleDialog();
+  const payBillLockRef = React.useRef(false);
   const currency = currencySymbol || settings?.currency_symbol || "$";
   const [activeSubTab, setActiveSubTab] = useState<"EXPENSES" | "RECURRING">("EXPENSES");
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -211,7 +212,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     e.preventDefault();
     if (expenseSubmitRef.current) return;
     if (!formData.title?.trim() || !formData.amount || formData.amount <= 0) {
-      alert("Please enter a valid expense title and amount.");
+      appleAlert({ title: "Invalid Expense", message: "Please enter a valid expense title and amount.", type: "warning" });
       return;
     }
 
@@ -245,7 +246,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       await loadExpenses();
       onRefreshSummary();
     } catch (err) {
-      alert("Failed to save expense: " + err);
+      appleAlert({ title: "Save Failed", message: "Failed to save expense: " + err, type: "error" });
     } finally {
       expenseSubmitRef.current = false;
       setIsSubmittingExpense(false);
@@ -286,13 +287,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
   const handleExecutePayBill = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (payBillLockRef.current) return;
     if (!selectedBillToPay) return;
     const amt = parseFloat(payAmount);
-    if (isNaN(amt) || amt <= 0) {
-      alert("Please enter a valid payment amount.");
+    if (!Number.isFinite(amt) || amt <= 0) {
+      appleAlert({ title: "Invalid Amount", message: "Please enter a valid payment amount.", type: "warning" });
       return;
     }
 
+    payBillLockRef.current = true;
     try {
       setIsSubmittingPayment(true);
       await api.payRecurringBill({
@@ -311,8 +314,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       await loadExpenses();
       onRefreshSummary();
     } catch (err) {
-      alert("Failed to pay bill: " + err);
+      appleAlert({ title: "Payment Failed", message: "Failed to pay bill: " + err, type: "error" });
     } finally {
+      payBillLockRef.current = false;
       setIsSubmittingPayment(false);
     }
   };
@@ -855,15 +859,22 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       <input
                         ref={receiptInputRef}
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/webp"
                         className="hidden"
                         onChange={(e) => {
                           const f = e.target.files?.[0];
-                          if (f) {
-                            const r = new FileReader();
-                            r.onload = (ev) => setReceiptImage(ev.target?.result as string);
-                            r.readAsDataURL(f);
+                          if (!f) return;
+                          if (!["image/png", "image/jpeg", "image/webp"].includes(f.type)) {
+                            appleAlert({ title: "Unsupported File", message: "Please select a PNG, JPEG, or WebP receipt photo.", type: "warning" });
+                            return;
                           }
+                          if (f.size > 512 * 1024) {
+                            appleAlert({ title: "File Too Large", message: "Maximum receipt photo size is 512 KB to protect local browser storage.", type: "warning" });
+                            return;
+                          }
+                          const r = new FileReader();
+                          r.onload = (ev) => setReceiptImage(ev.target?.result as string);
+                          r.readAsDataURL(f);
                         }}
                       />
                       <button

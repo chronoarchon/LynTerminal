@@ -31,7 +31,7 @@ import { getLocalDateString, getLocalDateOffset } from "../utils/date";
 import { InvoiceDocModal } from "./InvoiceDocModal";
 import { PriceChangeDialog } from "./billing/PriceChangeDialog";
 import { PreviousBalanceBar } from "./billing/PreviousBalanceBar";
-import { DateField, RateField, ScheduleFields } from "./billing/Fields";
+import { DateField, ScheduleFields } from "./billing/Fields";
 import { accountBalance, calculateLines, paise } from "../utils/ledger";
 import { useAppleDialog } from "./common/AppleDialog";
 import { formatAmount, useCurrency, getDefaultCurrencyDecimals } from "../context/CurrencyContext";
@@ -512,18 +512,18 @@ export const POSBilling: React.FC<POSBillingProps> = ({
     [splitCash, splitCard, collectibleTotal, formatCurrency, decimals]
   );
 
-  // Rebalance split amounts automatically whenever cart total changes
+  // Rebalance split amounts automatically whenever collectible total changes
   useEffect(() => {
     if (!isSplitPayment) return;
-    if (roundedBillTotal <= 0) {
+    if (collectibleTotal <= 0) {
       setSplitCash((0).toFixed(decimals));
       setSplitCard((0).toFixed(decimals));
       return;
     }
     const existingCash = Number(splitCash);
     if (splitCash.trim() !== "" && Number.isFinite(existingCash) && existingCash >= 0) {
-      const clampedCash = Math.min(roundedBillTotal, roundCurrency(existingCash, decimals));
-      const remCard = roundCurrency(roundedBillTotal - clampedCash, decimals);
+      const clampedCash = Math.min(collectibleTotal, roundCurrency(existingCash, decimals));
+      const remCard = roundCurrency(collectibleTotal - clampedCash, decimals);
       const nextCash = clampedCash.toFixed(decimals);
       const nextCard = remCard.toFixed(decimals);
       if (nextCash !== splitCash || nextCard !== splitCard) {
@@ -531,11 +531,11 @@ export const POSBilling: React.FC<POSBillingProps> = ({
         setSplitCard(nextCard);
       }
     } else {
-      const init = createInitialSplit(roundedBillTotal, decimals);
+      const init = createInitialSplit(collectibleTotal, decimals);
       setSplitCash(init.cash);
       setSplitCard(init.card);
     }
-  }, [isSplitPayment, roundedBillTotal, decimals]);
+  }, [isSplitPayment, collectibleTotal, decimals]);
 
   const totalCartCount = cart.reduce((sum, ci) => sum + ci.quantity, 0);
 
@@ -690,7 +690,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
             items: quoteItems,
             notes: notes || "Quotation valid for 15 days.",
           },
-          discountAmount > 0 ? roundCurrency(discountAmount, decimals) : undefined
+          grossDiscount > 0 ? roundCurrency(grossDiscount, decimals) : undefined
         );
 
         clearCart();
@@ -1643,8 +1643,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     onClick={() => updateQuantity(item.item_id, -1)}
                     className="w-5 h-5 rounded-md bg-white border border-black/[0.08] text-[#1D1D1F] hover:bg-[#F5F5F7] flex items-center justify-center transition apple-press cursor-pointer"
@@ -1667,49 +1667,76 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                   <span className="text-[10px] text-[#86868B] ml-0.5">{item.unit}</span>
                 </div>
 
-                <div className="text-right">
-                  {billMode === "PURCHASE" ? (
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 text-[10px]">
-                      <label className="flex items-center gap-0.5 text-[#86868B]">
-                        <span>Base</span>
-                        <input
-                          type="number"
-                          step={decimals === 0 ? "1" : "0.01"}
-                          value={item.unit_price}
-                          onChange={(e) =>
-                            updateItemPrice(item.item_id, parseFloat(e.target.value) || 0)
-                          }
-                          className="w-16 px-1.5 py-0.5 text-xs font-mono font-bold text-[#1D1D1F] bg-white border border-black/[0.08] rounded text-right focus:outline-none"
-                        />
-                      </label>
-                      <div className="w-20">
-                        <RateField
-                          value={item.tax_rate}
-                          onChange={(tax) => setCart((prev) => prev.map((ci) => ci.item_id === item.item_id ? { ...ci, tax_rate: tax } : ci))}
-                        />
-                      </div>
-                      <label className="flex items-center gap-0.5 text-[#86868B]">
-                        <span>Sale</span>
-                        <input
-                          type="number"
-                          step={decimals === 0 ? "1" : "0.01"}
-                          placeholder="Keep"
-                          value={item.sale_price ?? ""}
-                          onChange={(e) => {
-                            const val = e.target.value === "" ? undefined : Math.max(0, parseFloat(e.target.value) || 0);
-                            setCart((prev) => prev.map((ci) => ci.item_id === item.item_id ? { ...ci, sale_price: val } : ci));
-                          }}
-                          className="w-16 px-1.5 py-0.5 text-xs font-mono text-[#1D1D1F] bg-white border border-black/[0.08] rounded text-right focus:outline-none"
-                        />
-                      </label>
-                    </div>
-                  ) : (
-                    <span className="text-xs font-bold font-mono text-[#1D1D1F]">
-                      {formatCurrency(item.unit_price * item.quantity)}
-                    </span>
-                  )}
-                </div>
+                {billMode !== "PURCHASE" ? (
+                  <span className="text-xs font-bold font-mono text-[#1D1D1F]">
+                    {formatCurrency(item.unit_price * item.quantity)}
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold font-mono text-[#132340]">
+                    {formatCurrency(item.unit_price * item.quantity)}
+                  </span>
+                )}
               </div>
+
+              {billMode === "PURCHASE" && (
+                <div className="grid grid-cols-3 gap-1.5 pt-1 mt-0.5 border-t border-black/[0.05]">
+                  <label className="flex flex-col gap-0.5 rounded-lg bg-white border border-black/[0.07] px-2 py-1 focus-within:border-[#132340] transition">
+                    <span className="text-[9px] font-semibold uppercase tracking-wide text-[#86868B] leading-none">
+                      Base
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step={decimals === 0 ? "1" : "0.01"}
+                      aria-label={`${item.item_name} base purchase rate`}
+                      value={item.unit_price}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        updateItemPrice(item.item_id, Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+                      }}
+                      className="w-full h-5 bg-transparent text-[11px] font-mono font-bold text-[#1D1D1F] text-right focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5 rounded-lg bg-white border border-black/[0.07] px-2 py-1 focus-within:border-[#132340] transition">
+                    <span className="text-[9px] font-semibold uppercase tracking-wide text-[#86868B] leading-none">
+                      Sale
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step={decimals === 0 ? "1" : "0.01"}
+                      placeholder="Keep"
+                      aria-label={`${item.item_name} sale price`}
+                      value={item.sale_price ?? ""}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        const val = e.target.value === "" ? undefined : (Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+                        setCart((prev) => prev.map((ci) => ci.item_id === item.item_id ? { ...ci, sale_price: val } : ci));
+                      }}
+                      className="w-full h-5 bg-transparent text-[11px] font-mono font-semibold text-[#1D1D1F] placeholder:text-[#A1A1A6] placeholder:font-sans placeholder:font-normal text-right focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5 rounded-lg bg-white border border-black/[0.07] px-2 py-1 focus-within:border-[#132340] transition">
+                    <span className="text-[9px] font-semibold uppercase tracking-wide text-[#86868B] leading-none">
+                      GST %
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      aria-label={`${item.item_name} GST percentage`}
+                      value={item.tax_rate}
+                      onChange={(e) => {
+                        const parsed = parseFloat(e.target.value);
+                        const clamped = Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : 0;
+                        setCart((prev) => prev.map((ci) => ci.item_id === item.item_id ? { ...ci, tax_rate: clamped } : ci));
+                      }}
+                      className="w-full h-5 bg-transparent text-[11px] font-mono font-semibold text-[#1D1D1F] text-right focus:outline-none"
+                    />
+                  </label>
+                </div>
+              )}
             </div>
           ))}
 
@@ -1767,7 +1794,14 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     max={discountMode === "PERCENT" ? "100" : undefined}
                     step={discountMode === "PERCENT" || decimals > 0 ? "0.01" : "1"}
                     value={discountAmount === 0 ? "" : discountAmount}
-                    onChange={(e) => setDiscountAmount(Math.max(0, parseFloat(e.target.value) || 0))}
+                    onChange={(e) => {
+                      const parsed = parseFloat(e.target.value);
+                      if (!Number.isFinite(parsed) || parsed <= 0) {
+                        setDiscountAmount(0);
+                      } else {
+                        setDiscountAmount(discountMode === "PERCENT" ? Math.min(100, parsed) : parsed);
+                      }
+                    }}
                     placeholder="0"
                     aria-label={discountMode === "PERCENT" ? "Bill discount percentage" : "Bill discount amount"}
                     className="w-full pl-10 pr-2 py-1 rounded-lg bg-[#F5F5F7] border border-black/[0.06] text-[11px] font-mono text-right text-[#1D1D1F] focus:outline-none focus:bg-white focus:border-black"
@@ -1941,7 +1975,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                           cashInputRef.current?.focus();
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition apple-press cursor-pointer border ${
-                          tenderedAmount !== "" && tenderedAmount !== totalAmount.toFixed(decimals)
+                          tenderedAmount !== "" && tenderedAmount !== collectibleTotal.toFixed(decimals)
                             ? "bg-[#18181B] text-white border-[#18181B] shadow-xs"
                             : "bg-[#F5F5F7] hover:bg-[#EBEBED] text-[#1D1D1F] border-black/[0.08]"
                         }`}
@@ -2001,7 +2035,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     <input
                       type="number"
                       min="0"
-                      max={roundedBillTotal}
+                      max={collectibleTotal}
                       step={decimals === 0 ? "1" : "0.01"}
                       inputMode="decimal"
                       aria-label="Split Cash Amount"
@@ -2011,7 +2045,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         const next = calculateCounterSplit(
                           "cash",
                           e.target.value,
-                          roundedBillTotal,
+                          collectibleTotal,
                           decimals
                         );
                         setSplitCash(next.cash);
@@ -2029,7 +2063,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                     <input
                       type="number"
                       min="0"
-                      max={roundedBillTotal}
+                      max={collectibleTotal}
                       step={decimals === 0 ? "1" : "0.01"}
                       inputMode="decimal"
                       aria-label="Split Card Amount"
@@ -2039,7 +2073,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         const next = calculateCounterSplit(
                           "card",
                           e.target.value,
-                          roundedBillTotal,
+                          collectibleTotal,
                           decimals
                         );
                         setSplitCash(next.cash);
@@ -2061,7 +2095,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
                         splitValidation.isValid ? "text-emerald-700" : "text-rose-600"
                       }`}
                     >
-                      {formatCurrency(splitValidation.combinedTotal)} / {formatCurrency(roundedBillTotal)}
+                      {formatCurrency(splitValidation.combinedTotal)} / {formatCurrency(collectibleTotal)}
                     </span>
                   </div>
                   {!splitValidation.isValid && splitValidation.error && (
@@ -2250,8 +2284,8 @@ export const POSBilling: React.FC<POSBillingProps> = ({
 
                       {/* Financial breakdown */}
                       {(() => {
-                        const paidNum = Math.min(totalAmount, Math.max(0, parseFloat(creditPaidAmount) || 0));
-                        const remCredit = Math.max(0, totalAmount - paidNum);
+                        const paidNum = Math.min(collectibleTotal, Math.max(0, parseFloat(creditPaidAmount) || 0));
+                        const remCredit = Math.max(0, roundCurrency(collectibleTotal - paidNum, decimals));
                         return (
                           <div className="p-2 rounded-xl bg-white border border-[#FF9500]/20 text-[11px] flex justify-between items-center">
                             <span>

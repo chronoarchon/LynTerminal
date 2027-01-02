@@ -1,5 +1,5 @@
 import { formatQuantity } from "../utils/billDisplay";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Search,
   Plus,
@@ -49,6 +49,7 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
   const [isReminderModalOpen, setIsReminderModalOpen] = useState(false);
 
   const [activeParty, setActiveParty] = useState<Party | null>(null);
+  const paymentLockRef = useRef(false);
   const [balanceOverrides, setBalanceOverrides] = useState<Record<string, number>>({});
   const liveActiveParty = useMemo(() => {
     if (!activeParty) return null;
@@ -189,13 +190,13 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
     try {
       const [payments, allInvoices] = await Promise.all([
         api.listPayments(party.id),
-        api.listInvoices().catch(() => [] as Invoice[]),
+        api.listInvoices(),
       ]);
       setPartyPayments(payments);
       setPartyInvoices(allInvoices.filter((inv) => inv.party_id === party.id && inv.status !== "CANCELLED"));
       setIsLedgerModalOpen(true);
     } catch (err) {
-      alert("Failed to load ledger: " + err);
+      alert({ title: "Ledger Load Failed", message: String(err), type: "error" });
     }
   };
 
@@ -238,13 +239,15 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
 
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (paymentLockRef.current) return;
     if (!liveActiveParty) return;
     const amount = parseFloat(paymentAmount);
-    if (isNaN(amount) || amount <= 0) return;
+    if (!Number.isFinite(amount) || amount <= 0) return;
 
     const isCustomer = liveActiveParty.party_type === "CUSTOMER";
     const paymentType = isCustomer ? "IN" : "OUT";
 
+    paymentLockRef.current = true;
     try {
       setIsSubmittingPayment(true);
       await api.recordPayment({
@@ -268,8 +271,9 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
       setIsPaymentModalOpen(false);
       onRefresh();
     } catch (err) {
-      alert("Payment failed: " + err);
+      alert({ title: "Payment Failed", message: String(err), type: "error" });
     } finally {
+      paymentLockRef.current = false;
       setIsSubmittingPayment(false);
     }
   };
@@ -816,15 +820,15 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
       )}
 
       {/* RECORD PAYMENT MODAL */}
-      {isPaymentModalOpen && activeParty && (
+      {isPaymentModalOpen && liveActiveParty && (
         <div className="fixed inset-0 z-50 bg-black/15 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-sm border border-black/[0.08] overflow-visible animate-in fade-in zoom-in-95 duration-150 text-black">
             <div className="px-5 py-4 border-b border-black/[0.08] flex items-center justify-between bg-[#F9FAFB] rounded-t-3xl">
               <div>
                 <h3 className="text-sm font-bold text-black tracking-tight">
-                  {activeParty.party_type === "CUSTOMER" ? "Receive Payment" : "Settle Supplier"}
+                  {liveActiveParty.party_type === "CUSTOMER" ? "Receive Payment" : "Settle Supplier"}
                 </h3>
-                <p className="text-[11px] text-neutral-400">{activeParty.name}</p>
+                <p className="text-[11px] text-neutral-400">{liveActiveParty.name}</p>
               </div>
               <button
                 onClick={() => setIsPaymentModalOpen(false)}
@@ -837,18 +841,18 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
             <form onSubmit={handleRecordPayment} className="p-5 space-y-3.5">
               <div className="p-3 rounded-xl bg-white border border-black/[0.08] text-xs flex justify-between items-center">
                 <span className="text-neutral-500 font-medium">
-                  {activeParty.current_balance === 0
+                  {liveActiveParty.current_balance === 0
                     ? "Settled Balance:"
-                    : activeParty.party_type === "CUSTOMER"
-                    ? activeParty.current_balance > 0
+                    : liveActiveParty.party_type === "CUSTOMER"
+                    ? liveActiveParty.current_balance > 0
                       ? "Receivable Due:"
                       : "Customer Advance:"
-                    : activeParty.current_balance < 0
+                    : liveActiveParty.current_balance < 0
                     ? "Payable Due:"
                     : "Supplier Advance:"}
                 </span>
                 <span className="font-mono font-bold text-black">
-                  {formatCurrency(Math.abs(activeParty.current_balance))}
+                  {formatCurrency(Math.abs(liveActiveParty.current_balance))}
                 </span>
               </div>
 
@@ -983,8 +987,8 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
                     <div className="text-[10px] text-neutral-500 mt-0.5">
                       {liveActiveParty.party_type === "VENDOR"
                         ? liveActiveParty.opening_balance > 0
-                          ? "Brought-forward payable"
-                          : "Brought-forward vendor advance"
+                          ? "Brought-forward vendor advance"
+                          : "Brought-forward payable"
                         : liveActiveParty.opening_balance > 0
                           ? "Brought-forward receivable"
                           : "Brought-forward credit / advance"}
@@ -1037,7 +1041,7 @@ export const PartiesView: React.FC<PartiesViewProps> = ({
                 </div>
               ))}
 
-              {partyPayments.length === 0 && partyInvoices.length === 0 && (
+              {partyPayments.length === 0 && partyInvoices.length === 0 && Math.abs(liveActiveParty.opening_balance || 0) <= 0.001 && (
                 <div className="text-center py-12 text-neutral-400 text-xs">
                   No invoice or payment records found.
                 </div>

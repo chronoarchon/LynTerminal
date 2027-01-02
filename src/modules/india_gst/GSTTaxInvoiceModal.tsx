@@ -203,9 +203,12 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
   >();
 
   for (const itm of gst_items) {
-    const key = itm.hsn_code || "N/A";
+    const rateKey = Math.round((itm.tax_rate || 0) * 100);
+    const uqcKey = (itm.unit || "PCS").trim().toUpperCase();
+    const hsnCode = itm.hsn_code || "N/A";
+    const key = `${hsnCode}|${rateKey}|${uqcKey}`;
     const existing = hsnMap.get(key) || {
-      hsn_code: key,
+      hsn_code: hsnCode,
       taxable: 0,
       cgst: 0,
       sgst: 0,
@@ -811,7 +814,7 @@ export const GSTTaxInvoiceModal: React.FC<GSTTaxInvoiceModalProps> = ({
                     </div>
                   )}
 
-                  {gst_info.round_off !== 0 && (
+                  {Math.abs(gst_info.round_off) >= 0.005 && (
                     <div className="flex justify-between py-1 text-neutral-500 border-b border-black/[0.06]">
                       <span className="font-sans">Round Off</span>
                       <span>{gst_info.round_off > 0 ? `+₹${formatAmount(gst_info.round_off)}` : `-₹${formatAmount(Math.abs(gst_info.round_off))}`}</span>

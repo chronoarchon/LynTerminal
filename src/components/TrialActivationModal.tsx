@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Key,
   ShieldCheck,
@@ -46,6 +46,20 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
   const [showManageDevicesHint, setShowManageDevicesHint] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen && closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    return () => {
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -91,10 +105,13 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
       }
 
       let serverResp: Response;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 15000);
       try {
         serverResp = await fetch(LICENSE_ACTIVATE_ENDPOINT, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             license_key: key,
             customer_email: email,
@@ -104,10 +121,15 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
             product_id: "lynterminal",
           }),
         });
-      } catch {
+      } catch (fetchErr) {
+        if ((fetchErr as { name?: string } | null)?.name === "AbortError") {
+          throw new Error("Activation request timed out after 15 seconds. Please check your internet connection and retry.");
+        }
         throw new Error(
           "Could not reach wintershogun.tech. Internet access is needed once to bind your key to this PC; after activation billing runs 100% offline on this workstation (hardware or OS changes can unlink & re-activate via wintershogun.tech/account)."
         );
+      } finally {
+        window.clearTimeout(timeoutId);
       }
 
       const data = (await serverResp.json().catch(() => ({}))) as {
@@ -136,7 +158,9 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
       if (updated.is_licensed) {
         setSuccessMessage("License verified & bound to this PC! Works 100% offline forever.");
         onActivated(updated);
-        setTimeout(() => {
+        if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = window.setTimeout(() => {
+          closeTimerRef.current = null;
           onClose();
         }, 1800);
       } else {
@@ -157,7 +181,7 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
 
   const handleCopyExistingKey = () => {
     if (licenseStatus?.license_key) {
-      navigator.clipboard.writeText(licenseStatus.license_key);
+      navigator.clipboard.writeText(licenseStatus.license_key).catch(() => {});
       setCopiedKey(true);
       setTimeout(() => setCopiedKey(false), 2000);
     }

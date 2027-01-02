@@ -170,20 +170,66 @@ fn issue(c: &mut Connection, p: PartialReturn) -> LedgerResult<LedgerInvoiceDeta
             FROM invoice_items WHERE id=?",params![g.id,id,g.quantity,line_total,l.id])?;
         tax::line(&tx, &g)?;
         if !l.is_additional_charge
-            && tx.execute(
-                "UPDATE items SET stock_quantity=stock_quantity+?1 WHERE id=?2 AND track_stock=1
-            AND NOT EXISTS(SELECT 1 FROM gst_items WHERE item_id=?2 AND is_service=1)",
-                params![g.quantity, l.item_id],
-            )? == 1
+            && let Some(ref item_id) = l.item_id
         {
-            tx.execute("INSERT INTO stock_movements(id,item_id,item_name,change_quantity,quantity_after,movement_type,reference_id,timestamp,notes)
-                SELECT ?,id,name,?,stock_quantity,'RETURN',?,?,? FROM items WHERE id=?",params![uid(),g.quantity,number,stamp,inv.invoice_number,l.item_id])?;
-            if let Some(ref item_id) = l.item_id {
-                tx.execute("INSERT INTO inventory_cost_events(id,item_id,invoice_id,revision,event_type,quantity_delta,stock_before,stock_after,
-                    cost_before_paise,cost_after_paise,sale_before_paise,sale_after_paise,received_value_paise,created_at)
-                    SELECT ?,id,?,1,'RETURN',?,stock_quantity-?,stock_quantity,round(100*purchase_price),round(100*purchase_price),
-                    round(100*sale_price),round(100*sale_price),0,? FROM items WHERE id=?",
-                    params![uid(),id,g.quantity,g.quantity,stamp,item_id])?;
+            let (cur_stock, cur_cost, cur_sale, tracked): (f64, f64, f64, bool) = tx.query_row(
+                "SELECT stock_quantity, purchase_price, sale_price,
+                        track_stock = 1 AND NOT EXISTS(SELECT 1 FROM gst_items WHERE item_id=items.id AND is_service=1)
+                 FROM items WHERE id=?1",
+                params![item_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            if tracked {
+                let (orig_cost, orig_known): (f64, i32) = tx
+                    .query_row(
+                        "SELECT COALESCE(cost_price, 0.0), COALESCE(cost_price_known, 0) FROM invoice_items WHERE id=?1",
+                        params![l.id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap_or((cur_cost, 0));
+                let return_cost = if (orig_known == 1 || orig_cost > 0.0) && orig_cost.is_finite() && orig_cost >= 0.0 {
+                    orig_cost
+                } else {
+                    cur_cost
+                };
+                let new_stock = cur_stock + g.quantity;
+                let cost_before_paise = paise(cur_cost);
+                let return_value_paise = paise(g.quantity * return_cost);
+                let cost_after_paise = if cur_stock <= 0.0001 {
+                    paise(return_cost)
+                } else {
+                    ((cur_stock * cost_before_paise as f64 + return_value_paise as f64) / new_stock)
+                        .round() as i64
+                };
+                let new_cost = money(cost_after_paise);
+                tx.execute(
+                    "UPDATE items SET stock_quantity=?1, purchase_price=?2 WHERE id=?3",
+                    params![new_stock, new_cost, item_id],
+                )?;
+                tx.execute(
+                    "INSERT INTO stock_movements(id,item_id,item_name,change_quantity,quantity_after,movement_type,reference_id,timestamp,notes)
+                     SELECT ?,id,name,?,stock_quantity,'RETURN',?,?,? FROM items WHERE id=?",
+                    params![uid(), g.quantity, number, stamp, inv.invoice_number, item_id],
+                )?;
+                tx.execute(
+                    "INSERT INTO inventory_cost_events(id,item_id,invoice_id,revision,event_type,quantity_delta,stock_before,stock_after,
+                        cost_before_paise,cost_after_paise,sale_before_paise,sale_after_paise,received_value_paise,created_at)
+                     VALUES (?,?,?,1,'RETURN',?,?,?,?,?,?,?,?,?)",
+                    params![
+                        uid(),
+                        item_id,
+                        id,
+                        g.quantity,
+                        cur_stock,
+                        new_stock,
+                        cost_before_paise,
+                        cost_after_paise,
+                        paise(cur_sale),
+                        paise(cur_sale),
+                        return_value_paise,
+                        stamp
+                    ],
+                )?;
             }
         }
     }
@@ -203,15 +249,31 @@ fn issue(c: &mut Connection, p: PartialReturn) -> LedgerResult<LedgerInvoiceDeta
     if excess > 0
         && let Some(ref method) = refund_channel
     {
+        commands::validate_explicit_payment_split(method, money(excess))?;
         let (_, bank_part) = commands::parse_payment_liquidity(method, money(excess));
         let bank_id = if bank_part > 0.0 {
-            let bid = commands::ensure_primary_bank_account(&tx);
+            let orig_bank_id: Option<String> = tx
+                .query_row(
+                    "SELECT COALESCE(NULLIF(TRIM(p.bank_account_id), ''), NULLIF(TRIM(i.bank_account_id), ''))
+                     FROM invoices i
+                     LEFT JOIN payments p ON p.invoice_id = i.id AND p.payment_type = 'IN' AND TRIM(COALESCE(p.bank_account_id, '')) != ''
+                     WHERE i.id = ?1
+                     ORDER BY p.rowid DESC LIMIT 1",
+                    params![inv.id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            let bid = match orig_bank_id {
+                Some(b) if !b.trim().is_empty() => b,
+                _ => commands::try_ensure_primary_bank_account(&tx)?,
+            };
             let updated_bank = tx.execute(
-                "UPDATE bank_accounts SET current_balance=current_balance-?1 WHERE id=?2",
+                "UPDATE bank_accounts SET current_balance=ROUND(current_balance-?1,2) WHERE id=?2",
                 params![bank_part, bid],
             )?;
             if updated_bank != 1 {
-                return Err("Primary bank account could not be updated for refund.".into());
+                return Err("Original or primary bank account could not be updated for refund.".into());
             }
             bid
         } else {
@@ -222,6 +284,31 @@ fn issue(c: &mut Connection, p: PartialReturn) -> LedgerResult<LedgerInvoiceDeta
              VALUES (?1,?2,?3,?4,?5,'OUT',?6,?7,?8,'Refund for Partial Return',?9)",
             params![uid(), id, inv.party_id, inv.party_name, money(excess), method, today, number, bank_id],
         )?;
+    }
+    // ACCT-C1: Before marking a walk-in sale RETURNED, persist its original tender as a payments row
+    // so dashboard/daybook liquidity stays consistent once RETURNED hides the raw invoice row.
+    if complete && inv.party_id.is_none() && inv.paid_amount > 0.005 {
+        let already_recorded: f64 = tx
+            .query_row(
+                "SELECT COALESCE(SUM(amount), 0.0) FROM payments WHERE invoice_id = ?1 AND payment_type = 'IN'",
+                params![inv.id],
+                |r| r.get(0),
+            )?;
+        let unpersisted = (inv.paid_amount - already_recorded).max(0.0);
+        if unpersisted > 0.005 {
+            let orig_bank_id: String = tx
+                .query_row(
+                    "SELECT COALESCE(bank_account_id, '') FROM invoices WHERE id = ?1",
+                    params![inv.id],
+                    |r| r.get(0),
+                )
+                .unwrap_or_default();
+            tx.execute(
+                "INSERT INTO payments(id,invoice_id,party_id,party_name,amount,payment_type,payment_method,payment_date,reference,notes,bank_account_id)
+                 VALUES (?1,?2,NULL,?3,?4,'IN',?5,?6,?7,'Original walk-in tender',?8)",
+                params![uid(), inv.id, inv.party_name, money(paise(unpersisted)), inv.payment_method, inv.invoice_date, inv.invoice_number, orig_bank_id],
+            )?;
+        }
     }
     let paid = paise(inv.paid_amount) + applied;
     let status = if complete {

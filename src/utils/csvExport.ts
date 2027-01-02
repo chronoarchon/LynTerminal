@@ -1,11 +1,11 @@
 export type CsvCell = string | number | boolean | null | undefined;
 
-const FORMULA_TRIGGER_RE = /^[=+\-@\t\r]/;
+const FORMULA_TRIGGER_RE = /^[=+\-@\t\r|]/;
 const NUMERIC_LITERAL_RE = /^-\d+(\.\d+)?$/;
 
 /**
  * Escapes a single cell for CSV output and neutralizes spreadsheet formula injection
- * (`=`, `+`, `-`, `@`, tab, CR) unless it is a genuine negative numeric literal.
+ * (`=`, `+`, `-`, `@`, `|`, tab, CR, including after leading whitespace) unless it is a genuine negative numeric literal.
  */
 export function escapeCsvCell(value: CsvCell): string {
   if (value === null || value === undefined) return "";
@@ -13,7 +13,11 @@ export function escapeCsvCell(value: CsvCell): string {
     return Number.isFinite(value) ? String(value) : "";
   }
   let text = String(value);
-  if (FORMULA_TRIGGER_RE.test(text) && !NUMERIC_LITERAL_RE.test(text.trim())) {
+  const trimmedStart = text.trimStart();
+  if (
+    (FORMULA_TRIGGER_RE.test(text) || FORMULA_TRIGGER_RE.test(trimmedStart)) &&
+    !NUMERIC_LITERAL_RE.test(text.trim())
+  ) {
     text = `'${text}`;
   }
   if (/[",\r\n]/.test(text)) {

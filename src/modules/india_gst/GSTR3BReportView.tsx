@@ -37,13 +37,19 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
     setReportData(null);
     try {
       setLoading(true);
-      const [data, rcm] = await Promise.all([
+      const [data, rcmResult] = await Promise.all([
         gstApi.getGstr3bReport(startDate, endDate),
-        gstApi.listRcmPurchases(startDate, endDate).catch(() => [] as RcmPurchaseRow[]),
+        gstApi.listRcmPurchases(startDate, endDate).then(
+          (rows) => ({ rows, error: null as string | null }),
+          (err) => ({ rows: [] as RcmPurchaseRow[], error: String(err) })
+        ),
       ]);
       if (reqId === reqIdRef.current) {
         setReportData(data);
-        setRcmRows(rcm);
+        setRcmRows(rcmResult.rows);
+        if (rcmResult.error) {
+          toast({ message: `Could not load RCM purchases: ${rcmResult.error}`, type: "error" });
+        }
       }
     } catch (err) {
       if (reqId === reqIdRef.current) alert({
@@ -73,6 +79,27 @@ export const GSTR3BReportView: React.FC<{ isActive?: boolean }> = ({ isActive = 
 
   const handleDownloadJson = () => {
     if (!reportData) return;
+    const s = startDate.slice(0, 10);
+    const e = endDate.slice(0, 10);
+    if (reportData.start_date.slice(0, 10) !== s || reportData.end_date.slice(0, 10) !== e) {
+      alert({
+        title: "Refresh Report First",
+        message: "The date range changed. Click Load / Generate before exporting GSTR-3B JSON.",
+        type: "warning",
+      });
+      return;
+    }
+    const [sy, sm, sd] = s.split("-").map(Number);
+    const [ey, em, ed] = e.split("-").map(Number);
+    const lastDay = sy && sm ? new Date(sy, sm, 0).getDate() : 0;
+    if (sy !== ey || sm !== em || sd !== 1 || ed !== lastDay) {
+      alert({
+        title: "Select a Full Single Month",
+        message: "GSTN portal JSON for GSTR-3B requires exactly one full calendar month (e.g., 1st to last day of the month).",
+        type: "warning",
+      });
+      return;
+    }
     try {
       const jsonStr = generateGstr3bPortalJson(reportData);
       const blob = new Blob([jsonStr], { type: "application/json" });

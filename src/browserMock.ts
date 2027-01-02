@@ -507,6 +507,7 @@ export function initBrowserMock() {
               tax_preset: "INDIA_GST",
               business_name: "LynTerminal India Flagship",
               address: "108 Brigade Road, Bengaluru, KA 560001",
+              phone: "+91 98450 12345",
               tax_id: "",
             };
           }
@@ -814,11 +815,54 @@ export function initBrowserMock() {
             },
           ];
         case "getDaybook":
-        case "get_daybook":
-          return [
-            { id: "db-1", entry_type: "SALE", reference: "INV-2026-0045", description: "Counter sale - Alexander Wright", cash_in: 0, bank_in: 63.74, cash_out: 0, bank_out: 0, balance: 63.74, timestamp: "2026-11-17 14:32:00" },
-            { id: "db-2", entry_type: "SALE", reference: "INV-2026-0043", description: "Counter sale - Marcus Vance", cash_in: 29.0, bank_in: 0, cash_out: 0, bank_out: 0, balance: 92.74, timestamp: "2026-11-16 16:45:00" },
+        case "get_daybook": {
+          const targetDate = String(_args?.date || getLocalDateString()).slice(0, 10);
+          const allEntries = [
+            {
+              id: "db-1",
+              date: getLocalDateString(),
+              entry_type: "SALE",
+              reference: "INV-2026-0045",
+              title: "Counter sale - Alexander Wright",
+              payment_channel: "BANK",
+              cash_in: 0,
+              bank_in: 63.74,
+              cash_out: 0,
+              bank_out: 0,
+            },
+            {
+              id: "db-exp-1",
+              date: getLocalDateString(),
+              entry_type: "EXPENSE",
+              reference: "EXP-001",
+              title: "80mm Thermal Receipt Rolls (Box of 50)",
+              payment_channel: "CASH",
+              cash_in: 0,
+              bank_in: 0,
+              cash_out: 85.0,
+              bank_out: 0,
+            },
+            {
+              id: "db-2",
+              date: getLocalDateOffset(5),
+              entry_type: "SALE",
+              reference: "INV-2026-0043",
+              title: "Counter sale - Marcus Vance",
+              payment_channel: "CASH",
+              cash_in: 29.0,
+              bank_in: 0,
+              cash_out: 0,
+              bank_out: 0,
+            },
           ];
+          let runningCash = 500.0;
+          return allEntries
+            .filter((e) => e.date === targetDate)
+            .map((e) => {
+              runningCash = Math.round((runningCash + e.cash_in - e.cash_out) * 100) / 100;
+              return { ...e, balance: runningCash };
+            });
+        }
         case "get_cash_shift":
           return { opening_cash: 620, net_cash: 29, expected_cash: 649 };
         case "listCashClosings":

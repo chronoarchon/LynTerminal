@@ -74,8 +74,8 @@ fn decode_base64url(input: &str) -> std::result::Result<Vec<u8>, String> {
             b'A'..=b'Z' => Ok(c - b'A'),
             b'a'..=b'z' => Ok(c - b'a' + 26),
             b'0'..=b'9' => Ok(c - b'0' + 52),
-            b'-' | b'+' => Ok(62),
-            b'_' | b'/' => Ok(63),
+            b'-' => Ok(62),
+            b'_' => Ok(63),
             _ => Err("Invalid base64url character.".to_string()),
         }
     };
@@ -300,6 +300,9 @@ pub fn verify_activation_certificate(
     Ok(payload)
 }
 
+/// Legacy symmetric salt-hashed license key format check.
+/// NOTE: `WSACT2` Ed25519 certificate verification (`verify_activation_certificate`)
+/// is authoritative and MUST pass in addition to this format/compatibility check.
 pub fn verify_offline_license_key(key: &str) -> std::result::Result<(String, String), String> {
     let cleaned = key.trim().to_uppercase().replace(' ', "-");
     let parts: Vec<&str> = cleaned.split('-').collect();
@@ -441,6 +444,11 @@ impl DatabaseManager {
                     return Err(format!("Snapshot verification open failed: {}", e));
                 }
             };
+            if let Err(e) = verify_conn.execute_batch("PRAGMA trusted_schema = OFF;") {
+                drop(verify_conn);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("Snapshot security pragma failed: {}", e));
+            }
             if let Err(e) = Self::verify_sqlite_quick_check(&verify_conn) {
                 drop(verify_conn);
                 let _ = fs::remove_file(&tmp_path);
@@ -617,6 +625,9 @@ impl DatabaseManager {
             }
             let verify = Connection::open_with_flags(&staged, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(|e| e.to_string())?;
+            verify
+                .execute_batch("PRAGMA trusted_schema = OFF;")
+                .map_err(|e| e.to_string())?;
             Self::verify_sqlite_quick_check(&verify).map_err(|e| e.to_string())?;
             drop(verify);
             fs::rename(&staged, dst).map_err(|e| e.to_string())
@@ -651,6 +662,9 @@ impl DatabaseManager {
         let res = (|| -> std::result::Result<(), String> {
             let src_conn = Connection::open(&tmp_src)
                 .map_err(|e| format!("Vault verification open failed: {}", e))?;
+            src_conn
+                .execute_batch("PRAGMA trusted_schema = OFF;")
+                .map_err(|e| format!("Vault security pragma failed: {}", e))?;
             Self::verify_sqlite_quick_check(&src_conn)
                 .map_err(|e| format!("Vault verification quick_check failed: {}", e))?;
             Self::vacuum_into_verified(&src_conn, dst)
@@ -757,6 +771,9 @@ impl DatabaseManager {
             let Ok(check_conn) = Connection::open_with_flags(&candidate, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
                 continue;
             };
+            if check_conn.execute_batch("PRAGMA trusted_schema = OFF;").is_err() {
+                continue;
+            }
             if Self::verify_sqlite_quick_check(&check_conn).is_err() {
                 continue;
             }
@@ -1297,6 +1314,10 @@ impl DatabaseManager {
                 expense_date TEXT NOT NULL,
                 payment_method TEXT NOT NULL,
                 notes TEXT NOT NULL,
+                party_id TEXT,
+                is_paid INTEGER NOT NULL DEFAULT 1,
+                gst_amount REAL NOT NULL DEFAULT 0.0,
+                supplier_gstin TEXT,
                 created_at TEXT DEFAULT ''
             );
 
@@ -1412,6 +1433,7 @@ impl DatabaseManager {
                 unit TEXT NOT NULL,
                 unit_price REAL NOT NULL,
                 line_total REAL NOT NULL,
+                cess_amount REAL NOT NULL DEFAULT 0.0,
                 FOREIGN KEY(return_id) REFERENCES purchase_returns(id) ON DELETE CASCADE,
                 FOREIGN KEY(item_id) REFERENCES items(id) ON DELETE SET NULL
             );
@@ -1562,6 +1584,7 @@ impl DatabaseManager {
                 vehicle_no TEXT DEFAULT '',
                 transporter_name TEXT DEFAULT '',
                 bill_reference_type TEXT DEFAULT 'New Ref',
+                rcm_paid_date TEXT,
                 FOREIGN KEY(invoice_id) REFERENCES invoices(id) ON DELETE CASCADE
             );
 
@@ -1664,10 +1687,15 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "gst_invoice_items", "cost_price", "REAL NOT NULL DEFAULT 0.0")?;
         Self::add_column_if_missing(conn, "invoice_items", "cost_price_known", "INTEGER NOT NULL DEFAULT 0")?;
         Self::add_column_if_missing(conn, "expenses", "bank_id", "TEXT NOT NULL DEFAULT ''")?;
+        Self::add_column_if_missing(conn, "expenses", "party_id", "TEXT")?;
+        Self::add_column_if_missing(conn, "expenses", "is_paid", "INTEGER NOT NULL DEFAULT 1")?;
+        Self::add_column_if_missing(conn, "expenses", "gst_amount", "REAL NOT NULL DEFAULT 0.0")?;
+        Self::add_column_if_missing(conn, "expenses", "supplier_gstin", "TEXT")?;
         Self::add_column_if_missing(conn, "purchase_return_items", "tax_rate", "REAL")?;
         Self::add_column_if_missing(conn, "purchase_return_items", "tax_amount", "REAL")?;
         Self::add_column_if_missing(conn, "purchase_return_items", "discount_percent", "REAL")?;
         Self::add_column_if_missing(conn, "purchase_return_items", "tax_mode", "TEXT")?;
+        Self::add_column_if_missing(conn, "purchase_return_items", "cess_amount", "REAL NOT NULL DEFAULT 0.0")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS document_sequences (
                 table_name TEXT NOT NULL, column_name TEXT NOT NULL, prefix TEXT NOT NULL,
@@ -1792,6 +1820,7 @@ impl DatabaseManager {
         Self::add_column_if_missing(conn, "purchase_returns", "is_reverse_charge", "INTEGER NOT NULL DEFAULT 0")?;
         Self::add_column_if_missing(conn, "gst_invoices", "vendor_gst_type", "TEXT NOT NULL DEFAULT ''")?;
         Self::add_column_if_missing(conn, "gst_invoices", "rcm_tax_paid", "INTEGER NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(conn, "gst_invoices", "rcm_paid_date", "TEXT")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS recurring_bill_payments (
                 bill_id TEXT NOT NULL,
@@ -2288,7 +2317,8 @@ impl DatabaseManager {
              CREATE INDEX IF NOT EXISTS idx_supplier_schedules_party ON supplier_credit_schedules(party_id,next_due_date);
 
              -- All payment entry points (direct, FIFO and GST) update paid_amount.
-             -- Advance once per full installment (or close on full settlement), preserving anchor across short months.
+             -- Advance by the exact number of full installments paid in a single update
+             -- (or close on full settlement), preserving anchor_day across short months.
              DROP TRIGGER IF EXISTS supplier_payment_schedule;
              CREATE TRIGGER supplier_payment_schedule
              AFTER UPDATE OF paid_amount,status ON invoices WHEN NEW.invoice_type='PURCHASE'
@@ -2299,12 +2329,13 @@ impl DatabaseManager {
                     WHEN round(NEW.total_amount-NEW.paid_amount,2)<=0 THEN 'PAID' ELSE 'ACTIVE' END,
                  next_due_date=CASE
                     WHEN NEW.status IN ('CANCELLED','RETURNED') OR round(NEW.total_amount-NEW.paid_amount,2)<=0 THEN next_due_date
-                    WHEN installment_paise IS NOT NULL AND round((NEW.paid_amount-OLD.paid_amount)*100.0) < installment_paise THEN next_due_date
-                    WHEN installment_paise IS NULL THEN next_due_date
-                    WHEN frequency='MONTHLY' THEN min(date(next_due_date,'start of month','+2 months','-1 day'),
-                        date(next_due_date,'start of month','+1 month',printf('+%d days',anchor_day-1)))
+                    WHEN installment_paise IS NULL OR installment_paise <= 0 THEN next_due_date
+                    WHEN CAST((round((NEW.paid_amount-OLD.paid_amount)*100.0) / installment_paise) AS INTEGER) < 1 THEN next_due_date
+                    WHEN frequency='MONTHLY' THEN min(
+                        date(next_due_date,'start of month',printf('+%d months',CAST((round((NEW.paid_amount-OLD.paid_amount)*100.0) / installment_paise) AS INTEGER)+1),'-1 day'),
+                        date(next_due_date,'start of month',printf('+%d months',CAST((round((NEW.paid_amount-OLD.paid_amount)*100.0) / installment_paise) AS INTEGER)),printf('+%d days',anchor_day-1)))
                     WHEN frequency='ONCE' THEN next_due_date
-                    ELSE date(next_due_date,printf('+%d days',interval_days)) END,
+                    ELSE date(next_due_date,printf('+%d days',interval_days * CAST((round((NEW.paid_amount-OLD.paid_amount)*100.0) / installment_paise) AS INTEGER))) END,
                  updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                WHERE invoice_id=NEW.id AND status='ACTIVE';
              END;
@@ -2348,7 +2379,7 @@ impl DatabaseManager {
     pub fn get_license_status(&self) -> std::result::Result<LicenseStatus, String> {
         let conn = self.lock_conn().map_err(|e| e.to_string())?;
         let row = conn.query_row(
-            "SELECT first_run_date, last_run_date, is_licensed, license_key, license_tier, customer_email, activated_at, trial_days_limit, machine_hash, activation_cert
+            "SELECT first_run_date, last_run_date, is_licensed, license_key, license_tier, customer_email, activated_at, trial_days_limit, machine_hash, activation_cert, anti_tamper_hash
              FROM app_license WHERE id = 1",
             [],
             |r| {
@@ -2363,12 +2394,13 @@ impl DatabaseManager {
                     r.get::<_, i64>(7)?,
                     r.get::<_, String>(8).unwrap_or_default(),
                     r.get::<_, String>(9).unwrap_or_default(),
+                    r.get::<_, String>(10).unwrap_or_default(),
                 ))
             },
         ).map_err(|e| e.to_string())?;
 
         #[allow(unused_variables)]
-        let (first_run_str, last_run_str, is_lic_num, key_str, tier_str, email_str, act_at_str, trial_limit, stored_machine_hash, cert_str) = row;
+        let (first_run_str, last_run_str, is_lic_num, key_str, tier_str, email_str, act_at_str, trial_limit, stored_machine_hash, cert_str, stored_tamper_hash) = row;
         
         let (current_machine_hash, device_name) = get_machine_fingerprint();
         let now = chrono::Utc::now();
@@ -2388,8 +2420,8 @@ impl DatabaseManager {
         let first_run = parsed_first.unwrap_or(now);
         let last_run = parsed_last.unwrap_or(first_run);
 
-        // Anti-tamper clock rollback check: if system clock is moved backwards by more than 24 hours
-        let is_clock_tampered = dates_corrupt || now < (last_run - chrono::Duration::hours(24));
+        // Anti-tamper clock rollback check: if system clock is moved backwards by more than 1 hour
+        let is_clock_tampered = dates_corrupt || now < (last_run - chrono::Duration::hours(1));
 
         // Monotonic forward clock update
         if now > last_run {
@@ -2399,11 +2431,31 @@ impl DatabaseManager {
             );
         }
 
+        let tamper_hash_valid = if stored_tamper_hash.trim().is_empty() {
+            // Preserve valid legacy activated licenses that predate anti_tamper_hash.
+            true
+        } else {
+            let mut tamper_hasher = Sha256::new();
+            tamper_hasher.update(format!("{}:{}:{}", key_str, current_machine_hash, cert_str).as_bytes());
+            let expected_tamper_hash = hex::encode(tamper_hasher.finalize());
+            let stored_lower = stored_tamper_hash.trim().to_ascii_lowercase();
+            let a = stored_lower.as_bytes();
+            let b = expected_tamper_hash.as_bytes();
+            let matches = a.len() == b.len() && a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0;
+            if !matches {
+                eprintln!("[LynTerminal License] Warning: anti_tamper_hash mismatch; downgrading license status.");
+            }
+            matches
+        };
+
         #[allow(unused_variables)]
         let is_licensed = if is_lic_num == 1 && !key_str.is_empty() && !cert_str.is_empty() {
+            // WSACT2 Ed25519 certificate verification is authoritative over the legacy
+            // symmetric salt-hashed license key format.
             verify_offline_license_key(&key_str).is_ok()
                 && verify_activation_certificate(&cert_str, &key_str, &email_str, &current_machine_hash).is_ok()
                 && (stored_machine_hash.is_empty() || stored_machine_hash.eq_ignore_ascii_case(&current_machine_hash))
+                && tamper_hash_valid
         } else {
             false
         };
@@ -2589,7 +2641,24 @@ pub fn handle_fatal_startup_db_error(err: &rusqlite::Error) {
         .unwrap_or_else(std::env::temp_dir);
     let _ = fs::create_dir_all(&log_dir);
     let log_file = log_dir.join("lynterminal_startup_error.log");
-    let _ = fs::write(&log_file, format!("[{}]\n{}\n", chrono::Local::now().to_rfc3339(), msg));
+    let basename = |p: &Path| -> String {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("<unknown>")
+            .to_string()
+    };
+    let sanitized_log_msg = format!(
+        "LynTerminal failed to initialize its local database.\n\nError: {}\nDatabase file: {}\nBackups folder: {}\nVault folder: {}\n\nAny damaged files were preserved in a corrupt_quarantine folder if recovery was attempted.",
+        err,
+        basename(&db_path),
+        basename(&backup_dir),
+        basename(&vault_dir)
+    );
+    let _ = fs::write(
+        &log_file,
+        format!("[{}]\n{}\n", chrono::Local::now().to_rfc3339(), sanitized_log_msg),
+    );
 
     #[cfg(target_os = "windows")]
     {

@@ -320,12 +320,20 @@ export const GuidedTour: React.FC<GuidedTourProps> = ({
     }
     const t1 = window.setTimeout(() => measureTarget(true), 120);
     const t2 = window.setTimeout(() => measureTarget(false), 380);
-    const onResize = () => measureTarget(false);
+    let rafId: number | null = null;
+    const onResize = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measureTarget(false);
+      });
+    };
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onResize, true);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onResize, true);
     };
@@ -355,8 +363,24 @@ export const GuidedTour: React.FC<GuidedTourProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose(false);
-      else if (e.key === "ArrowRight" || e.key === "Enter") {
+      if (e.key === "Escape") {
+        onClose(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.key === "ArrowRight" || e.key === "Enter") {
         e.preventDefault();
         handleNext();
       } else if (e.key === "ArrowLeft") {

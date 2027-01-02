@@ -195,12 +195,14 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
     setAllocations(newAlloc);
   };
 
+  const settleLockRef = React.useRef(false);
   const handleExecuteSettlement = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (settleLockRef.current) return;
     if (!settleParty) return;
 
     const totalVal = parseFloat(settlementAmount) || 0;
-    if (totalVal <= 0) {
+    if (!Number.isFinite(totalVal) || totalVal <= 0) {
       alert({
         title: "Invalid Amount",
         message: "Please enter a valid payment amount",
@@ -209,6 +211,17 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
       return;
     }
 
+    const allocatedSum = Object.values(allocations).reduce((s, a) => s + (Number.isFinite(a) ? a : 0), 0);
+    if (allocatedSum > totalVal + 0.01) {
+      alert({
+        title: "Allocation Mismatch",
+        message: `Allocated bills total (₹${allocatedSum.toFixed(2)}) exceeds payment amount (₹${totalVal.toFixed(2)}).`,
+        type: "warning",
+      });
+      return;
+    }
+
+    settleLockRef.current = true;
     try {
       setIsSubmittingSettlement(true);
 
@@ -249,6 +262,7 @@ export const CreditManagementView: React.FC<CreditManagementViewProps> = ({
         type: "error",
       });
     } finally {
+      settleLockRef.current = false;
       setIsSubmittingSettlement(false);
     }
   };

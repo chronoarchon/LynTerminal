@@ -331,22 +331,26 @@ mod v170_unit_tests {
         };
         invoice.items[0].quantity = -2.0;
         assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).is_err());
-        invoice.items[0].quantity = 4.0;
-        invoice.items[0].line_total = 400.0;
-        invoice.subtotal = 400.0;
-        invoice.total_amount = 400.0;
-        assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("stock"));
-        invoice.items[0].quantity = 2.0;
-        invoice.items[0].line_total = 200.0;
-        invoice.subtotal = 200.0;
-        invoice.total_amount = 201.0;
-        assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("totals"));
-        invoice.total_amount = 200.0;
-        invoice.payment_method = "Split (1 Cash + 1 Card)".into();
-        assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("Split tender"));
-        invoice.payment_method = "Cash".into();
-        let created = commands::create_invoice_internal(&mut conn, invoice).unwrap();
-        assert_eq!(created.invoice.paid_amount, 0.0);
+            invoice.items[0].quantity = 4.0;
+            invoice.items[0].line_total = 400.0;
+            invoice.subtotal = 400.0;
+            invoice.total_amount = 400.0;
+            invoice.paid_amount = 400.0;
+            assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("stock"));
+            invoice.items[0].quantity = 2.0;
+            invoice.items[0].line_total = 200.0;
+            invoice.subtotal = 200.0;
+            invoice.total_amount = 201.0;
+            invoice.paid_amount = 201.0;
+            assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("totals"));
+            invoice.total_amount = 200.0;
+            invoice.paid_amount = 200.0;
+            invoice.payment_method = "Split (1 Cash + 1 Card)".into();
+            assert!(commands::create_invoice_internal(&mut conn, invoice.clone()).unwrap_err().contains("Split tender"));
+            invoice.payment_method = "Cash".into();
+            invoice.paid_amount = 200.0;
+            let created = commands::create_invoice_internal(&mut conn, invoice).unwrap();
+        assert_eq!(created.invoice.paid_amount, 200.0);
         conn.execute("UPDATE items SET purchase_price = 80 WHERE id = 'stock-one'", []).unwrap();
         let cost: f64 = conn.query_row("SELECT cost_price FROM invoice_items WHERE invoice_id = ?1", params![created.invoice.id], |r| r.get(0)).unwrap();
         assert_eq!(cost, 40.0);
@@ -562,12 +566,12 @@ mod v170_unit_tests {
 
         // Create interstate customer (state 29 - Karnataka)
         let party_id = "party-ka-1".to_string();
-        insert_party(&conn, &party_id, "Karnataka Buyer", "CUSTOMER", "29AABCU9603R1ZK", 0.0, 0.0);
+        insert_party(&conn, &party_id, "Karnataka Buyer", "CUSTOMER", "29AABCU9603R1ZJ", 0.0, 0.0);
         gst::save_party_gst_profile_internal(
             &conn,
             gst::GstPartyProfile {
                 party_id: party_id.clone(),
-                gstin: "29AABCU9603R1ZK".into(),
+                gstin: "29AABCU9603R1ZJ".into(),
                 state_code: "29".into(),
                 state_name: "Karnataka".into(),
                 pan: "AABCU9603R".into(),
@@ -659,12 +663,12 @@ mod v170_unit_tests {
 
         // Registered regular vendor
         let reg_vendor_id = "vendor-reg-1".to_string();
-        insert_party(&conn, &reg_vendor_id, "Reg Vendor", "VENDOR", "27AABCV1234A1Z5", 0.0, 0.0);
+        insert_party(&conn, &reg_vendor_id, "Reg Vendor", "VENDOR", "27AABCV1234A1ZY", 0.0, 0.0);
         gst::save_party_gst_profile_internal(
             &conn,
             gst::GstPartyProfile {
                 party_id: reg_vendor_id.clone(),
-                gstin: "27AABCV1234A1Z5".into(),
+                gstin: "27AABCV1234A1ZY".into(),
                 state_code: "27".into(),
                 state_name: "Maharashtra".into(),
                 pan: "AABCV1234A".into(),
@@ -683,7 +687,7 @@ mod v170_unit_tests {
             &conn,
             gst::GstPartyProfile {
                 party_id: comp_vendor_id.clone(),
-                gstin: "27AABCC1234A1Z5".into(),
+                gstin: "27AABCC1234A1ZH".into(),
                 state_code: "27".into(),
                 state_name: "Maharashtra".into(),
                 pan: "AABCC1234A".into(),
@@ -722,7 +726,7 @@ mod v170_unit_tests {
                 place_of_supply: "27-Maharashtra".into(),
                 pos_state_code: "27".into(),
                 pos_state_name: "Maharashtra".into(),
-                customer_gstin: "27AABCV1234A1Z5".into(),
+                customer_gstin: "27AABCV1234A1ZY".into(),
                 is_interstate: false,
                 is_reverse_charge: false,
                 eway_bill_no: None,
@@ -804,7 +808,7 @@ mod v170_unit_tests {
                 place_of_supply: "27-Maharashtra".into(),
                 pos_state_code: "27".into(),
                 pos_state_name: "Maharashtra".into(),
-                customer_gstin: "27AABCC1234A1Z5".into(),
+                customer_gstin: "27AABCC1234A1ZH".into(),
                 is_interstate: false,
                 is_reverse_charge: false,
                 eway_bill_no: None,

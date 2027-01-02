@@ -1,4 +1,4 @@
-use chrono::{Days, Local};
+﻿use chrono::{Days, Local};
 use lynterminal_lib::commands::{
     calculate_liquidity_internal, create_invoice_internal, get_cash_shift_internal, get_daybook_internal, pay_salary_internal,
     record_cash_closing_internal, record_deposit_internal, record_loan_transaction_internal,
@@ -257,7 +257,7 @@ fn b2cl_rules_and_pos_place_of_supply_reconcile_across_closed_date_boundary() {
         UPDATE gst_settings SET state_code = '29', state_name = 'Karnataka' WHERE id = 1;
         UPDATE settings SET tax_mode = 'EXCLUSIVE' WHERE id = 1;
         INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
-        VALUES ('REG', 'Registered', 'CUSTOMER', '', '', '', '27AABCV2222V1Z6', 0, 0, '2024-01-01'),
+        VALUES ('REG', 'Registered', 'CUSTOMER', '', '', '', '27AABCV2222V1ZT', 0, 0, '2024-01-01'),
                ('B2C', 'Consumer', 'CUSTOMER', '', '', '', '', 0, 0, '2024-01-01');
         INSERT INTO gst_parties (party_id, gstin, state_code, state_name, pan, gst_type, credit_limit, credit_period_days, tally_ledger_group)
         VALUES ('B2C', '', '27', 'Maharashtra', '', 'UNREGISTERED', 0, 30, 'Sundry Debtors');

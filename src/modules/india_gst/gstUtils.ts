@@ -41,6 +41,7 @@ export const INDIAN_STATES: IndianState[] = [
   { code: "36", name: "Telangana", isUnionTerritory: false },
   { code: "37", name: "Andhra Pradesh", isUnionTerritory: false },
   { code: "38", name: "Ladakh", isUnionTerritory: true },
+  { code: "96", name: "Foreign Country", isUnionTerritory: false },
   { code: "97", name: "Other Territory", isUnionTerritory: true },
 ];
 
@@ -414,6 +415,27 @@ function csvCell(val: unknown): string {
 export function generateGstr1PortalJson(report: Gstr1ReportData): string {
   // Official GSTN portal JSON structure for GSTR-1 offline tool
 
+  const r2 = (n: number) => {
+    const val = Number.isFinite(n) ? n : 0;
+    const rounded = Math.round(val * 100) / 100;
+    return Math.abs(rounded) < 0.005 ? 0 : rounded;
+  };
+  const rQty = (n: number) => (Number.isFinite(n) ? Math.round(n * 1000) / 1000 : 0);
+  const GST_SLABS = [0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28, 40];
+  const snapGstRate = (raw: number) => {
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    let best = raw;
+    let bestDiff = Infinity;
+    for (const slab of GST_SLABS) {
+      const diff = Math.abs(raw - slab);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = slab;
+      }
+    }
+    return bestDiff <= 0.25 ? best : r2(raw);
+  };
+
   // Table 4: B2B Invoices grouped by CTIN, and Table 9B: CDNR (Registered Credit Notes)
   const b2bMap = new Map<string, any[]>();
   const cdnrMap = new Map<string, any[]>();
@@ -433,31 +455,31 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     const absSgst = Math.abs(inv.sgst_amount);
     const absCess = Math.abs(inv.cess_amount);
     const taxRate = absTaxable > 0
-      ? Math.round(((absIgst + absCgst + absSgst) / absTaxable) * 10000) / 100
+      ? snapGstRate(((absIgst + absCgst + absSgst) / absTaxable) * 100)
       : 0;
 
     const itms = inv.rate_items?.length
       ? inv.rate_items.map((sl, idx) => ({
           num: idx + 1,
           itm_det: {
-            txval: Math.abs(sl.taxable_value),
-            rt: sl.tax_rate,
-            iamt: Math.abs(sl.igst_amount),
-            camt: Math.abs(sl.cgst_amount),
-            samt: Math.abs(sl.sgst_amount),
-            csamt: Math.abs(sl.cess_amount),
+            txval: r2(Math.abs(sl.taxable_value)),
+            rt: r2(sl.tax_rate),
+            iamt: r2(Math.abs(sl.igst_amount)),
+            camt: r2(Math.abs(sl.cgst_amount)),
+            samt: r2(Math.abs(sl.sgst_amount)),
+            csamt: r2(Math.abs(sl.cess_amount)),
           },
         }))
       : [
           {
             num: 1,
             itm_det: {
-              txval: absTaxable,
+              txval: r2(absTaxable),
               rt: taxRate,
-              iamt: absIgst,
-              camt: absCgst,
-              samt: absSgst,
-              csamt: absCess,
+              iamt: r2(absIgst),
+              camt: r2(absCgst),
+              samt: r2(absSgst),
+              csamt: r2(absCess),
             },
           },
         ];
@@ -475,10 +497,11 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
         ntty: "C",
         nt_num: inv.invoice_number,
         nt_dt: idt,
-        val: Math.abs(inv.invoice_value),
+        val: r2(Math.abs(inv.invoice_value)),
         pos,
         rchrg: inv.reverse_charge,
         inv_typ: portalInvType,
+        p_gst: "N",
         itms,
       });
       cdnrMap.set(inv.customer_gstin, ntList);
@@ -487,7 +510,7 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
       list.push({
         inum: inv.invoice_number,
         idt,
-        val: inv.invoice_value,
+        val: r2(inv.invoice_value),
         pos,
         rchrg: inv.reverse_charge,
         inv_typ: portalInvType,
@@ -520,20 +543,20 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     const absSgst = Math.abs(inv.sgst_amount);
     const absCess = Math.abs(inv.cess_amount);
     const taxRate = absTaxable > 0
-      ? Math.round(((absIgst + absCgst + absSgst) / absTaxable) * 10000) / 100
+      ? snapGstRate(((absIgst + absCgst + absSgst) / absTaxable) * 100)
       : 0;
 
     const itms = inv.rate_items?.length
       ? inv.rate_items.map((sl, idx) => ({
         num: idx + 1,
         itm_det: {
-          txval: Math.abs(sl.taxable_value),
-          rt: sl.tax_rate,
-          iamt: Math.abs(sl.igst_amount),
-          csamt: Math.abs(sl.cess_amount),
+          txval: r2(Math.abs(sl.taxable_value)),
+          rt: r2(sl.tax_rate),
+          iamt: r2(Math.abs(sl.igst_amount)),
+          csamt: r2(Math.abs(sl.cess_amount)),
         },
       }))
-      : [{ num: 1, itm_det: { txval: absTaxable, rt: taxRate, iamt: absIgst, csamt: absCess } }];
+      : [{ num: 1, itm_det: { txval: r2(absTaxable), rt: taxRate, iamt: r2(absIgst), csamt: r2(absCess) } }];
 
     if (isCreditNote) {
       cdnurFormatted.push({
@@ -541,8 +564,9 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
         ntty: "C",
         nt_num: inv.invoice_number,
         nt_dt: idt,
-        val: Math.abs(inv.invoice_value),
+        val: r2(Math.abs(inv.invoice_value)),
         pos: posCode,
+        p_gst: "N",
         itms,
       });
     } else {
@@ -550,7 +574,7 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
       list.push({
         inum: inv.invoice_number,
         idt,
-        val: inv.invoice_value,
+        val: r2(inv.invoice_value),
         itms,
       });
       b2clMap.set(posCode, list);
@@ -571,12 +595,12 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
       sply_ty: isInter ? "INTER" : "INTRA",
       pos: posCode,
       typ: "OE",
-      rt: item.tax_rate,
-      txval: item.taxable_value,
-      iamt: item.igst_amount,
-      camt: item.cgst_amount,
-      samt: item.sgst_amount,
-      csamt: item.cess_amount,
+      rt: r2(item.tax_rate),
+      txval: r2(item.taxable_value),
+      iamt: r2(item.igst_amount),
+      camt: r2(item.cgst_amount),
+      samt: r2(item.sgst_amount),
+      csamt: r2(item.cess_amount),
     };
   });
 
@@ -603,20 +627,23 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
       default: return u || "OTH";
     }
   };
-  const mapHsnRow = (h: Gstr1ReportData["hsn_summary"][number], idx: number) => ({
-    num: idx + 1,
-    hsn_sc: h.hsn_code,
-    desc: h.description,
-    uqc: normalizeUqc(h.uqc, (h.hsn_code || "").trim().startsWith("99")),
-    rt: h.tax_rate ?? 0,
-    qty: h.total_quantity,
-    val: h.total_value,
-    txval: h.taxable_value,
-    iamt: h.igst_amount,
-    camt: h.cgst_amount,
-    samt: h.sgst_amount,
-    csamt: h.cess_amount,
-  });
+  const mapHsnRow = (h: Gstr1ReportData["hsn_summary"][number], idx: number) => {
+    const uqc = normalizeUqc(h.uqc, (h.hsn_code || "").trim().startsWith("99"));
+    return {
+      num: idx + 1,
+      hsn_sc: h.hsn_code,
+      desc: h.description,
+      uqc,
+      rt: r2(h.tax_rate ?? 0),
+      qty: uqc === "NA" ? 0 : rQty(h.total_quantity),
+      val: r2(h.total_value),
+      txval: r2(h.taxable_value),
+      iamt: r2(h.igst_amount),
+      camt: r2(h.cgst_amount),
+      samt: r2(h.sgst_amount),
+      csamt: r2(h.cess_amount),
+    };
+  };
   const hsnB2b = report.hsn_summary.filter((h) => h.supply_type === "B2B").map(mapHsnRow);
   const hsnB2c = report.hsn_summary.filter((h) => h.supply_type !== "B2B").map(mapHsnRow);
   const fpMonth = parseInt((report.fp || "").slice(0, 2), 10);
@@ -654,27 +681,39 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
         data: Array.from(legacyHsnMap.values()).map(mapHsnRow),
       };
 
-  const nilIntra = report.nil_exempt_intra ?? 0;
-  const nilInter = report.nil_exempt_inter ?? 0;
-  const nilFormatted =
-    nilIntra > 0 || nilInter > 0
-      ? {
-          inv: [
-            ...(nilIntra > 0
-              ? [{ sply_ty: "INTRAB2C", nil_amt: nilIntra, expt_amt: 0, ngsup_amt: 0 }]
-              : []),
-            ...(nilInter > 0
-              ? [{ sply_ty: "INTERB2C", nil_amt: nilInter, expt_amt: 0, ngsup_amt: 0 }]
-              : []),
-          ],
-        }
-      : undefined;
+  const nilIntraB2b = r2((report as any).nil_exempt_intrab2b ?? 0);
+  const nilInterB2b = r2((report as any).nil_exempt_interb2b ?? 0);
+  const nilIntra = r2((report as any).nil_exempt_intrab2c ?? report.nil_exempt_intra ?? 0);
+  const nilInter = r2((report as any).nil_exempt_interb2c ?? report.nil_exempt_inter ?? 0);
+  const ngsupIntraB2b = r2((report as any).ngsup_intrab2b ?? 0);
+  const ngsupInterB2b = r2((report as any).ngsup_interb2b ?? 0);
+  const ngsupIntra = r2((report as any).ngsup_intrab2c ?? 0);
+  const ngsupInter = r2((report as any).ngsup_interb2c ?? 0);
+  const nilRows = [
+    ...(nilIntraB2b > 0 || ngsupIntraB2b > 0
+      ? [{ sply_ty: "INTRAB2B", nil_amt: nilIntraB2b, expt_amt: 0, ngsup_amt: ngsupIntraB2b }]
+      : []),
+    ...(nilInterB2b > 0 || ngsupInterB2b > 0
+      ? [{ sply_ty: "INTERB2B", nil_amt: nilInterB2b, expt_amt: 0, ngsup_amt: ngsupInterB2b }]
+      : []),
+    ...(nilIntra > 0 || ngsupIntra > 0
+      ? [{ sply_ty: "INTRAB2C", nil_amt: nilIntra, expt_amt: 0, ngsup_amt: ngsupIntra }]
+      : []),
+    ...(nilInter > 0 || ngsupInter > 0
+      ? [{ sply_ty: "INTERB2C", nil_amt: nilInter, expt_amt: 0, ngsup_amt: ngsupInter }]
+      : []),
+  ];
+  const nilFormatted = nilRows.length > 0 ? { inv: nilRows } : undefined;
 
   const docGroups = new Map<number, { doc_num: number; doc_typ: string; docs: any[] }>();
   for (const d of report.doc_summary) {
+    if (!d || d.total_count <= 0 || d.from_serial === "N/A") continue;
+    const explicitDocNum = Number((d as any).doc_num);
+    if ((d as any).doc_num !== undefined && explicitDocNum === 0) continue; // skip inward purchase returns from Table 13 outward doc_issue
     const lowerType = (d.doc_type || "").toLowerCase();
-    const isCredit = lowerType.includes("credit");
-    const isDebit = lowerType.includes("debit");
+    if (lowerType.includes("purchase return")) continue;
+    const isCredit = explicitDocNum === 5 || lowerType.includes("credit");
+    const isDebit = explicitDocNum === 4 || lowerType.includes("debit");
     const docNum = isCredit ? 5 : isDebit ? 4 : 1;
     const docTyp = isCredit
       ? "Credit Note"
@@ -702,31 +741,28 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     const idt = datePart.split("-").reverse().join("-");
     const itms = inv.rate_items?.length
       ? inv.rate_items.map((sl, idx) => ({
-          ...(isCreditNote ? { num: idx + 1, itm_det: { txval: Math.abs(sl.taxable_value), rt: sl.tax_rate, iamt: Math.abs(sl.igst_amount), camt: 0, samt: 0, csamt: Math.abs(sl.cess_amount) } } : {
-            txval: Math.abs(sl.taxable_value),
-            rt: sl.tax_rate,
-            iamt: Math.abs(sl.igst_amount),
-            csamt: Math.abs(sl.cess_amount),
-          }),
+          ...(isCreditNote
+            ? { num: idx + 1, itm_det: { txval: r2(Math.abs(sl.taxable_value)), rt: r2(sl.tax_rate), iamt: r2(Math.abs(sl.igst_amount)), camt: 0, samt: 0, csamt: r2(Math.abs(sl.cess_amount)) } }
+            : { txval: r2(Math.abs(sl.taxable_value)), rt: r2(sl.tax_rate), iamt: r2(Math.abs(sl.igst_amount)), csamt: r2(Math.abs(sl.cess_amount)) }),
         }))
       : [
           isCreditNote
             ? {
                 num: 1,
                 itm_det: {
-                  txval: Math.abs(inv.taxable_value),
-                  rt: Math.abs(inv.taxable_value) > 0 ? Math.round((Math.abs(inv.igst_amount) / Math.abs(inv.taxable_value)) * 10000) / 100 : 0,
-                  iamt: Math.abs(inv.igst_amount),
+                  txval: r2(Math.abs(inv.taxable_value)),
+                  rt: Math.abs(inv.taxable_value) > 0 ? snapGstRate((Math.abs(inv.igst_amount) / Math.abs(inv.taxable_value)) * 100) : 0,
+                  iamt: r2(Math.abs(inv.igst_amount)),
                   camt: 0,
                   samt: 0,
-                  csamt: Math.abs(inv.cess_amount),
+                  csamt: r2(Math.abs(inv.cess_amount)),
                 },
               }
             : {
-                txval: Math.abs(inv.taxable_value),
-                rt: inv.taxable_value > 0 ? Math.round((inv.igst_amount / inv.taxable_value) * 10000) / 100 : 0,
-                iamt: Math.abs(inv.igst_amount),
-                csamt: Math.abs(inv.cess_amount),
+                txval: r2(Math.abs(inv.taxable_value)),
+                rt: inv.taxable_value > 0 ? snapGstRate((Math.abs(inv.igst_amount) / Math.abs(inv.taxable_value)) * 100) : 0,
+                iamt: r2(Math.abs(inv.igst_amount)),
+                csamt: r2(Math.abs(inv.cess_amount)),
               },
         ];
     if (isCreditNote) {
@@ -735,7 +771,8 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
         ntty: "C",
         nt_num: inv.invoice_number,
         nt_dt: idt,
-        val: Math.abs(inv.invoice_value),
+        val: r2(Math.abs(inv.invoice_value)),
+        p_gst: "N",
         itms,
       });
     } else {
@@ -743,7 +780,7 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
       list.push({
         inum: inv.invoice_number,
         idt,
-        val: Math.abs(inv.invoice_value),
+        val: r2(Math.abs(inv.invoice_value)),
         itms,
       });
       expGroups.set(expTyp, list);
@@ -769,9 +806,13 @@ export function generateGstr1PortalJson(report: Gstr1ReportData): string {
     ...(cdnrFormatted.length > 0 ? { cdnr: cdnrFormatted } : {}),
     ...(cdnurFormatted.length > 0 ? { cdnur: cdnurFormatted } : {}),
     hsn: hsnFormatted,
-    doc_issue: {
-      doc_det: Array.from(docGroups.values()).sort((a, b) => a.doc_num - b.doc_num),
-    },
+    ...(docGroups.size > 0
+      ? {
+          doc_issue: {
+            doc_det: Array.from(docGroups.values()).sort((a, b) => a.doc_num - b.doc_num),
+          },
+        }
+      : {}),
   };
 
   return JSON.stringify(portalPayload, null, 2);
@@ -892,10 +933,14 @@ export function generateGstr3bCsv(report: Gstr3bReportData): string {
   const rcmCgst = report.table4_itc.rcm_itc_cgst || 0;
   const rcmSgst = report.table4_itc.rcm_itc_sgst || 0;
   const rcmCess = report.table4_itc.rcm_itc_cess || 0;
-  const otherIgst = Math.max(0, report.table4_itc.itc_igst - rcmIgst);
-  const otherCgst = Math.max(0, report.table4_itc.itc_cgst - rcmCgst);
-  const otherSgst = Math.max(0, report.table4_itc.itc_sgst - rcmSgst);
-  const otherCess = Math.max(0, report.table4_itc.itc_cess - rcmCess);
+  const grossIgst = report.table4_itc.gross_itc_igst ?? report.table4_itc.itc_igst;
+  const grossCgst = report.table4_itc.gross_itc_cgst ?? report.table4_itc.itc_cgst;
+  const grossSgst = report.table4_itc.gross_itc_sgst ?? report.table4_itc.itc_sgst;
+  const grossCess = report.table4_itc.gross_itc_cess ?? report.table4_itc.itc_cess;
+  const otherIgst = Math.max(0, grossIgst - rcmIgst);
+  const otherCgst = Math.max(0, grossCgst - rcmCgst);
+  const otherSgst = Math.max(0, grossSgst - rcmSgst);
+  const otherCess = Math.max(0, grossCess - rcmCess);
   lines.push(
     `"(A)(3) Inward Supplies Liable to Reverse Charge (RCM)",${rcmIgst.toFixed(2)},${rcmCgst.toFixed(2)},${rcmSgst.toFixed(2)},${rcmCess.toFixed(2)}`
   );
@@ -906,12 +951,15 @@ export function generateGstr3bCsv(report: Gstr3bReportData): string {
   const ineligCgst = report.table4_itc.ineligible_cgst ?? 0;
   const ineligSgst = report.table4_itc.ineligible_sgst ?? 0;
   const ineligCess = report.table4_itc.ineligible_cess ?? 0;
-  const revIgst = report.table4_itc.itc_reversal_igst || 0;
-  const revCgst = report.table4_itc.itc_reversal_cgst || 0;
-  const revSgst = report.table4_itc.itc_reversal_sgst || 0;
-  const revCess = report.table4_itc.itc_reversal_cess || 0;
+  const revIgst = report.table4_itc.dn_reversal_igst ?? report.table4_itc.itc_reversal_igst ?? 0;
+  const revCgst = report.table4_itc.dn_reversal_cgst ?? report.table4_itc.itc_reversal_cgst ?? 0;
+  const revSgst = report.table4_itc.dn_reversal_sgst ?? report.table4_itc.itc_reversal_sgst ?? 0;
+  const revCess = report.table4_itc.dn_reversal_cess ?? report.table4_itc.itc_reversal_cess ?? 0;
   lines.push(
     `"(B) ITC Reversed (Debit Notes / Returns)",${revIgst.toFixed(2)},${revCgst.toFixed(2)},${revSgst.toFixed(2)},${revCess.toFixed(2)}`
+  );
+  lines.push(
+    `"(C) Net ITC Available (A - B)",${report.table4_itc.itc_igst.toFixed(2)},${report.table4_itc.itc_cgst.toFixed(2)},${report.table4_itc.itc_sgst.toFixed(2)},${report.table4_itc.itc_cess.toFixed(2)}`
   );
   lines.push(
     `"(D) Ineligible ITC",${ineligIgst.toFixed(2)},${ineligCgst.toFixed(2)},${ineligSgst.toFixed(2)},${ineligCess.toFixed(2)}`
@@ -976,19 +1024,49 @@ export function generateGstr3bPortalJson(report: Gstr3bReportData): string {
         osup_nongst: { txval: r2(t31.non_gst_taxable ?? 0) },
       },
       inter_sup: {
-        unreg_details: (report.table32 ?? []).map((r) => ({
-          pos: r.place_of_supply.slice(0, 2),
-          txval: r2(r.taxable_value),
-          iamt: r2(r.igst_amount),
+        unreg_details: ((report as any).table32_unreg_details ?? report.table32 ?? []).map((r: any) => ({
+          pos: String(r.place_of_supply || "").slice(0, 2),
+          txval: r2(r.taxable_value || 0),
+          iamt: r2(r.igst_amount || 0),
+        })),
+        comp_details: ((report as any).table32_comp_details ?? []).map((r: any) => ({
+          pos: String(r.place_of_supply || "").slice(0, 2),
+          txval: r2(r.taxable_value || 0),
+          iamt: r2(r.igst_amount || 0),
+        })),
+        uin_details: ((report as any).table32_uin_details ?? []).map((r: any) => ({
+          pos: String(r.place_of_supply || "").slice(0, 2),
+          txval: r2(r.taxable_value || 0),
+          iamt: r2(r.igst_amount || 0),
         })),
       },
       itc_elg: {
         itc_avl: [
+          { ty: "IMPG", iamt: r2(t4.impg_igst ?? 0), camt: 0, samt: 0, csamt: r2(t4.impg_cess ?? 0) },
+          { ty: "IMPS", iamt: r2(t4.imps_igst ?? 0), camt: 0, samt: 0, csamt: r2(t4.imps_cess ?? 0) },
           { ty: "ISRC", iamt: r2(rcmI), camt: r2(rcmC), samt: r2(rcmS), csamt: r2(rcmCs) },
-          { ty: "OTH", iamt: r2(Math.max(0, grossI - rcmI)), camt: r2(Math.max(0, grossC - rcmC)), samt: r2(Math.max(0, grossS - rcmS)), csamt: r2(Math.max(0, grossCs - rcmCs)) },
+          { ty: "ISD", iamt: r2(t4.isd_igst ?? 0), camt: r2(t4.isd_cgst ?? 0), samt: r2(t4.isd_sgst ?? 0), csamt: r2(t4.isd_cess ?? 0) },
+          {
+            ty: "OTH",
+            iamt: r2(Math.max(0, grossI - rcmI - (t4.impg_igst ?? 0) - (t4.imps_igst ?? 0) - (t4.isd_igst ?? 0))),
+            camt: r2(Math.max(0, grossC - rcmC - (t4.isd_cgst ?? 0))),
+            samt: r2(Math.max(0, grossS - rcmS - (t4.isd_sgst ?? 0))),
+            csamt: r2(Math.max(0, grossCs - rcmCs - (t4.impg_cess ?? 0) - (t4.imps_cess ?? 0) - (t4.isd_cess ?? 0))),
+          },
         ],
         itc_rev: [
+          { ty: "RUL", iamt: r2(t4.rule_reversal_igst ?? 0), camt: r2(t4.rule_reversal_cgst ?? 0), samt: r2(t4.rule_reversal_sgst ?? 0), csamt: r2(t4.rule_reversal_cess ?? 0) },
           { ty: "OTH", iamt: r2(revI), camt: r2(revC), samt: r2(revS), csamt: r2(revCs) },
+        ],
+        itc_inelg: [
+          {
+            ty: "RUL",
+            iamt: r2(t4.itc_inelg_igst ?? t4.ineligible_igst ?? t4.itc_ineligible ?? 0),
+            camt: r2(t4.itc_inelg_cgst ?? t4.ineligible_cgst ?? 0),
+            samt: r2(t4.itc_inelg_sgst ?? t4.ineligible_sgst ?? 0),
+            csamt: r2(t4.itc_inelg_cess ?? t4.ineligible_cess ?? 0),
+          },
+          { ty: "OTH", iamt: 0, camt: 0, samt: 0, csamt: 0 },
         ],
         itc_net: {
           iamt: r2(t4.itc_igst),
@@ -997,6 +1075,75 @@ export function generateGstr3bPortalJson(report: Gstr3bReportData): string {
           csamt: r2(t4.itc_cess),
         },
       },
+      inward_sup: {
+        isup_details: [
+          {
+            ty: "GST",
+            inter: r2(report.table5_exempt_inward?.exempt_nil_comp_inter ?? 0),
+            intra: r2(report.table5_exempt_inward?.exempt_nil_comp_intra ?? 0),
+          },
+          {
+            ty: "NONGST",
+            inter: r2(report.table5_exempt_inward?.non_gst_inter ?? 0),
+            intra: r2(report.table5_exempt_inward?.non_gst_intra ?? 0),
+          },
+        ],
+      },
+      tx_pmt: (() => {
+        const t61 = report.table61;
+        const cashI = r2(t61?.cash_paid_igst ?? report.net_igst_payable);
+        const cashC = r2(t61?.cash_paid_cgst ?? report.net_cgst_payable);
+        const cashS = r2(t61?.cash_paid_sgst ?? report.net_sgst_payable);
+        const cashCs = r2(t61?.cash_paid_cess ?? report.net_cess_payable);
+        const iPdi = r2(t61?.igst_to_igst ?? 0);
+        const iPdc = r2(t61?.igst_to_cgst ?? 0);
+        const iPds = r2(t61?.igst_to_sgst ?? 0);
+        const cPdi = r2(t61?.cgst_to_igst ?? 0);
+        const cPdc = r2(t61?.cgst_to_cgst ?? 0);
+        const sPdi = r2(t61?.sgst_to_igst ?? 0);
+        const sPds = r2(t61?.sgst_to_sgst ?? 0);
+        const csPdcs = r2(t61?.cess_to_cess ?? 0);
+        return {
+          tx_py: [
+            {
+              trans_typ: 30002,
+              liab_ldg_id: 0,
+              igst: { tx: r2(cashI + iPdi + cPdi + sPdi), intr: 0, fee: 0 },
+              cgst: { tx: r2(cashC + iPdc + cPdc), intr: 0, fee: 0 },
+              sgst: { tx: r2(cashS + iPds + sPds), intr: 0, fee: 0 },
+              cess: { tx: r2(cashCs + csPdcs), intr: 0, fee: 0 },
+            },
+          ],
+          pdcash: [
+            {
+              liab_ldg_id: 0,
+              trans_typ: 30002,
+              ipd: cashI,
+              cpd: cashC,
+              spd: cashS,
+              cspd: cashCs,
+              i_intrpd: 0,
+              c_intrpd: 0,
+              s_intrpd: 0,
+              cs_intrpd: 0,
+              c_lfeepd: 0,
+              s_lfeepd: 0,
+            },
+          ],
+          pditc: {
+            liab_ldg_id: 0,
+            trans_typ: 30002,
+            i_pdi: iPdi,
+            i_pdc: iPdc,
+            i_pds: iPds,
+            c_pdi: cPdi,
+            c_pdc: cPdc,
+            s_pdi: sPdi,
+            s_pds: sPds,
+            cs_pdcs: csPdcs,
+          },
+        };
+      })(),
     },
     null,
     2

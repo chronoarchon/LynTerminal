@@ -315,6 +315,33 @@ export interface Gstr3bTable32Row {
   place_of_supply: string;
   taxable_value: number;
   igst_amount: number;
+  recipient_category?: string;
+}
+
+export interface Gstr3bTable5ExemptInward {
+  exempt_nil_comp_intra: number;
+  exempt_nil_comp_inter: number;
+  non_gst_intra: number;
+  non_gst_inter: number;
+}
+
+export interface Gstr3bTable61 {
+  igst_to_igst: number;
+  igst_to_cgst: number;
+  igst_to_sgst: number;
+  cgst_to_cgst: number;
+  cgst_to_igst: number;
+  sgst_to_sgst: number;
+  sgst_to_igst: number;
+  cess_to_cess: number;
+  cash_paid_igst: number;
+  cash_paid_cgst: number;
+  cash_paid_sgst: number;
+  cash_paid_cess: number;
+  excess_reversal_igst: number;
+  excess_reversal_cgst: number;
+  excess_reversal_sgst: number;
+  excess_reversal_cess: number;
 }
 
 export interface RcmPurchaseRow {
@@ -325,6 +352,7 @@ export interface RcmPurchaseRow {
   taxable_value: number;
   tax_amount: number;
   rcm_tax_paid: boolean;
+  rcm_paid_date?: string | null;
 }
 
 export interface Gstr3bTable4Itc {
@@ -353,6 +381,27 @@ export interface Gstr3bTable4Itc {
   dn_reversal_cgst?: number;
   dn_reversal_sgst?: number;
   dn_reversal_cess?: number;
+  impg_igst?: number;
+  impg_cess?: number;
+  imps_igst?: number;
+  imps_cess?: number;
+  isd_igst?: number;
+  isd_cgst?: number;
+  isd_sgst?: number;
+  isd_cess?: number;
+  rule_reversal_igst?: number;
+  rule_reversal_cgst?: number;
+  rule_reversal_sgst?: number;
+  rule_reversal_cess?: number;
+  itc_inelg_igst?: number;
+  itc_inelg_cgst?: number;
+  itc_inelg_sgst?: number;
+  itc_inelg_cess?: number;
+  pending_rcm_igst?: number;
+  pending_rcm_cgst?: number;
+  pending_rcm_sgst?: number;
+  pending_rcm_cess?: number;
+  pending_rcm_total?: number;
 }
 
 export interface Gstr3bReportData {
@@ -376,4 +425,9 @@ export interface Gstr3bReportData {
   total_itc_available: number;
   net_cash_payable: number;
   table32?: Gstr3bTable32Row[];
+  table32_unreg_details?: Gstr3bTable32Row[];
+  table32_comp_details?: Gstr3bTable32Row[];
+  table32_uin_details?: Gstr3bTable32Row[];
+  table5_exempt_inward?: Gstr3bTable5ExemptInward;
+  table61?: Gstr3bTable61;
 }

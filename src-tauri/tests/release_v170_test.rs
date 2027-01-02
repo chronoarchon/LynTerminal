@@ -1,7 +1,7 @@
-use lynterminal_lib::commands::{
+﻿use lynterminal_lib::commands::{
     calculate_liquidity_internal, convert_estimate_to_invoice_internal, create_invoice_internal,
     create_purchase_return_internal, get_daybook_internal, get_settings_internal,
-    next_sequence_number, pay_supplier_bill_internal, record_payment_internal,
+    pay_supplier_bill_internal, record_payment_internal, reserve_sequence_number,
     void_or_delete_invoice_internal,
 };
 use lynterminal_lib::db::DatabaseManager;
@@ -40,7 +40,7 @@ fn test_v170_supplier_payment_fifo_bank_sync_and_credit_aging() {
     let vendor_id = Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
-         VALUES (?1, 'Metro Wholesale Traders', 'VENDOR', '9800011122', 'billing@metro.test', 'Delhi', '07AABCM1234R1Z5', 0.0, 0.0, '2026-11-01')",
+         VALUES (?1, 'Metro Wholesale Traders', 'VENDOR', '9800011122', 'billing@metro.test', 'Delhi', '07AABCM1234R1ZA', 0.0, 0.0, '2026-11-01')",
         params![vendor_id],
     )
     .unwrap();
@@ -590,7 +590,7 @@ fn test_v170_purchase_return_tax_void_cancel_and_sequences() {
         [],
     )
     .unwrap();
-    let next_seq = next_sequence_number(&conn, "invoices", "invoice_number", "INV-");
+    let next_seq = reserve_sequence_number(&conn, "invoices", "invoice_number", "INV-").unwrap();
     assert!(next_seq < 2000, "Sequence parser should not jump to year 2026 prefix");
 
     // Quote conversion records payment + GST metadata when GST active

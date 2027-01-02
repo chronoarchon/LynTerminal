@@ -1,4 +1,4 @@
-use lynterminal_lib::{commands::*, db::DatabaseManager, gst::*, models::*};
+﻿use lynterminal_lib::{commands::*, db::DatabaseManager, gst::*, models::*};
 
 fn fixture() -> DatabaseManager {
     let db = DatabaseManager::in_memory().unwrap();
@@ -299,7 +299,7 @@ fn purchase_return_tax_snapshot_survives_catalog_and_settings_edits() {
     let mut conn = db.conn.lock().unwrap();
     conn.execute_batch(
         "UPDATE settings SET tax_mode='EXCLUSIVE';
-        UPDATE parties SET tax_number='27ABCDE1234F1Z5',party_type='VENDOR';
+        UPDATE parties SET tax_number='27ABCDE1234F1Z0',party_type='VENDOR';
         UPDATE items SET tax_rate=18;",
     )
     .unwrap();

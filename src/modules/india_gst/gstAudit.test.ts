@@ -292,8 +292,8 @@ describe("Indian GST Frontend Math & Portal JSON", () => {
     const parsed = JSON.parse(generateGstr3bPortalJson(r3b));
     expect(parsed.sup_details.osup_nongst.txval).toBe(500);
     expect(parsed.inter_sup.unreg_details[0].pos).toBe("29");
-    expect(parsed.itc_elg.itc_avl[1].iamt).toBe(180);
-    expect(parsed.itc_elg.itc_rev[0].iamt).toBe(90);
+    expect(parsed.itc_elg.itc_avl.find((r: any) => r.ty === "OTH").iamt).toBe(180);
+    expect(parsed.itc_elg.itc_rev.find((r: any) => r.ty === "OTH").iamt).toBe(90);
     expect(parsed.itc_elg.itc_net.iamt).toBe(90);
   });
 });

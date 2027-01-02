@@ -230,7 +230,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         godown: formGodown.trim() || "Main Store",
         size: formSize.trim() || null,
         brand: formBrand.trim() || null,
-        tax_rate: formTaxRate.trim() !== "" && !Number.isNaN(parsedTax) ? parsedTax : null,
+        tax_rate:
+          formTaxRate.trim() !== "" && Number.isFinite(parsedTax)
+            ? Math.min(100, Math.max(0, parsedTax))
+            : null,
         created_at: activeItem ? activeItem.created_at : "",
       };
 
@@ -271,14 +274,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setIsTransferModalOpen(true);
   };
 
+  const transferLockRef = React.useRef(false);
   const handleExecuteTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (transferLockRef.current) return;
     if (!transferItemId) return;
     const qty = parseFloat(transferQty);
-    if (isNaN(qty) || qty <= 0) {
+    if (!Number.isFinite(qty) || qty <= 0) {
       alert("Please enter a valid transfer quantity.");
       return;
     }
+    transferLockRef.current = true;
     try {
       setIsSubmittingTransfer(true);
       await api.transferGodownStock({
@@ -293,22 +299,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     } catch (err) {
       alert("Transfer failed: " + err);
     } finally {
+      transferLockRef.current = false;
       setIsSubmittingTransfer(false);
     }
   };
 
+  const adjustLockRef = React.useRef(false);
   const handleApplyAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (adjustLockRef.current) return;
     if (!activeItem) return;
     const adj = parseFloat(adjustmentValue);
-    if (isNaN(adj) || adj === 0) return;
+    if (!Number.isFinite(adj) || adj === 0) return;
 
+    adjustLockRef.current = true;
     try {
       await api.adjustStock(activeItem.id, adj, adjustmentReason);
       setIsAdjustModalOpen(false);
       onRefresh();
     } catch (err) {
       alert("Failed to adjust stock: " + err);
+    } finally {
+      adjustLockRef.current = false;
     }
   };
 

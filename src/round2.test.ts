@@ -201,7 +201,7 @@ describe("Round 2 Audit & Hardening Fixes", () => {
 
     const posBilling = fs.readFileSync(path.join(root, "src", "components", "POSBilling.tsx"), "utf8");
     expect(posBilling).not.toContain("createInitialSplit(roundedBillTotal)");
-    expect(posBilling).toContain("createInitialSplit(roundedBillTotal, decimals)");
+    expect(posBilling).toContain("createInitialSplit(collectibleTotal, decimals)");
 
     const ciYml = fs.readFileSync(path.join(root, ".github", "workflows", "windows-ci.yml"), "utf8");
     expect(ciYml).toContain("cargo test --manifest-path src-tauri/Cargo.toml");

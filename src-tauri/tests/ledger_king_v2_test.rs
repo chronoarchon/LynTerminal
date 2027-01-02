@@ -520,7 +520,9 @@ fn inclusive_discount_carry_forward_and_no_tax_gst_isolation() {
     commit_invoice_mutation_internal(&mut c2, nt).unwrap();
     let g1 = lynterminal_lib::gst::get_gstr1_report_internal(&c2, "2026-01-01", "2026-12-31").unwrap();
     let g3 = lynterminal_lib::gst::get_gstr3b_report_internal(&c2, "2026-01-01", "2026-12-31").unwrap();
-    assert_eq!(g1.total_turnover, 0.);
+    assert_eq!(g1.total_taxable, 0.);
+    assert_eq!(g1.ngsup_intrab2c, 500.);
+    assert_eq!(g1.total_turnover, 500.);
     assert_eq!(g3.table31.nil_exempt_taxable, 0.);
     assert_eq!(g3.table31.non_gst_taxable, 500.);
 }

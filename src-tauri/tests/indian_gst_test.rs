@@ -1,4 +1,4 @@
-use lynterminal_lib::db::DatabaseManager;
+﻿use lynterminal_lib::db::DatabaseManager;
 use lynterminal_lib::gst::*;
 use rusqlite::params;
 use uuid::Uuid;
@@ -111,7 +111,7 @@ fn test_gst_invoice_creation_intra_and_inter_state_split() {
     let cust_id = Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
-         VALUES (?1, 'Reliance Retail Local', 'CUSTOMER', '9988776655', 'rel@local.in', 'Dadar, Mumbai', '27AABCR9999R1ZL', 0.0, 0.0, '2026-11-16')",
+         VALUES (?1, 'Reliance Retail Local', 'CUSTOMER', '9988776655', 'rel@local.in', 'Dadar, Mumbai', '27AABCR9999R1ZZ', 0.0, 0.0, '2026-11-16')",
         params![cust_id],
     ).unwrap();
 
@@ -148,7 +148,7 @@ fn test_gst_invoice_creation_intra_and_inter_state_split() {
         place_of_supply: "27-Maharashtra".into(),
         pos_state_code: "27".into(),
         pos_state_name: "Maharashtra".into(),
-        customer_gstin: "27AABCR9999R1ZL".into(),
+        customer_gstin: "27AABCR9999R1ZZ".into(),
         is_interstate: false,
         is_reverse_charge: false,
         eway_bill_no: None,

@@ -261,8 +261,8 @@ fn prepare(c: &Connection, mut p: InvoiceMutation) -> LedgerResult<Plan> {
     if old.is_none() && p.paid_amount > 0. {
         let amount = money(paise(p.paid_amount));
         commands::validate_explicit_payment_split(&p.payment_method, amount)?;
-        let (cash, bank) = commands::parse_payment_liquidity(&p.payment_method, amount);
-        if paise(cash + bank) != paise(amount) {
+        let (cash, bank, card) = commands::parse_payment_liquidity_with_card(&p.payment_method, amount);
+        if paise(cash + bank + card) != paise(amount) {
             return Err("Tender does not cover payment".into());
         }
         if bank > 0.
@@ -368,7 +368,7 @@ pub fn preview_invoice_mutation_internal(
     prepare(c, p.clone()).map(|plan| plan.preview).map_err(err)
 }
 
-pub(crate) use inventory::capture;
+pub(crate) use inventory::{capture, record_purchase_return_and_replay, reverse_and_replay_on_cancel};
 
 fn post(c: &Connection, plan: &Plan, now: &str) -> LedgerResult<()> {
     let Plan {
@@ -429,6 +429,8 @@ fn post(c: &Connection, plan: &Plan, now: &str) -> LedgerResult<()> {
         v.tax_amount,v.total_amount,money(settled),status,p.payment_method,p.notes,now,p.reference,p.tax_mode,p.tax_preset,p.supplier_bill_no,v.previous_due_paise,snapshot])?;
     tax::header(c, &v.gst_info)?;
     for (l, g) in p.items.iter().zip(&v.gst_items) {
+        // Note: `invoice_items.line_total` here stores pre-tax discounted net, whereas
+        // `gst_invoice_items.line_total` always stores the tax-inclusive gross line total.
         c.execute("INSERT INTO invoice_items(id,invoice_id,item_id,item_name,quantity,unit,unit_price,discount_percent,tax_rate,
             line_total,is_additional_charge,cost_price,cost_price_known,brand,size)
             SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,coalesce(purchase_price,0),1,brand,size

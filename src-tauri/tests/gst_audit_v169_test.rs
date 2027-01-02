@@ -10,7 +10,7 @@ use uuid::Uuid;
 fn setup_gst_business(conn: &rusqlite::Connection, state_code: &str, state_name: &str) {
     let settings = GstSettings {
         is_enabled: true,
-        gstin: format!("{}AABCU9603R1ZN", state_code),
+        gstin: format!("{}AABCU9603R1Z{}", state_code, if state_code == "29" { "J" } else { "N" }),
         legal_name: "Audit Test Enterprises Pvt Ltd".into(),
         trade_name: "Audit Test Store".into(),
         state_code: state_code.into(),
@@ -39,7 +39,7 @@ fn test_gstr3b_rule_88a_itc_setoff_and_cess_isolation() {
     let vendor_id = Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
-         VALUES (?1, 'Reg Vendor', 'VENDOR', '9000000001', '', '', '27AABCV1111V1Z5', 0.0, 0.0, '2026-11-01')",
+         VALUES (?1, 'Reg Vendor', 'VENDOR', '9000000001', '', '', '27AABCV1111V1ZZ', 0.0, 0.0, '2026-11-01')",
         params![vendor_id],
     ).unwrap();
 
@@ -52,7 +52,7 @@ fn test_gstr3b_rule_88a_itc_setoff_and_cess_isolation() {
     ).unwrap();
     conn.execute(
         "INSERT INTO gst_invoices (invoice_id, place_of_supply, pos_state_code, pos_state_name, supplier_gstin, customer_gstin, is_interstate, is_reverse_charge, cgst_amount, sgst_amount, igst_amount, cess_amount, round_off)
-         VALUES (?1, '27-Maharashtra', '27', 'Maharashtra', '27AABCU9603R1ZN', '27AABCV1111V1Z5', 0, 0, 500.0, 100.0, 200.0, 50.0, 0.0)",
+         VALUES (?1, '27-Maharashtra', '27', 'Maharashtra', '27AABCU9603R1ZN', '27AABCV1111V1ZZ', 0, 0, 500.0, 100.0, 200.0, 50.0, 0.0)",
         params![pur_reg_id],
     ).unwrap();
 

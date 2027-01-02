@@ -168,11 +168,14 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     }
   };
 
+  const markAllLockRef = React.useRef(false);
   const handleMarkAllPresent = async () => {
+    if (markAllLockRef.current) return;
     const markedIds = new Set(attendanceList.map((a) => a.employee_id));
     const unmarkedActive = employees.filter((e) => e.status === "ACTIVE" && !markedIds.has(e.id));
     if (unmarkedActive.length === 0) return;
 
+    markAllLockRef.current = true;
     let completed = 0;
     try {
       setLoading(true);
@@ -191,11 +194,15 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
       appleAlert({ title: "Bulk Attendance Partially Saved", message: `${completed} of ${formatQuantity(unmarkedActive.length)} unmarked staff marked present. ${String(err)}`, type: "error" });
     } finally {
       try {
-        setAttendanceList(await api.listAttendance(selectedDate));
-      } catch (error) {
-        appleAlert({ title: "Attendance Reload Failed", message: String(error), type: "error" });
+        try {
+          setAttendanceList(await api.listAttendance(selectedDate));
+        } catch (error) {
+          appleAlert({ title: "Attendance Reload Failed", message: String(error), type: "error" });
+        }
+      } finally {
+        markAllLockRef.current = false;
+        setLoading(false);
       }
-      setLoading(false);
     }
   };
 
@@ -323,10 +330,23 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
     paySubmitRef.current = true;
     setIsSubmittingPay(true);
     try {
+      const fingerprint = JSON.stringify([
+        payForm.employee_id,
+        payForm.for_month,
+        Math.round(payForm.amount * 100),
+        Math.round((payForm.bonus || 0) * 100),
+        Math.round((payForm.deductions || 0) * 100),
+        payForm.payment_source,
+        payForm.bank_account_id || "",
+      ]);
+      const opKey =
+        payOpKeyRef.current && payOpKeyRef.current.startsWith(`sal-${fingerprint}|`)
+          ? payOpKeyRef.current
+          : (payOpKeyRef.current = `sal-${fingerprint}|${typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : Date.now()}`);
       const voucher = await api.paySalary({
         ...payForm,
         amount: finalAmount,
-        idempotency_key: payOpKeyRef.current,
+        idempotency_key: opKey,
       });
       payOpKeyRef.current = null;
 
@@ -413,7 +433,7 @@ export const StaffView: React.FC<StaffViewProps> = ({ settings, onRefreshAll }) 
           { label: "Net Payable", value: formatCurrency(payroll.netPayable) },
         ].map((kpi) => <div key={kpi.label} className="apple-card p-4 rounded-2xl"><div className="text-[11px] font-medium text-[#86868B]">{kpi.label}</div><div className="text-xl font-bold font-mono mt-1">{kpi.value}</div></div>)}
       </div>
-      <p className="text-xs text-neutral-500">Active staff for {payrollMonth}: base + recorded overtime/bonus ({formatCurrency(payroll.bonus)}) minus recorded advances/deductions and paid salaries ({formatCurrency(payroll.paid)}). Present on {displayDate(selectedDate)}: {attendanceList.filter((entry) => entry.status === "PRESENT" || entry.status === "HALF_DAY").length}.</p>
+      <p className="text-xs text-neutral-500">Active staff for {payrollMonth}: base + recorded overtime/bonus ({formatCurrency(payroll.bonus)}) minus recorded advances/deductions and paid salaries ({formatCurrency(payroll.paid)}). Present on {displayDate(selectedDate)}: {attendanceList.filter((entry) => entry.status === "PRESENT").length} · Half-Day: {attendanceList.filter((entry) => entry.status === "HALF_DAY").length}.</p>
 
       {/* Segmented Switcher & Date Picker */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl apple-card shrink-0">

@@ -1,4 +1,4 @@
-use lynterminal_lib::commands::{calculate_liquidity_internal, get_daybook_internal};
+﻿use lynterminal_lib::commands::{calculate_liquidity_internal, get_daybook_internal};
 use lynterminal_lib::db::DatabaseManager;
 use lynterminal_lib::gst::*;
 use rusqlite::params;
@@ -48,10 +48,10 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
     for (id, name, ptype, gstin) in [
         (&b2b_ka, "KA B2B Buyer", "CUSTOMER", "29AABCU9603R1ZJ"),
         (&b2b_mh, "MH B2B Buyer", "CUSTOMER", "27AABCU9603R1ZN"),
-        (&reg_v_ka, "KA Reg Supplier", "VENDOR", "29AABCV1111V1Z5"),
-        (&reg_v_mh, "MH Reg Supplier", "VENDOR", "27AABCV2222V1Z6"),
+        (&reg_v_ka, "KA Reg Supplier", "VENDOR", "29AABCV1111V1ZV"),
+        (&reg_v_mh, "MH Reg Supplier", "VENDOR", "27AABCV2222V1ZT"),
         (&unreg_v, "Local Unreg Vendor", "VENDOR", ""),
-        (&comp_v, "Comp Dealer Vendor", "VENDOR", "29AABCC3333C1Z7"),
+        (&comp_v, "Comp Dealer Vendor", "VENDOR", "29AABCC3333C1Z5"),
     ] {
         conn.execute(
             "INSERT INTO parties (id, name, party_type, phone, email, address, tax_number, opening_balance, current_balance, created_at)
@@ -65,7 +65,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
         &conn,
         GstPartyProfile {
             party_id: comp_v.clone(),
-            gstin: "29AABCC3333C1Z7".into(),
+            gstin: "29AABCC3333C1Z5".into(),
             state_code: "29".into(),
             state_name: "Karnataka".into(),
             pan: "AABCC3333C".into(),
@@ -241,7 +241,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
             place_of_supply: "29-Karnataka".into(),
             pos_state_code: "29".into(),
             pos_state_name: "Karnataka".into(),
-            customer_gstin: "29AABCV1111V1Z5".into(),
+            customer_gstin: "29AABCV1111V1ZV".into(),
             is_interstate: false,
             is_reverse_charge: false,
             eway_bill_no: None,
@@ -298,10 +298,10 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
             payment_method: "BANK".into(),
             notes: "".into(),
             reference: None,
-            place_of_supply: "27-Maharashtra".into(),
-            pos_state_code: "27".into(),
-            pos_state_name: "Maharashtra".into(),
-            customer_gstin: "27AABCV2222V1Z6".into(),
+            place_of_supply: "29-Karnataka".into(),
+            pos_state_code: "29".into(),
+            pos_state_name: "Karnataka".into(),
+            customer_gstin: "27AABCV2222V1ZT".into(),
             is_interstate: true,
             is_reverse_charge: false,
             eway_bill_no: None,
@@ -422,7 +422,7 @@ fn test_90day_ca_gst_and_accounting_reconciliation() {
             place_of_supply: "29-Karnataka".into(),
             pos_state_code: "29".into(),
             pos_state_name: "Karnataka".into(),
-            customer_gstin: "29AABCC3333C1Z7".into(),
+            customer_gstin: "29AABCC3333C1Z5".into(),
             is_interstate: false,
             is_reverse_charge: false,
             eway_bill_no: None,

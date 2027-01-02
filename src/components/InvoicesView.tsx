@@ -1,5 +1,5 @@
 import { formatQuantity } from "../utils/billDisplay";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Search,
   RotateCcw,
@@ -60,7 +60,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const currency = currencySymbol || settings.currency_symbol || "₹";
   const dec = getDefaultCurrencyDecimals(currencyCode);
   const { alert: appleAlert, confirm: appleConfirm, toast } = useAppleDialog();
-  const [convertPaymentMethod, setConvertPaymentMethod] = useState<"CASH" | "CARD" | "BANK" | "CREDIT">("CASH");
+  const creditPayLockRef = useRef(false);
+  const voidLockRef = useRef(false);
+  const [convertPaymentMethod, setConvertPaymentMethod] = useState<"CASH" | "CARD" | "BANK" | "UPI" | "CREDIT">("CASH");
   const [activeTab, setActiveTab] = useState<"invoices" | "estimates" | "returns">("invoices");
   const [searchTerm, setSearchTerm] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
@@ -145,10 +147,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
   const handleExecuteCreditPay = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (creditPayLockRef.current) return;
     if (!creditPayTarget) return;
 
     const amt = parseFloat(creditPayAmount);
-    if (isNaN(amt) || amt <= 0) {
+    const remainingDue = Math.max(0, Math.round((creditPayTarget.total_amount - creditPayTarget.paid_amount) * 100) / 100);
+    if (!Number.isFinite(amt) || amt <= 0) {
       appleAlert({
         title: "Validation Error",
         message: "Please enter a valid payment amount.",
@@ -156,9 +160,20 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       });
       return;
     }
+    if (amt > remainingDue + 0.01) {
+      appleAlert({
+        title: "Overpayment Blocked",
+        message: remainingDue <= 0
+          ? "This invoice is already fully settled."
+          : `Amount exceeds remaining due (${formatCurrency(remainingDue)}). Record any excess separately as an advance.`,
+        type: "warning",
+      });
+      return;
+    }
 
     const isPurchase = creditPayTarget.invoice_type === "PURCHASE";
 
+    creditPayLockRef.current = true;
     try {
       setIsSubmittingCreditPay(true);
       await api.recordPayment({
@@ -189,6 +204,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         type: "error",
       });
     } finally {
+      creditPayLockRef.current = false;
       setIsSubmittingCreditPay(false);
     }
   };
@@ -294,8 +310,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   };
 
   const handleExecuteVoid = async () => {
+    if (voidLockRef.current) return;
     if (!voidTarget) return;
 
+    voidLockRef.current = true;
     try {
       setIsProcessingVoid(true);
       await api.voidOrDeleteInvoice(voidTarget.id, voidAction, voidReason.trim() || "Voided");
@@ -305,6 +323,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
     } catch (err) {
       appleAlert("Error processing invoice: " + err);
     } finally {
+      voidLockRef.current = false;
       setIsProcessingVoid(false);
     }
   };
@@ -342,7 +361,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         unit: found.unit,
         unit_price: found.sale_price,
         discount_percent: 0,
-        tax_rate: settings.default_tax_rate,
+        tax_rate: (settings.tax_preset || "").toUpperCase() === "NO_TAX" ? 0 : (found.tax_rate ?? settings.default_tax_rate),
         line_total: found.sale_price,
       },
     ]);
@@ -739,15 +758,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                           >
                             <CopyPlus className="w-3.5 h-3.5" />
                           </button>
-                          {remainingDue > 0.009 && inv.invoice_type !== "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
-                            <button
-                              onClick={() => handleOpenCreditPayModal(inv)}
-                              className="px-2.5 py-1 rounded-lg bg-[#34C759] hover:bg-[#2DB34E] text-black text-[11px] font-bold shadow-2xs transition apple-press cursor-pointer inline-flex items-center gap-1"
-                              title={inv.invoice_type === "PURCHASE" ? "Pay Supplier Bill" : "Collect Payment / Settle Credit Bill"}
-                            >
-                              <span>Pay</span>
-                            </button>
-                          )}
+                          <span className="inline-flex w-[42px] justify-center shrink-0">
+                            {remainingDue > 0.009 && inv.invoice_type !== "RETURN" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
+                              <button
+                                onClick={() => handleOpenCreditPayModal(inv)}
+                                className="px-2.5 py-1 rounded-lg bg-[#34C759] hover:bg-[#2DB34E] text-black text-[11px] font-bold shadow-2xs transition apple-press cursor-pointer inline-flex items-center gap-1"
+                                title={inv.invoice_type === "PURCHASE" ? "Pay Supplier Bill" : "Collect Payment / Settle Credit Bill"}
+                              >
+                                <span>Pay</span>
+                              </button>
+                            )}
+                          </span>
                           {inv.invoice_type === "SALE" && inv.status !== "RETURNED" && inv.status !== "CANCELLED" && (
                             <button
                               onClick={() => setPartialReturnTargetId(inv.id)}
@@ -1079,7 +1100,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   disabled={isProcessingVoid}
                   className="flex-1 py-2.5 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-md transition cursor-pointer"
                 >
-                  {isProcessingVoid ? "Processing..." : "Refund"}
+                  {isProcessingVoid
+                    ? "Processing..."
+                    : voidAction === "CANCEL"
+                      ? "Cancel Invoice"
+                      : voidTarget?.invoice_type === "PURCHASE"
+                        ? "Return Purchase"
+                        : "Process Refund"}
                 </button>
               </div>
             </div>

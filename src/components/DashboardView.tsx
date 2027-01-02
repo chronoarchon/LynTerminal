@@ -135,8 +135,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     if (!dashboardPayTarget || dashboardPayLockRef.current) return;
 
     const amt = parseFloat(dashboardPayAmount);
-    if (isNaN(amt) || amt <= 0) {
+    if (!Number.isFinite(amt) || amt <= 0) {
       alert({ title: "Validation Error", message: "Please enter a valid payment amount.", type: "warning" });
+      return;
+    }
+    const maxDue = Math.max(0, Math.round((dashboardPayTarget.total_amount - dashboardPayTarget.paid_amount) * 100) / 100);
+    if (dashboardPayTarget.id && amt > maxDue + 0.01) {
+      alert({ title: "Overpayment Blocked", message: maxDue <= 0 ? "This bill is already fully settled." : `Amount exceeds remaining due (${formatCurrency(maxDue)}).`, type: "warning" });
       return;
     }
 
@@ -190,20 +195,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setIsPaySupplierOpen(true);
   };
 
+  const supplierPayLockRef = React.useRef(false);
   const handleExecutePaySupplier = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (supplierPayLockRef.current) return;
     if (!supplierId) {
       alert({ title: "Validation Error", message: "Please select a vendor.", type: "warning" });
       return;
     }
     const amt = parseFloat(supplierAmount);
-    if (isNaN(amt) || amt <= 0) {
+    if (!Number.isFinite(amt) || amt <= 0) {
       alert({ title: "Validation Error", message: "Please enter a valid payment amount.", type: "warning" });
       return;
     }
 
     const v = vendors.find((p) => p.id === supplierId);
 
+    supplierPayLockRef.current = true;
     try {
       setIsSubmittingPay(true);
       await api.paySupplierBill({
@@ -221,6 +229,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     } catch (err) {
       alert({ title: "Payment Failed", message: String(err), type: "error" });
     } finally {
+      supplierPayLockRef.current = false;
       setIsSubmittingPay(false);
     }
   };
