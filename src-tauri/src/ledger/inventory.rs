@@ -407,9 +407,7 @@ pub(crate) fn reverse_and_replay_on_cancel(
             }
             last_cost = e.after_cost;
             e.cost = running;
-            if e.kind == "PURCHASE" {
-                running = weighted(e.stock, running, e.qty, e.value);
-            } else if e.kind == "RETURN" && e.qty > 0. && e.value > 0 {
+            if e.kind == "PURCHASE" || (e.kind == "RETURN" && e.qty > 0. && e.value > 0) {
                 running = weighted(e.stock, running, e.qty, e.value);
             }
             e.after_cost = running;
@@ -445,6 +443,7 @@ pub(crate) fn reverse_and_replay_on_cancel(
 }
 
 /// Record a PURCHASE_RETURN cost event (when linked to an invoice row) and replay any later events chronologically.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn record_purchase_return_and_replay(
     c: &Connection,
     source_invoice_id: Option<&str>,
