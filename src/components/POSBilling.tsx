@@ -1047,9 +1047,7 @@ export const POSBilling: React.FC<POSBillingProps> = ({
               type="button"
               onClick={() =>
                 void openExternalUrl(
-                  `https://lynterminal.wintershogun.tech/pricing?checkout=${
-                    licenseStatus?.platform === "macos" ? "macos" : "windows"
-                  }`
+                  "https://lynterminal.wintershogun.tech/products/lynterminal"
                 )
               }
               className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 text-xs font-semibold shadow-2xs transition apple-press cursor-pointer"

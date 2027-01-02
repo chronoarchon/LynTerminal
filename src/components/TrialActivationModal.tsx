@@ -56,10 +56,8 @@ export const TrialActivationModal: React.FC<TrialActivationModalProps> = ({
   const daysElapsed = licenseStatus?.days_elapsed ?? 0;
 
   const handleOpenStore = async () => {
-    const checkoutPlatform =
-      licenseStatus?.platform === "macos" ? "macos" : "windows";
     await openExternalUrl(
-      `https://lynterminal.wintershogun.tech/pricing?checkout=${checkoutPlatform}`
+      "https://lynterminal.wintershogun.tech/products/lynterminal"
     );
   };
 

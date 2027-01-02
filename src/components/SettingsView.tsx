@@ -2547,9 +2547,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="button"
                 onClick={() =>
                   void openExternalUrl(
-                    `https://lynterminal.wintershogun.tech/pricing?checkout=${
-                      licenseStatus?.platform === "macos" ? "macos" : "windows"
-                    }`
+                    "https://lynterminal.wintershogun.tech/products/lynterminal"
                   )
                 }
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#132340] hover:bg-[#1B3159] text-white text-xs font-bold uppercase tracking-wider shadow-sm transition apple-press cursor-pointer"
