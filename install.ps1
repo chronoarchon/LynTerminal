@@ -5,8 +5,8 @@
 #   irm https://raw.githubusercontent.com/chronoarchon/LynTerminal/main/install.ps1 | iex
 # =============================================================================
 
-$fallbackTag = "v3.5.7"
-$defaultAssetName = "lynterminal_3.5.7_x64-setup.exe"
+$fallbackTag = "v3.5.8"
+$defaultAssetName = "lynterminal_3.5.8_x64-setup.exe"
 
 function Invoke-LynTerminalInstall {
 [CmdletBinding()]
